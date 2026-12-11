@@ -1,0 +1,6 @@
+{
+  "name": "Agent HQ",
+  "description": "Interactive command center and spatial office floorplan for monitoring live AI coding agents, rooms, tasks, and session conversations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

@@ -1,0 +1,188 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Semantic design tokens: shared color shortcuts bound to the Industrial Intelligence palette. */
+@theme inline {
+  --color-hq-canvas: var(--hq-canvas);
+  --color-hq-deep: var(--hq-deep);
+  --color-hq-steel: var(--hq-steel);
+  --color-hq-elevated: var(--hq-elevated);
+  --color-hq-gunmetal: var(--hq-gunmetal);
+  --color-hq-muted: var(--hq-muted);
+  --color-hq-platinum: var(--hq-platinum);
+  --color-hq-gold-warm: var(--hq-gold-warm);
+  --color-hq-gold-primary: var(--hq-gold-primary);
+  --color-hq-green: var(--hq-green);
+  --color-hq-violet: var(--hq-violet);
+  --color-hq-cyan: var(--hq-cyan);
+  --color-hq-red: var(--hq-red);
+}
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-display: 'Space Grotesk', 'Plus Jakarta Sans', sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Agent HQ — Industrial Intelligence Palette */
+    --hq-canvas: #0C1825;
+    --hq-deep: #08131F;
+    --hq-steel: #192C3C;
+    --hq-elevated: #203545;
+    --hq-gunmetal: #405460;
+    --hq-muted: #8293A3;
+    --hq-platinum: #D5DFE5;
+    --hq-gold-warm: #D8B56B;
+    --hq-gold-primary: #FFC83D;
+
+    /* Semantic Signals */
+    --hq-green: #34D399;
+    --hq-violet: #A78BFA;
+    --hq-cyan: #38BDF8;
+    --hq-red: #F87171;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--hq-deep);
+    color: var(--hq-platinum);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid rgba(255, 200, 61, 0.78);
+    outline-offset: 2px;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Industrial Metallic & Recessed Control Surfaces */
+.hq-surface-panel {
+  background: linear-gradient(180deg, rgba(25, 44, 60, 0.92) 0%, rgba(12, 24, 37, 0.97) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(213, 223, 229, 0.08),
+    0 14px 36px rgba(4, 10, 18, 0.55);
+}
+
+.hq-surface-recessed {
+  background: linear-gradient(180deg, #07101A 0%, #0B1623 100%);
+  box-shadow: inset 0 1px 3px rgba(3, 8, 14, 0.65);
+}
+
+.hq-surface-header {
+  background: linear-gradient(180deg, #192C3C 0%, #122130 100%);
+  box-shadow: inset 0 1px 0 rgba(213, 223, 229, 0.07);
+}
+
+.hq-brushed-overlay {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(213, 223, 229, 0.015) 0px,
+    rgba(213, 223, 229, 0.015) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(130, 147, 163, 0.22);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(216, 181, 107, 0.42);
+}
+
+@keyframes subtle-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: subtle-spin 1.15s linear infinite;
+}
+
+@keyframes hq-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.hq-popover-enter {
+  animation: hq-panel-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes hq-ambient-breathe {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.hq-ambient-led {
+  animation: hq-ambient-breathe 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin-slow,
+  .hq-popover-enter,
+  .hq-ambient-led {
+    animation: none !important;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.hud-label-short {
+  display: none;
+}
+
+@media (min-width: 1024px) and (max-width: 1359px) {
+  .hud-label-short {
+    display: inline;
+  }
+}
+
+.hud-label-full {
+  display: none;
+}
+
+@media (min-width: 1360px) {
+  .hud-label-full {
+    display: inline;
+  }
+}
+
