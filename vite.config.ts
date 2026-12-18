@@ -36,6 +36,21 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // E02: dev proxy to the Control Plane (cookie auth same-origin).
+      // changeOrigin MUST stay false (AHQ-E02.1-R1 FIX-01): the Control Plane
+      // CSRF check requires the browser Origin to equal the request Host. With
+      // changeOrigin:true the proxy rewrites Host to the upstream authority
+      // (127.0.0.1:18080) while the browser still sends Origin 127.0.0.1:3000,
+      // so every cookie-authenticated mutation was rejected with 403 CSRF_FAILED.
+      // Do not relax the Control Plane check and do not add rewriteWsOrigin.
+      proxy: {
+        '/api': {
+          target: process.env.AHQ_CP_URL ?? 'http://127.0.0.1:18080',
+          changeOrigin: false,
+          ws: true,
+          rewrite: (path: string) => path.replace(/^\/api/, ''),
+        },
+      },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

@@ -1,0 +1,191 @@
+// Maps authoritative server records (+ the live stream of the running attempt) to the
+// AgentSession shape the Living Workspace renders. No field is fabricated: transcript text,
+// activities and identities come from the runtime/Executor; unknown stays "UNVERIFIED"/null.
+import type {
+  AgentSession,
+  ConversationTimelineItem,
+  RuntimeIdentity,
+} from '../types/agentHq';
+import type { ServerAttempt, ServerSession } from './api';
+import type { LiveStreamState } from './liveStream';
+import { parseOpenCodeOutput } from './opencodeEvents';
+
+export const UNVERIFIED = 'UNVERIFIED';
+
+function clock(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/** The text to render for one attempt: persisted transcript when terminal, live stream otherwise. */
+export function attemptText(attempt: ServerAttempt, live: LiveStreamState | null): string {
+  if (attempt.terminal) return attempt.output ?? '';
+  if (live && attempt.executor_session_id && live.executorSessionId === attempt.executor_session_id) {
+    return live.text;
+  }
+  return '';
+}
+
+export function isRunning(session: ServerSession): boolean {
+  const attempts = session.attempts ?? [];
+  const last = attempts[attempts.length - 1];
+  if (last) return !last.terminal;
+  return session.status === 'starting' || session.status === 'running';
+}
+
+function statusFor(session: ServerSession): AgentSession['status'] {
+  switch (session.status) {
+    case 'running':
+      return 'live'; // Executor reported RUNNING for a live process tree
+    case 'unknown':
+      return 'disconnected'; // evidence missing: read-only, never "running"
+    default:
+      return 'idle'; // starting | completed | failed | cancelled | cancel_unverified
+  }
+}
+
+export function runtimeIdentity(session: ServerSession): RuntimeIdentity {
+  const attempts = session.attempts ?? [];
+  const last = attempts[attempts.length - 1];
+  const running = isRunning(session);
+  return {
+    hqSessionId: session.id,
+    nativeSessionId: session.native_session_id,
+    model: session.model,
+    workspaceId: session.workspace_id,
+    workspaceName: session.workspace_name,
+    attemptCount: attempts.length || session.attempt_count || 0,
+    latestAttemptId: last?.attempt_id ?? null,
+    latestExecutorSessionId: last?.executor_session_id ?? null,
+    latestPhase: last?.phase ?? session.latest_phase ?? null,
+    eventCursor: session.event_cursor,
+    createdMs: session.created_ms,
+    lastActivityMs: session.last_activity_ms,
+    running,
+    canFollowUp:
+      !running && Boolean(session.native_session_id) && session.status !== 'unknown' && attempts.length > 0,
+    workContext: session.work_context
+      ? {
+          objective: session.work_context.objective ?? '',
+          scope: session.work_context.scope ?? '',
+          acceptance: session.work_context.acceptance ?? '',
+          revision: session.work_context.task_revision ?? null,
+        }
+      : null,
+    evidence: last?.evidence
+      ? {
+          added: last.evidence.added.map((f) => ({ path: f.path, sha256: f.sha256 })),
+          modified: last.evidence.modified.map((f) => ({ path: f.path, sha256: f.sha256 })),
+          removed: last.evidence.removed,
+          unchangedCount: last.evidence.unchanged_count,
+        }
+      : null,
+    acceptanceLabel:
+      session.acceptance?.status === 'NOT_ASSESSED' || !session.acceptance
+        ? 'belum dinilai (menunggu manusia)'
+        : session.acceptance.status,
+    pendingPermissions: running
+      ? (session.pending_permissions ?? []).map((p) => ({
+          id: p.id,
+          action: p.action,
+          resources: p.resources ?? [],
+          patch: p.metadata?.files?.find((f) => typeof f.patch === 'string')?.patch ?? null,
+          message: p.message ?? null,
+        }))
+      : [],
+  };
+}
+
+function terminalNote(attempt: ServerAttempt): string | null {
+  switch (attempt.phase) {
+    case 'COMPLETED':
+      return null;
+    case 'FAILED':
+      return `Eksekusi berakhir dengan kegagalan (exit ${attempt.exit?.code ?? '?'}).`;
+    case 'CANCELLED':
+      return 'Eksekusi dihentikan oleh pengguna; Executor memverifikasi proses bersih.';
+    case 'CANCEL_UNVERIFIED':
+      return '⚠️ Penghentian diminta tetapi kebersihan proses tidak terverifikasi.';
+    default:
+      return null;
+  }
+}
+
+export function toAgentSession(
+  session: ServerSession,
+  live: LiveStreamState | null,
+  username: string,
+): AgentSession {
+  const attempts = session.attempts ?? [];
+  const timeline: ConversationTimelineItem[] = [];
+  let tokensIn = 0;
+  let tokensOut = 0;
+  let lastText = '';
+  for (const attempt of attempts) {
+    timeline.push({
+      id: `prompt-${attempt.attempt_id}`,
+      kind: 'user_message',
+      authorName: username,
+      text: attempt.prompt,
+      timestamp: clock(attempt.started_ms),
+      deliveryStatus: 'delivered', // recorded by the Control Plane journal
+    });
+    const parsed = parseOpenCodeOutput(attemptText(attempt, live), { complete: attempt.terminal });
+    tokensIn += parsed.tokens.input;
+    tokensOut += parsed.tokens.output;
+    const body: string[] = [...parsed.texts];
+    for (const e of parsed.errors) body.push(`⚠️ Runtime melaporkan galat: ${e}`);
+    if (parsed.rawLines.length > 0) body.push('```\n' + parsed.rawLines.join('\n') + '\n```');
+    const note = terminalNote(attempt);
+    if (note) body.push(note);
+    if (attempt.terminal && attempt.output_truncated) {
+      body.push('ⓘ Transkrip tersimpan tidak lengkap (batas retensi/ukuran).');
+    }
+    if (body.length > 0 || parsed.activities.length > 0) {
+      timeline.push({
+        id: `agent-${attempt.attempt_id}`,
+        kind: 'agent_message',
+        authorName: 'OpenCode',
+        text: body.join('\n\n'),
+        activities: parsed.activities,
+        timestamp: attempt.ended_ms ? clock(attempt.ended_ms) : undefined,
+      });
+    }
+    if (body.length > 0) lastText = body[body.length - 1];
+  }
+  const running = isRunning(session);
+  const ident = runtimeIdentity(session);
+  const latest = attempts[attempts.length - 1];
+  let workingLabel: string | undefined;
+  if (running) {
+    workingLabel =
+      ident.pendingPermissions.length > 0
+        ? 'OpenCode menunggu keputusan izin Anda (kartu izin di bawah).'
+        : session.status === 'running'
+        ? 'OpenCode sedang mengeksekusi (proses aktif terverifikasi oleh Executor).'
+        : 'Menunggu bukti runtime pertama dari Executor…';
+  }
+  return {
+    id: session.id,
+    agentName: 'OpenCode',
+    project: session.workspace_name,
+    shortTag: session.id.slice(4, 8).toUpperCase(),
+    roomId: 'development',
+    runtimeProvider: 'opencode',
+    runtime: ident,
+    statusLabel: session.status,
+    status: statusFor(session),
+    lastActivityAt: clock(session.last_activity_ms),
+    lastActivitySummary: lastText ? lastText.replace(/\s+/g, ' ').slice(0, 120) : session.title,
+    lastActivityEventMs: session.last_activity_ms,
+    workingLabel,
+    timeline,
+    filesChanged: [],
+    sessionMeta: {
+      model: session.model ?? UNVERIFIED,
+      branch: `workspace: ${session.workspace_name}`,
+      uptime: latest ? clock(latest.started_ms) : '—',
+      tokensUsed: tokensIn + tokensOut > 0 ? `${tokensIn} in / ${tokensOut} out` : '—',
+      sandbox: '—',
+    },
+  };
+}

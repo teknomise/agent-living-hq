@@ -217,6 +217,22 @@ export function MultiAgentWorkspace({
     }
   };
 
+  if (sessions.length === 0) {
+    // E02 truthful empty state (see CommunicationWorkspace).
+    return (
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-hq-deep">
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md text-center space-y-2">
+            <p className="text-hq-platinum font-semibold">Belum ada sesi</p>
+            <p className="text-sm text-hq-platinum/70">
+              Multi-agent workspace kosong sampai runtime native terhubung di E03.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-hq-deep">
       {/* Main Region: Collapsible Navigator + Parallel Grid + Optional Context Inspector */}

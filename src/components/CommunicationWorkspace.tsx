@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { RuntimePermissionCards } from './RuntimePermissionCards';
+import { useState, type ReactNode } from 'react';
 import {
   PanelLeftOpen,
   PanelRightClose,
@@ -15,6 +16,7 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Clock,
+  Square,
 } from 'lucide-react';
 import {
   AgentSession,
@@ -38,7 +40,7 @@ export type ContextInspectorTab = 'overview' | 'work' | 'files' | 'evidence' | '
 
 interface CommunicationWorkspaceProps extends RequestDecisionActions {
   sessions: AgentSession[];
-  activeSession: AgentSession;
+  activeSession: AgentSession | undefined;
   currentUsername: string;
   attentionRequests: AttentionRequest[];
   workItems: WorkItem[];
@@ -55,6 +57,12 @@ interface CommunicationWorkspaceProps extends RequestDecisionActions {
   draft?: SessionDraftState;
   onDraftChange?: (sessionId: string, next: SessionDraftState) => void;
   onSendMessage: (sessionId: string, text: string) => void;
+  /** E03: stop the running native execution (cancellation goes through the Executor). */
+  onStopSession?: (sessionId: string) => void;
+  onReplyPermission?: (sessionId: string, requestId: string, decision: 'once' | 'reject') => void;
+  actionBusy?: boolean;
+  /** E03: when present, replaces the conversation area with the new-session form. */
+  newSession?: ReactNode;
 }
 
 export function CommunicationWorkspace({
@@ -76,13 +84,50 @@ export function CommunicationWorkspace({
   draft,
   onDraftChange,
   onSendMessage,
+  onStopSession,
+  onReplyPermission,
+  actionBusy = false,
+  newSession,
   onPermissionDecision,
   onUserInputReply,
   onResolveBlockedRequest,
   onWorkReviewDecision,
 }: CommunicationWorkspaceProps) {
   const [contextTab, setContextTab] = useState<ContextInspectorTab>('overview');
-  const isLinkedAgent = Boolean(activeSession.agentId && activeSession.agentName);
+  if (newSession) {
+    return (
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-hq-deep">
+        {sessions.length > 0 && navigatorOpen && (
+          <SessionNavigator
+            sessions={sessions}
+            activeSessionId={activeSession?.id ?? ''}
+            attentionRequests={attentionRequests}
+            onSelectSession={onSelectSession}
+            onCollapse={onToggleNavigator}
+          />
+        )}
+        {newSession}
+      </div>
+    );
+  }
+  if (!activeSession) {
+    // E02 truthful empty state: no native session exists yet (native
+    // execution arrives in E03). Never fabricate one.
+    return (
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-hq-deep">
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md text-center space-y-2">
+            <p className="text-hq-platinum font-semibold">Belum ada sesi</p>
+            <p className="text-sm text-hq-platinum/70">
+              Workspace dan profil aktual tersedia dari backend. Sesi agent native akan
+              terhubung pada milestone E03.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  const isLinkedAgent = Boolean(activeSession.runtime || (activeSession.agentId && activeSession.agentName));
   const sessionTitle = isLinkedAgent
     ? `${activeSession.agentName} · ${activeSession.project}`
     : `Unlinked Session · ${activeSession.id.slice(0, 8)}`;
@@ -120,9 +165,14 @@ export function CommunicationWorkspace({
             )}
             <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider uppercase shrink-0 bg-[#D9483B] text-white shadow-sm">
-                LIVE
-              </span>
+              {activeSession.status === 'live' && (
+                <span
+                  title="Executor melaporkan proses OpenCode aktif"
+                  className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider uppercase shrink-0 bg-[#D9483B] text-white shadow-sm"
+                >
+                  LIVE
+                </span>
+              )}
               <h2 className="font-display text-[14.5px] font-bold text-hq-platinum truncate">
                 {sessionTitle}
               </h2>
@@ -155,8 +205,22 @@ export function CommunicationWorkspace({
                   : 'bg-[#122232] border-hq-gunmetal/65 text-hq-platinum'
               }`}
             >
-              {activeSession.status}
+              {activeSession.statusLabel ?? activeSession.status}
             </span>
+
+            {activeSession.runtime?.running && onStopSession && (
+              <button
+                type="button"
+                onClick={() => onStopSession(activeSession.id)}
+                disabled={actionBusy}
+                aria-label="Stop"
+                title="Hentikan eksekusi (lewat Executor, pohon proses diverifikasi)"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#261216] hover:bg-[#341a1f] border border-hq-red/45 text-[11.5px] font-medium text-hq-red transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Square className="w-3.5 h-3.5" />
+                <span>Stop</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -213,6 +277,14 @@ export function CommunicationWorkspace({
           onResolveBlockedRequest={onResolveBlockedRequest}
           onWorkReviewDecision={onWorkReviewDecision}
         />
+
+        {activeSession.runtime && onReplyPermission && (
+          <RuntimePermissionCards
+            permissions={activeSession.runtime.pendingPermissions}
+            busy={actionBusy}
+            onReply={(requestId, decision) => onReplyPermission(activeSession.id, requestId, decision)}
+          />
+        )}
 
         {/* Message Composer */}
         <MessageComposer
@@ -274,7 +346,7 @@ export function SessionContextInspector({
   onFocusRequestInSession,
   onWorkReviewDecision,
 }: SessionContextInspectorProps) {
-  const isLinkedAgent = Boolean(session.agentId && session.agentName);
+  const isLinkedAgent = Boolean(session.runtime || (session.agentId && session.agentName));
   const sessionAttention = attentionRequests.filter((r) => r.sessionId === session.id);
   const unresolvedSessionAttention = getUnresolvedRequests(sessionAttention);
   const sessionWorkItems = workItems.filter((w) => w.sessionId === session.id);
@@ -370,6 +442,17 @@ export function SessionContextInspector({
               </div>
               <div className="text-[11px] font-mono text-hq-muted space-y-0.5">
                 <div className="truncate">Session: {session.id}</div>
+                {session.runtime && (
+                  <>
+                    <div className="truncate select-all">
+                      Native OpenCode: {session.runtime.nativeSessionId ?? 'belum teramati'}
+                    </div>
+                    <div className="truncate">Model: {session.runtime.model ?? 'UNVERIFIED'}</div>
+                    <div className="truncate select-all">
+                      Attempt: {session.runtime.latestAttemptId ?? '—'} ({session.runtime.latestPhase ?? '—'})
+                    </div>
+                  </>
+                )}
                 <div>
                   Branch: <span className="text-hq-platinum">{session.sessionMeta.branch}</span>
                 </div>

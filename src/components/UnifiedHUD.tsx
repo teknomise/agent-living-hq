@@ -40,6 +40,8 @@ import { ApprovalsDropdown } from './ApprovalsDropdown';
 import { PrecisionCorners, WorkspaceModeSwitcher } from './ui/IndustrialPrimitives';
 import { ManagementMenu } from './ManagementMenu';
 import { countPendingWorkReviews, countUnresolvedRequests } from '../lib/attention';
+import { countConnectedSessions } from '../lib/workspace';
+import type { BackendStatus } from '../lib/api';
 import { downloadSessionTranscript } from '../lib/transcript';
 import { findRoomForTask } from '../lib/rooms';
 import { getCurrentViewSummary } from '../lib/viewSummary';
@@ -62,6 +64,8 @@ interface UnifiedHUDProps {
   workspaceTab: WorkspaceTab;
   onChangeWorkspaceTab: (tab: WorkspaceTab) => void;
   account: AccountIdentity;
+  /** Control Plane + database health. Never implies an agent or native session. */
+  backendStatus: BackendStatus;
   sessions: AgentSession[];
   activeSessionId: string;
   onSelectSession: (id: string) => void;
@@ -97,6 +101,34 @@ interface UnifiedHUDProps {
   onOpenAddSessionPicker: () => void;
 }
 
+const BACKEND_STATUS_META: Record<
+  BackendStatus,
+  { label: string; aria: string; title: string; classes: string; dot: string }
+> = {
+  ok: {
+    label: 'BACKEND OK',
+    aria: 'Backend healthy: Control Plane and database reachable. This is not an agent session.',
+    title:
+      'Backend sehat: Control Plane dan database terjangkau. Ini BUKAN sesi agent dan bukan LIVE.',
+    classes: 'bg-hq-canvas/90 border-hq-gunmetal/65 text-hq-platinum',
+    dot: 'bg-hq-cyan',
+  },
+  degraded: {
+    label: 'BACKEND DEGRADED',
+    aria: 'Backend degraded: Control Plane reachable but the database journal is unavailable.',
+    title: 'Backend terganggu: Control Plane terjangkau, tetapi jurnal database tidak tersedia.',
+    classes: 'bg-[#1B160C] border-hq-gold-warm/60 text-hq-gold-primary',
+    dot: 'bg-hq-gold-primary',
+  },
+  unreachable: {
+    label: 'BACKEND DOWN',
+    aria: 'Backend unreachable: the Control Plane did not respond.',
+    title: 'Backend tidak terjangkau: Control Plane tidak merespons.',
+    classes: 'bg-[#261216] border-red-400/50 text-red-300',
+    dot: 'bg-red-400',
+  },
+};
+
 type HudMenuId = 'menu' | 'sessions' | 'tasks' | 'approvals' | 'view' | 'account' | 'overflow';
 
 export function UnifiedHUD({
@@ -107,6 +139,7 @@ export function UnifiedHUD({
   workspaceTab,
   onChangeWorkspaceTab,
   account,
+  backendStatus,
   sessions,
   activeSessionId,
   onSelectSession,
@@ -200,9 +233,7 @@ export function UnifiedHUD({
 
   const unresolvedCount = countUnresolvedRequests(attentionRequests);
 
-  const activeSessionsCount = sessions.filter(
-    (s) => s.status !== 'historical' && s.status !== 'disconnected'
-  ).length;
+  const activeSessionsCount = countConnectedSessions(sessions);
 
   const pendingApprovalsCount = countPendingWorkReviews(workItems);
 
@@ -341,20 +372,34 @@ export function UnifiedHUD({
 
       {/* RIGHT: Group D (Observed LIVE Status) + Group E (Operational HUD) + Group F (View & Account) */}
       <div className="flex items-center gap-1 min-[1360px]:gap-2 shrink-0">
-        {/* Group D — Observed Live Connection Indicator (status only, no mode switching) */}
-        <button
-          type="button"
-          onClick={() => {
-            closeAllPopovers();
-            onSelectRoomAndSession('waiting', sessions[0]?.id);
-          }}
-          title="Observed live workspace runtime stream — active"
-          aria-label="Live runtime stream active — focus Waiting Area"
-          className="flex items-center gap-1 min-[1360px]:gap-1.5 px-1.5 min-[1360px]:px-2.5 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-[#0B1E19] border-hq-green/35 text-hq-green hover:border-hq-green/65"
+        {/* Group D — Status indicators with distinct meanings (AHQ-E02.1-R1 FIX-03):
+            - BACKEND: Control Plane + database health (never an agent/session claim)
+            - LIVE: shown ONLY while at least one native session is actually connected */}
+        <div
+          role="status"
+          aria-label={BACKEND_STATUS_META[backendStatus].aria}
+          title={BACKEND_STATUS_META[backendStatus].title}
+          className={`flex items-center gap-1 min-[1360px]:gap-1.5 px-1.5 min-[1360px]:px-2.5 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 ${BACKEND_STATUS_META[backendStatus].classes}`}
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-hq-green" />
-          <span>LIVE</span>
-        </button>
+          <span className={`w-1.5 h-1.5 rounded-full ${BACKEND_STATUS_META[backendStatus].dot}`} />
+          <span className="hidden min-[1160px]:inline">{BACKEND_STATUS_META[backendStatus].label}</span>
+        </div>
+
+        {activeSessionsCount > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              closeAllPopovers();
+              onSelectRoomAndSession('waiting', sessions[0]?.id);
+            }}
+            title="Observed live workspace runtime stream — active"
+            aria-label="Live runtime stream active — focus Waiting Area"
+            className="flex items-center gap-1 min-[1360px]:gap-1.5 px-1.5 min-[1360px]:px-2.5 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-[#0B1E19] border-hq-green/35 text-hq-green hover:border-hq-green/65"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-hq-green" />
+            <span>LIVE</span>
+          </button>
+        )}
 
         {/* Group E — Operational HUD */}
         <div className="flex items-center gap-1 min-[1360px]:gap-1.5">

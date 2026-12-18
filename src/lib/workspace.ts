@@ -1,4 +1,5 @@
 import type {
+  AccountIdentity,
   AgentSession,
   BlockedResolutionAction,
   MultiAgentLayout,
@@ -41,6 +42,41 @@ function appendToSession(
 
 export function cloneDataset(seed: WorkspaceDataset): WorkspaceDataset {
   return JSON.parse(JSON.stringify(seed)) as WorkspaceDataset;
+}
+
+/**
+ * AHQ-E02.1-R1: identity shown in the UI comes only from the authenticated
+ * principal returned by the Control Plane. No person name, role or username
+ * is ever invented or taken from seed data.
+ */
+export function accountFromPrincipal(principal: string): AccountIdentity {
+  return {
+    accountId: principal,
+    username: principal,
+    personName: principal,
+    role: 'Authenticated user',
+  };
+}
+
+/**
+ * Normal-operation dataset: no sessions, requests, work items, evidence or
+ * tasks exist until real native runtime state is connected (E03). The seeded
+ * demo dataset stays available to automated tests only.
+ */
+export function createEmptyDataset(account: AccountIdentity): WorkspaceDataset {
+  return {
+    account,
+    sessions: [],
+    attentionRequests: [],
+    workItems: [],
+    evidenceRecords: [],
+    tasks: [],
+  };
+}
+
+/** Sessions that are actually connected to a runtime (not historical/disconnected). */
+export function countConnectedSessions(sessions: readonly AgentSession[]): number {
+  return sessions.filter((s) => s.status !== 'historical' && s.status !== 'disconnected').length;
 }
 
 export function buildInitialPanels(seed: WorkspaceDataset, maxCount: number): WorkspacePanelSlot[] {

@@ -158,7 +158,7 @@ export function InlinePermissionRequest({
         <div className="pt-1.5 text-[11px] font-mono text-hq-muted flex items-center justify-between border-t border-hq-gunmetal/40">
           <span>
             {renderPermissionResolutionLabel(request.status)} by{' '}
-            {request.resolvedBy ?? 'risdyanto'}
+            {request.resolvedBy ?? 'unknown'}
           </span>
           <span>{request.resolvedAt ?? 'Just now'}</span>
         </div>
@@ -366,7 +366,7 @@ export function InlineBlockedExecution({
       ) : (
         <div className="pt-1.5 text-[11px] font-mono text-hq-muted flex items-center justify-between gap-2 border-t border-hq-gunmetal/40">
           <span className="truncate">
-            {renderBlockedResolutionLabel(request.status)} by {request.resolvedBy ?? 'risdyanto'}
+            {renderBlockedResolutionLabel(request.status)} by {request.resolvedBy ?? 'unknown'}
             {request.resolutionNote ? ` · ${request.resolutionNote}` : ''}
           </span>
           <span className="shrink-0">{request.resolvedAt ?? 'Just now'}</span>

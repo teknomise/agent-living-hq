@@ -230,7 +230,14 @@ export function OfficeFloorplan({
     return () => window.removeEventListener('keydown', handleKey);
   }, []);
 
+  // AHQ-E02.1-R1 FIX-02: the Waiting Area character exists only for a real
+  // waiting-area session; with none, the office stays still (standby).
+  const hasWaitingSession = sessions.some(
+    (s) => s.roomId === 'waiting' && s.status !== 'historical' && s.status !== 'disconnected'
+  );
+
   useEffect(() => {
+    if (!hasWaitingSession) return;
     let rafId = 0;
     let lastTime = performance.now();
 
@@ -281,7 +288,7 @@ export function OfficeFloorplan({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, []);
+  }, [hasWaitingSession]);
 
   const activeFloorSessions = sessions.filter(
     (s) => s.status !== 'historical' && s.status !== 'disconnected'
@@ -428,7 +435,7 @@ export function OfficeFloorplan({
 
                 <g clipPath="url(#buildingClip)">
                   <image
-                    href="/assets/office-floorplan-clean.png"
+                    href="/assets/office-floorplan-standby.png"
                     x="10"
                     y="117"
                     width="924"
@@ -548,9 +555,7 @@ export function OfficeFloorplan({
                           strokeWidth="2"
                         >
                           <title>
-                            {room.id === 'waiting'
-                              ? 'WAITING AREA (F1) · Click anywhere to move Claude'
-                              : `${room.label} (${room.floor}) · ${roomSessionCount} active session`}
+                            {`${room.label} (${room.floor}) · ${roomSessionCount} active session`}
                           </title>
                         </rect>
 
@@ -583,6 +588,24 @@ export function OfficeFloorplan({
                               fontWeight="700"
                               fontFamily="JetBrains Mono"
                             >
+                              {roomSessionCount}
+                            </text>
+                          </g>
+                        )}
+
+                        {/* The standby artwork bakes "0"; a real count replaces the digit. */}
+                        {showLabels && room.id === 'development' && roomSessionCount > 0 && (
+                          <g transform="translate(604, 321)">
+                            <rect x="0" y="0" width="10" height="12" rx="2" fill="#1B2B3B" />
+                            <text x="5" y="9.4" textAnchor="middle" fill="#f3c465" fontSize="8.5" fontWeight="700" fontFamily="JetBrains Mono">
+                              {roomSessionCount}
+                            </text>
+                          </g>
+                        )}
+                        {showLabels && room.id === 'waiting' && roomSessionCount > 0 && (
+                          <g transform="translate(586, 479)">
+                            <rect x="0" y="0" width="10" height="12" rx="2" fill="#303539" />
+                            <text x="5" y="9.4" textAnchor="middle" fill="#f3c465" fontSize="8.5" fontWeight="700" fontFamily="JetBrains Mono">
                               {roomSessionCount}
                             </text>
                           </g>
@@ -720,7 +743,7 @@ export function OfficeFloorplan({
                     </g>
                   )}
 
-                  {/* Development Room Agent (MrE) Highlight & Attention Indicator */}
+                  {/* Development Room session highlight & attention indicator (real session only) */}
                   {devSession && (
                     <g
                       onClick={() => handleRoomClick('development')}
@@ -740,7 +763,7 @@ export function OfficeFloorplan({
                         strokeWidth="1.6"
                         strokeDasharray="4 3"
                       >
-                        <title>MrE · agent-hq 49ab1 (Click to inspect session)</title>
+                        <title>{`${devSession.agentName ?? 'Session'} · ${devSession.project} (Click to inspect session)`}</title>
                       </rect>
 
                       {showLabels && devAttention && (() => {
@@ -768,7 +791,8 @@ export function OfficeFloorplan({
                     </g>
                   )}
 
-                  {/* Animated Walking Claude Agent Sprite in Waiting Area (1 character per session) */}
+                  {/* Animated Walking Claude Agent Sprite in Waiting Area: rendered ONLY for a real waiting-area session */}
+                  {waitingSession && (
                   <g
                     className="cursor-pointer"
                     onClick={(e) => handleRoomClick('waiting', e)}
@@ -908,16 +932,17 @@ export function OfficeFloorplan({
                             fontSize="7.5"
                             fontWeight="700"
                           >
-                            EIFS
+                            {waitingSession.shortTag}
                           </text>
                           <text x="33" y="11.5" fill="#f8fafc" fontSize="8.5" fontWeight="600">
-                            Claude · agent-hq
+                            {`${waitingSession.agentName ?? 'Session'} · ${waitingSession.project}`}
                           </text>
                           <circle cx="118" cy="9" r="2.3" fill="#c084fc" />
                         </g>
                       )
                     )}
                   </g>
+                  )}
 
                   {/* Dim non-active floors when Floor filter is active */}
                   {activeFloor !== 'all' &&
@@ -934,8 +959,9 @@ export function OfficeFloorplan({
                       />
                     ))}
 
-                  {/* Dynamic Precision Golden Frame & Corner Reticle when a room other than Waiting Area is selected */}
-                  {selectedRoom !== 'waiting' && (() => {
+                  {/* Dynamic selection frame: the ONLY selection highlight. It is drawn for the room that is actually
+                      selected (including Waiting Area); the standby bitmap carries no baked-in frame. */}
+                  {(() => {
                     const r = ROOM_RECTS[selectedRoom];
                     const x1 = r.x + 1;
                     const y1 = r.y + 1;

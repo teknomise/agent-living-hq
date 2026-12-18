@@ -198,6 +198,45 @@ export type ConversationTimelineItem =
       note?: string;
     };
 
+/** Identity chain of a native session. Profile != HQ session != native session != execution attempt. */
+/** Permintaan izin native yang benar-benar diajukan runtime (identitas dari runtime, bukan karangan). */
+export interface RuntimePermission {
+  id: string;
+  action: string;
+  resources: string[];
+  /** Pratinjau perubahan bila runtime menyertakannya. */
+  patch: string | null;
+  message: string | null;
+}
+
+export interface RuntimeIdentity {
+  hqSessionId: string;
+  nativeSessionId: string | null;
+  /** Provider/model as reported by the runtime itself; null => UNVERIFIED. */
+  model: string | null;
+  workspaceId: string;
+  workspaceName: string;
+  attemptCount: number;
+  latestAttemptId: string | null;
+  latestExecutorSessionId: string | null;
+  latestPhase: string | null;
+  eventCursor: number;
+  createdMs: number;
+  lastActivityMs: number;
+  /** True when the latest attempt is not terminal (a stop request makes sense). */
+  running: boolean;
+  /** True when the latest attempt is terminal and a native id exists (follow-up allowed). */
+  canFollowUp: boolean;
+  /** Izin yang menunggu keputusan manusia (kosong = tidak ada). */
+  pendingPermissions: RuntimePermission[];
+  /** Konteks kerja yang disimpan server (tujuan, lingkup, kriteria). */
+  workContext: { objective: string; scope: string; acceptance: string; revision: number | null } | null;
+  /** Perubahan berkas terukur pada eksekusi terakhir; null = belum ada bukti. */
+  evidence: { added: { path: string; sha256: string }[]; modified: { path: string; sha256: string }[]; removed: string[]; unchangedCount: number } | null;
+  /** Penerimaan pekerjaan oleh manusia; selesai eksekusi bukan penerimaan. */
+  acceptanceLabel: string;
+}
+
 export interface AgentSession {
   id: string;
   agentId?: string;
@@ -205,7 +244,11 @@ export interface AgentSession {
   project: string;
   shortTag: string;
   roomId: RoomId;
-  runtimeProvider: 'claude-code';
+  runtimeProvider: 'claude-code' | 'opencode';
+  /** Present only for sessions backed by a real native runtime (E03). */
+  runtime?: RuntimeIdentity;
+  /** Evidence-based runtime state label (running / completed / cancelled / unknown ...). */
+  statusLabel?: string;
   status: 'live' | 'needs-you' | 'idle' | 'historical' | 'disconnected';
   lastActivityAt: string;
   lastActivitySummary?: string;

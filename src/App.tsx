@@ -1,6 +1,20 @@
-import { useState, useRef } from 'react';
-import { DEMO_WORKSPACE_SEED } from './data/demoData';
+import { useCallback, useEffect, useState, useRef, type FormEvent } from 'react';
 import {
+  api,
+  ApiError,
+  backendStatusFrom,
+  isAuthError,
+  type AgentProfileInfo,
+  type BackendStatus,
+  type MeInfo,
+  type ServerSession,
+  type WorkspaceInfo,
+} from './lib/api';
+import { isRunning, toAgentSession } from './lib/runtimeSessions';
+import { useAttemptStream } from './lib/useAttemptStream';
+import { NewSessionPanel } from './components/NewSessionPanel';
+import {
+  AgentSession,
   AttentionRequest,
   FloorId,
   InspectorTab,
@@ -21,27 +35,112 @@ import { CommunicationWorkspace } from './components/CommunicationWorkspace';
 import { MultiAgentWorkspace } from './components/MultiAgentWorkspace';
 import { getPrimaryAttention } from './lib/attention';
 import {
-  addAgentReply,
-  addUserMessage,
+  accountFromPrincipal,
   applyPermissionDecision,
   applyResolveBlockedRequest,
   applyUserInputReply,
   applyWorkReviewDecision,
-  buildInitialPanels,
-  cloneDataset,
+  createEmptyDataset,
   getVisiblePanelLimit,
-  markMessageDelivered,
   markRequestProcessing,
 } from './lib/workspace';
 
+const UI_STATE_KEY = 'ahq.ui.v1';
+
+function readUiState(): { tab?: WorkspaceTab; sessionId?: string } {
+  try {
+    const raw = window.sessionStorage.getItem(UI_STATE_KEY);
+    return raw ? (JSON.parse(raw) as { tab?: WorkspaceTab; sessionId?: string }) : {};
+  } catch {
+    return {};
+  }
+}
+
+function LoginGate({
+  initialError,
+  onSuccess,
+}: {
+  initialError: string | null;
+  onSuccess: () => Promise<void>;
+}) {
+  const [principal, setPrincipal] = useState('owner');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(initialError);
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.login(principal.trim(), password);
+      await onSuccess();
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.status === 401
+          ? 'Kredensial tidak valid.'
+          : err instanceof Error
+            ? err.message
+            : 'Login gagal.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="h-screen w-screen flex items-center justify-center bg-hq-deep text-hq-platinum">
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-sm space-y-3 border border-hq-gunmetal/60 bg-hq-deep p-6 rounded"
+      >
+        <div className="space-y-1">
+          <h1 className="font-semibold">Agent HQ</h1>
+          <p className="text-xs text-hq-platinum/70">Living Workspace — login</p>
+        </div>
+        <label className="block text-xs text-hq-platinum/80">
+          Principal
+          <input
+            value={principal}
+            onChange={(e) => setPrincipal(e.target.value)}
+            autoComplete="username"
+            className="mt-1 w-full bg-transparent border border-hq-gunmetal/70 rounded px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="block text-xs text-hq-platinum/80">
+          Password
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            className="mt-1 w-full bg-transparent border border-hq-gunmetal/70 rounded px-3 py-2 text-sm"
+          />
+        </label>
+        {error && <p className="text-xs text-red-300">{error}</p>}
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-full px-4 py-2 rounded border border-hq-gunmetal bg-hq-gold-primary/20 hover:bg-hq-gold-primary/30 text-sm font-semibold disabled:opacity-50"
+        >
+          {submitting ? 'Memproses…' : 'Login'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
 export default function App() {
+  // AHQ-E02.1-R1: normal operation starts from an EMPTY dataset. Identity comes
+  // from the authenticated principal; sessions/requests/work items stay empty
+  // until native runtime state exists (E03). Seed data is test-only.
   const [dataset, setDataset] = useState<WorkspaceDataset>(() =>
-    cloneDataset(DEMO_WORKSPACE_SEED)
+    createEmptyDataset(accountFromPrincipal(''))
   );
 
   const [topSection, setTopSection] = useState<TopSection>('command-center');
   const [orgTab, setOrgTab] = useState<OrgSubTab>('overview');
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('office');
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>(() => readUiState().tab ?? 'office');
   const [splitView, setSplitView] = useState<boolean>(true);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('conversation');
@@ -50,26 +149,20 @@ export default function App() {
 
   const [selectedRoom, setSelectedRoom] = useState<RoomId>('waiting');
   const [activeFloor, setActiveFloor] = useState<FloorId>('all');
-  const [activeSessionId, setActiveSessionId] = useState<string>(
-    DEMO_WORKSPACE_SEED.sessions[0].id
-  );
+  // Restored from sessionStorage after a reload; the session itself always comes from the server.
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => readUiState().sessionId ?? '');
 
-  const [attentionOpen, setAttentionOpen] = useState<boolean>(true);
-  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
-    DEMO_WORKSPACE_SEED.attentionRequests[0]?.id ?? null
-  );
+  // Attention Center is closed by default and opens only by user interaction.
+  const [attentionOpen, setAttentionOpen] = useState<boolean>(false);
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [scrollTrigger, setScrollTrigger] = useState<number>(0);
 
   // Multi-Agent Parallel Workspace state
   const [multiAgentLayout, setMultiAgentLayout] = useState<MultiAgentLayout>('quad');
   const [previousMultiAgentLayout, setPreviousMultiAgentLayout] =
     useState<Exclude<MultiAgentLayout, 'focus'>>('quad');
-  const [multiAgentPanels, setMultiAgentPanels] = useState<WorkspacePanelSlot[]>(() =>
-    buildInitialPanels(DEMO_WORKSPACE_SEED, 4)
-  );
-  const [focusedPanelId, setFocusedPanelId] = useState<string | null>(() =>
-    buildInitialPanels(DEMO_WORKSPACE_SEED, 4)[0]?.panelId ?? null
-  );
+  const [multiAgentPanels, setMultiAgentPanels] = useState<WorkspacePanelSlot[]>([]);
+  const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const [multiAgentNavigatorOpen, setMultiAgentNavigatorOpen] = useState<boolean>(true);
   const [multiAgentInspectorOpen, setMultiAgentInspectorOpen] = useState<boolean>(false);
   const [addSessionPickerOpen, setAddSessionPickerOpen] = useState<boolean>(false);
@@ -80,11 +173,245 @@ export default function App() {
   // Per-session unsent drafts preserved across mode/layout/focus transitions without cross-session leakage
   const [sessionDrafts, setSessionDrafts] = useState<Record<string, SessionDraftState>>({});
 
+  // E02: authenticated server-backed state (cookie session).
+  const [authStatus, setAuthStatus] = useState<'loading' | 'authed' | 'anon' | 'error'>('loading');
+  const [me, setMe] = useState<MeInfo | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([]);
+  const [agentProfile, setAgentProfile] = useState<AgentProfileInfo | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  // Control Plane + database health; deliberately separate from agent sessions.
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>('unreachable');
+
+  // E03: authoritative native sessions from the Control Plane (never seeded, never local-only).
+  const [sessionList, setSessionList] = useState<ServerSession[]>([]);
+  const [sessionDetails, setSessionDetails] = useState<Record<string, ServerSession>>({});
+  const [composingNew, setComposingNew] = useState<boolean>(false);
+  const [actionBusy, setActionBusy] = useState<boolean>(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const refreshDetail = useCallback(async (id: string) => {
+    if (!id) return;
+    try {
+      const detail = await api.session(id);
+      setSessionDetails((prev) => ({ ...prev, [id]: detail }));
+    } catch {
+      /* keep the last known record; the list poll reports availability */
+    }
+  }, []);
+
+  const refreshList = useCallback(async () => {
+    try {
+      const { sessions } = await api.sessions();
+      setSessionList(sessions);
+    } catch {
+      /* transient; the next poll retries */
+    }
+  }, []);
+
+  const activeDetail = sessionDetails[activeSessionId];
+  const activeAttempts = activeDetail?.attempts ?? [];
+  const latestAttempt = activeAttempts[activeAttempts.length - 1];
+  const streamExecutorId =
+    latestAttempt && !latestAttempt.terminal ? latestAttempt.executor_session_id : null;
+  const liveStream = useAttemptStream(streamExecutorId, () => {
+    void refreshDetail(activeSessionId);
+    void refreshList();
+  });
+
+  const refreshSession = async () => {
+    try {
+      const meInfo = await api.me();
+      setMe(meInfo);
+      setDataset((prev) => ({ ...prev, account: accountFromPrincipal(meInfo.principal) }));
+      setAuthStatus('authed');
+      setAuthError(null);
+      const [ws, prof] = await Promise.all([
+        api.workspaces().catch(() => ({ workspaces: [] as WorkspaceInfo[] })),
+        api.agentProfile().catch(() => null),
+      ]);
+      setWorkspaces(ws.workspaces);
+      setAgentProfile(prof);
+    } catch (err) {
+      setMe(null);
+      if (err instanceof ApiError && isAuthError(err.status)) {
+        setAuthStatus('anon');
+        setAuthError(null);
+      } else {
+        setAuthStatus('error');
+        setAuthError(
+          err instanceof Error ? err.message : 'Backend tidak terjangkau.',
+        );
+      }
+    }
+  };
+
+  useEffect(() => {
+    void refreshSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (authStatus !== 'authed') return;
+    let cancelled = false;
+    const poll = async () => {
+      let next: BackendStatus;
+      try {
+        next = backendStatusFrom(await api.health());
+      } catch {
+        next = 'unreachable';
+      }
+      if (!cancelled) setBackendStatus(next);
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 15000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [authStatus]);
+
+  // Load native sessions after login and keep them fresh while anything is running.
+  useEffect(() => {
+    if (authStatus !== 'authed') return;
+    void refreshList();
+  }, [authStatus, refreshList]);
+
+  useEffect(() => {
+    if (authStatus !== 'authed') return;
+    if (!activeSessionId && sessionList.length > 0) {
+      setActiveSessionId(sessionList[0].id);
+    }
+  }, [authStatus, activeSessionId, sessionList]);
+
+  useEffect(() => {
+    if (authStatus !== 'authed' || !activeSessionId) return;
+    if (!sessionDetails[activeSessionId]) void refreshDetail(activeSessionId);
+  }, [authStatus, activeSessionId, sessionDetails, refreshDetail]);
+
+  const anyRunning =
+    sessionList.some((s) => s.status === 'starting' || s.status === 'running') ||
+    Boolean(activeDetail && isRunning(activeDetail));
+  useEffect(() => {
+    if (authStatus !== 'authed' || !anyRunning) return;
+    const timer = window.setInterval(() => {
+      void refreshList();
+      if (activeSessionId) void refreshDetail(activeSessionId);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [authStatus, anyRunning, activeSessionId, refreshList, refreshDetail]);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(
+        UI_STATE_KEY,
+        JSON.stringify({ tab: workspaceTab, sessionId: activeSessionId }),
+      );
+    } catch {
+      /* storage unavailable: navigation state simply is not restored */
+    }
+  }, [workspaceTab, activeSessionId]);
+
+  const handleCreateSession = async (prompt: string, task?: { scope?: string; acceptance?: string }) => {
+    if (!me?.workspace_id) {
+      setActionError('Pilih workspace terdaftar dulu.');
+      return;
+    }
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      const created = await api.createSession(me.workspace_id, prompt, crypto.randomUUID(), task);
+      setSessionDetails((prev) => ({ ...prev, [created.id]: created }));
+      setActiveSessionId(created.id);
+      setComposingNew(false);
+      setWorkspaceTab('communication');
+      void refreshList();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal memulai sesi.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleStopSession = async (sessionId: string) => {
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      const updated = await api.cancelSession(sessionId);
+      setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
+      void refreshList();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal menghentikan sesi.');
+      void refreshDetail(sessionId);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleReplyPermission = async (sessionId: string, requestId: string, decision: 'once' | 'reject') => {
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      const updated = await api.replyPermission(sessionId, requestId, decision);
+      setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
+      void refreshList();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal mengirim keputusan izin.');
+      void refreshDetail(sessionId);
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSelectWorkspace = async (workspaceId: string) => {
+    try {
+      await api.selectWorkspace(workspaceId);
+      setMe((prev) => (prev ? { ...prev, workspace_id: workspaceId } : prev));
+      setWorkspaceError(null);
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof Error ? err.message : 'Gagal memilih workspace.',
+      );
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Local state is cleared either way; the server session is
+      // revoked by the logout call when reachable.
+    }
+    setMe(null);
+    setWorkspaces([]);
+    setAgentProfile(null);
+    setDataset(createEmptyDataset(accountFromPrincipal('')));
+    setSessionList([]);
+    setSessionDetails({});
+    setActiveSessionId('');
+    setComposingNew(false);
+    setAttentionOpen(false);
+    setAuthStatus('anon');
+  };
+
   // Prevent duplicate concurrent submissions per request ID
   const inFlightDecisionsRef = useRef<Set<string>>(new Set());
 
+  // Truthful surfaces: only real, server-recorded native sessions are shown. Seeded demo data
+  // stays in `dataset` for internal handlers/tests and is never presented as activity.
+  const uiSessions: AgentSession[] = sessionList.map((summary) =>
+    toAgentSession(
+      sessionDetails[summary.id] ?? summary,
+      summary.id === activeSessionId ? liveStream : null,
+      dataset.account.username,
+    ),
+  );
+  const uiAttentionRequests: AttentionRequest[] = [];
+  const uiWorkItems: WorkItem[] = [];
   const activeSession =
-    dataset.sessions.find((s) => s.id === activeSessionId) ?? dataset.sessions[0];
+    uiSessions.find((s) => s.id === activeSessionId) ?? uiSessions[0];
 
   const handleDraftChange = (sessionId: string, next: SessionDraftState) => {
     setSessionDrafts((prev) => ({
@@ -117,7 +444,7 @@ export default function App() {
     setInspectorTab('conversation');
     setSelectedRequestId(null);
     setPendingUnopenedRequest(null);
-    setActiveSessionId(dataset.sessions[0].id);
+    setActiveSessionId(dataset.sessions[0]?.id ?? '');
   };
 
   const handleSelectAttentionRequest = (req: AttentionRequest) => {
@@ -373,34 +700,31 @@ export default function App() {
     );
   };
 
-  const handleSendMessage = (sessionId: string, text: string) => {
-    const userEventMs = Date.now();
-    const nowLabel = new Date(userEventMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const msgId = `user-${crypto.randomUUID()}`;
-
-    setDataset((prev) =>
-      addUserMessage(prev, sessionId, text, msgId, `Today, ${nowLabel}`, userEventMs)
-    );
-
-    setTimeout(() => {
-      setDataset((prev) => markMessageDelivered(prev, sessionId, msgId));
-    }, 180);
-
-    setTimeout(() => {
-      const replyEventMs = Date.now();
-      const replyTimestamp = `Today, ${new Date(replyEventMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-      setDataset((prev) =>
-        addAgentReply(
-          prev,
-          sessionId,
-          text,
-          `agent-${crypto.randomUUID()}`,
-          replyEventMs,
-          replyTimestamp
-        )
-      );
-    }, 500);
+  const handleSendMessage = async (sessionId: string, text: string) => {
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      const updated = await api.sendMessage(sessionId, text, crypto.randomUUID());
+      setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
+      void refreshList();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Gagal mengirim instruksi.');
+      void refreshDetail(sessionId);
+    } finally {
+      setActionBusy(false);
+    }
   };
+
+  if (authStatus === 'loading') {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-hq-deep text-hq-platinum">
+        Memuat sesi…
+      </div>
+    );
+  }
+  if (authStatus !== 'authed') {
+    return <LoginGate initialError={authError} onSuccess={refreshSession} />;
+  }
 
   return (
     <div className="h-screen w-screen flex flex-col bg-hq-deep text-hq-platinum overflow-hidden selection:bg-hq-gold-primary/25 selection:text-[#FFE394]">
@@ -417,10 +741,11 @@ export default function App() {
           setWorkspaceTab(tab);
         }}
         account={dataset.account}
-        sessions={dataset.sessions}
+        backendStatus={backendStatus}
+        sessions={uiSessions}
         activeSessionId={activeSessionId}
         onSelectSession={setActiveSessionId}
-        attentionRequests={dataset.attentionRequests}
+        attentionRequests={uiAttentionRequests}
         selectedRequestId={selectedRequestId}
         attentionOpen={attentionOpen}
         onToggleAttention={() => setAttentionOpen((o) => !o)}
@@ -431,9 +756,9 @@ export default function App() {
           setTopSection('command-center');
           setWorkspaceTab('communication');
         }}
-        workItems={dataset.workItems}
+        workItems={uiWorkItems}
         onSelectWorkItem={handleSelectWorkItem}
-        tasks={dataset.tasks}
+        tasks={[]}
         onSelectRoomAndSession={handleSelectRoomAndSession}
         onResetLayout={handleResetLayout}
         splitView={splitView}
@@ -466,26 +791,85 @@ export default function App() {
         onOpenAddSessionPicker={() => setAddSessionPickerOpen(true)}
       />
 
+      {me && (
+        <div className="flex flex-wrap items-center gap-3 px-4 py-1.5 border-b border-hq-gunmetal/55 bg-hq-deep text-xs text-hq-platinum/85 shrink-0">
+          <span>{me.principal}</span>
+          <select
+            aria-label="Workspace"
+            className="bg-transparent border border-hq-gunmetal/70 rounded px-2 py-1"
+            value={me.workspace_id ?? ''}
+            onChange={(e) => {
+              void handleSelectWorkspace(e.target.value);
+            }}
+          >
+            <option value="" disabled>
+              Pilih workspace
+            </option>
+            {workspaces.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+          <span title="Konfigurasi profil agen dari database. Ini bukan sesi agent yang berjalan.">
+            {agentProfile
+              ? `Profil agen: ${agentProfile.display_name} · revisi ${agentProfile.revision}`
+              : 'Profil agen belum tersedia'}
+          </span>
+          <span title="Jumlah sesi native OpenCode yang tercatat di server (bukan jumlah proses aktif).">
+            Sesi native: {uiSessions.length}
+          </span>
+          <button
+            type="button"
+            className="px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20"
+            onClick={() => {
+              setActionError(null);
+              setComposingNew(true);
+              setTopSection('command-center');
+              setWorkspaceTab('communication');
+            }}
+          >
+            Sesi baru
+          </button>
+          {workspaceError && <span className="text-red-300">{workspaceError}</span>}
+          {actionError && (
+            <span role="alert" className="text-red-300">
+              {actionError}
+            </span>
+          )}
+          <button
+            type="button"
+            className="ml-auto px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20"
+            onClick={() => {
+              void handleLogout();
+            }}
+          >
+            Logout
+          </button>
+        </div>
+      )}
+
       {topSection === 'organization' ? (
         <SecondaryViews
           mode="organization"
-          sessions={dataset.sessions}
-          attentionRequests={dataset.attentionRequests}
+          sessions={uiSessions}
+          attentionRequests={uiAttentionRequests}
           onJumpToSession={handleSelectRoomAndSession}
           onSelectAttentionRequest={handleSelectAttentionRequest}
+          currentUsername={dataset.account.username}
           activeOrgTab={orgTab}
           onChangeOrgTab={setOrgTab}
         />
       ) : workspaceTab === 'communication' ? (
         <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <CommunicationWorkspace
-            sessions={dataset.sessions}
+            sessions={uiSessions}
             activeSession={activeSession}
             currentUsername={dataset.account.username}
-            attentionRequests={dataset.attentionRequests}
-            workItems={dataset.workItems}
-            evidenceRecords={dataset.evidenceRecords}
-            tasks={dataset.tasks}
+            attentionRequests={uiAttentionRequests}
+            workItems={uiWorkItems}
+            evidenceRecords={[]}
+            tasks={[]}
             navigatorOpen={commNavigatorOpen}
             onToggleNavigator={() => setCommNavigatorOpen((o) => !o)}
             inspectorOpen={inspectorOpen}
@@ -508,9 +892,31 @@ export default function App() {
               setSelectedRequestId(req.id);
               setScrollTrigger((n) => n + 1);
             }}
-            draft={sessionDrafts[activeSession.id]}
+            draft={activeSession ? sessionDrafts[activeSession.id] : undefined}
             onDraftChange={handleDraftChange}
-            onSendMessage={handleSendMessage}
+            onSendMessage={(sessionId, text) => {
+              void handleSendMessage(sessionId, text);
+            }}
+            onStopSession={(sessionId) => {
+              void handleStopSession(sessionId);
+            }}
+            onReplyPermission={(sessionId, requestId, decision) => {
+              void handleReplyPermission(sessionId, requestId, decision);
+            }}
+            actionBusy={actionBusy}
+            newSession={
+              composingNew || uiSessions.length === 0 ? (
+                <NewSessionPanel
+                  workspaceName={workspaces.find((w) => w.id === me?.workspace_id)?.name ?? null}
+                  busy={actionBusy}
+                  error={actionError}
+                  onCreate={(prompt, task) => {
+                    void handleCreateSession(prompt, task);
+                  }}
+                  onCancel={uiSessions.length > 0 ? () => setComposingNew(false) : undefined}
+                />
+              ) : undefined
+            }
             onPermissionDecision={handlePermissionDecision}
             onUserInputReply={handleUserInputReply}
             onResolveBlockedRequest={handleResolveBlockedRequest}
@@ -520,13 +926,13 @@ export default function App() {
       ) : workspaceTab === 'multi-agent' ? (
         <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <MultiAgentWorkspace
-            sessions={dataset.sessions}
+            sessions={uiSessions}
             activeSessionId={activeSessionId}
             currentUsername={dataset.account.username}
-            attentionRequests={dataset.attentionRequests}
-            workItems={dataset.workItems}
-            evidenceRecords={dataset.evidenceRecords}
-            tasks={dataset.tasks}
+            attentionRequests={uiAttentionRequests}
+            workItems={uiWorkItems}
+            evidenceRecords={[]}
+            tasks={[]}
             layout={multiAgentLayout}
             previousLayout={previousMultiAgentLayout}
             panels={multiAgentPanels}
@@ -559,7 +965,9 @@ export default function App() {
               setAttentionOpen(false);
               setTopSection('organization');
             }}
-            onSendMessage={handleSendMessage}
+            onSendMessage={(sessionId, text) => {
+              void handleSendMessage(sessionId, text);
+            }}
             onPermissionDecision={handlePermissionDecision}
             onUserInputReply={handleUserInputReply}
             onResolveBlockedRequest={handleResolveBlockedRequest}
@@ -573,32 +981,34 @@ export default function App() {
             onSelectRoom={setSelectedRoom}
             activeFloor={activeFloor}
             onChangeFloor={setActiveFloor}
-            sessions={dataset.sessions}
+            sessions={uiSessions}
             activeSessionId={activeSessionId}
             onSelectSession={setActiveSessionId}
-            attentionRequests={dataset.attentionRequests}
-            workItems={dataset.workItems}
+            attentionRequests={uiAttentionRequests}
+            workItems={uiWorkItems}
             selectedRequestId={selectedRequestId}
           />
 
-          {inspectorOpen && (
+          {inspectorOpen && activeSession && (
             <InspectorPanel
               session={activeSession}
               currentUsername={dataset.account.username}
               activeTab={inspectorTab}
               onChangeTab={setInspectorTab}
-              attentionRequests={dataset.attentionRequests}
-              workItems={dataset.workItems}
-              evidenceRecords={dataset.evidenceRecords}
+              attentionRequests={uiAttentionRequests}
+              workItems={uiWorkItems}
+              evidenceRecords={[]}
               highlightedRequestId={selectedRequestId}
               scrollTrigger={scrollTrigger}
               onClose={() => {
                 setInspectorOpen(false);
                 setSplitView(false);
               }}
-              draft={sessionDrafts[activeSession.id]}
+              draft={activeSession ? sessionDrafts[activeSession.id] : undefined}
               onDraftChange={handleDraftChange}
-              onSendMessage={handleSendMessage}
+              onSendMessage={(sessionId, text) => {
+                void handleSendMessage(sessionId, text);
+              }}
               onPermissionDecision={handlePermissionDecision}
               onUserInputReply={handleUserInputReply}
               onResolveBlockedRequest={handleResolveBlockedRequest}

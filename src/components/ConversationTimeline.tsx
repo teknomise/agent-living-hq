@@ -233,7 +233,9 @@ function ToolActivityPanel({
           <Terminal className="w-3.5 h-3.5 text-hq-muted" />
           <span>
             {activities.length} tool activities{' '}
-            <span className="text-hq-muted font-normal">(completed)</span>
+            <span className="text-hq-muted font-normal">
+              ({activities.every((a) => a.status === 'done') ? 'completed' : 'in progress'})
+            </span>
           </span>
         </span>
         <span className="flex items-center gap-1.5">
@@ -563,7 +565,15 @@ export function MessageComposer({
     }
   };
 
-  const isReadOnly = session.status === 'historical' || session.status === 'disconnected';
+  const runtimeBlock = session.runtime
+    ? session.runtime.running
+      ? 'Eksekusi sedang berjalan — instruksi berikutnya dapat dikirim setelah selesai atau dihentikan.'
+      : !session.runtime.canFollowUp
+        ? 'Instruksi lanjutan belum tersedia: native session ID belum teramati dari runtime.'
+        : null
+    : null;
+  const isReadOnly =
+    session.status === 'historical' || session.status === 'disconnected' || runtimeBlock !== null;
   const canSend = Boolean(activeDraft.text.trim() || activeDraft.attachedFile);
 
   const handleSubmit = (e?: React.FormEvent) => {
@@ -590,12 +600,13 @@ export function MessageComposer({
           {isReadOnly ? (
             <div className="py-1.5 px-1 text-[12px] text-hq-muted flex items-center justify-between gap-2">
               <span>
-                {session.status === 'historical'
-                  ? 'Historical session transcript (read-only).'
-                  : 'Session disconnected — reconnect session to send new messages.'}
+                {runtimeBlock ??
+                  (session.status === 'historical'
+                    ? 'Historical session transcript (read-only).'
+                    : 'Session disconnected — reconnect session to send new messages.')}
               </span>
               <span className="font-mono text-[10.5px] uppercase text-hq-muted/75">
-                {session.status}
+                {session.statusLabel ?? session.status}
               </span>
             </div>
           ) : (
@@ -799,17 +810,56 @@ export function SessionContextContent({
         {[
           [
             'Linked Agent',
-            session.agentName ? `${session.agentName} (${session.agentId})` : 'Unlinked session',
+            session.agentName
+              ? session.agentId
+                ? `${session.agentName} (${session.agentId})`
+                : session.agentName
+              : 'Unlinked session',
           ],
-          ['Session ID', session.id.slice(0, 13) + '…'],
-          ['Workspace', session.project],
-          ['Observed Status', session.status],
-          ['Provider', session.runtimeProvider],
-          ['Engine', session.sessionMeta.model],
-          ['Branch', session.sessionMeta.branch],
-          ['Uptime', session.sessionMeta.uptime],
-          ['Tokens', session.sessionMeta.tokensUsed],
-          ['Sandbox', session.sessionMeta.sandbox],
+          ...(session.runtime
+            ? [
+                ['Agent HQ session', session.runtime.hqSessionId],
+                ['Native OpenCode session', session.runtime.nativeSessionId ?? 'belum teramati'],
+                ['Latest attempt', session.runtime.latestAttemptId ?? '—'],
+                ['Executor session', session.runtime.latestExecutorSessionId ?? '—'],
+                ['Attempts', String(session.runtime.attemptCount)],
+                ['Workspace', session.runtime.workspaceName],
+                ['Runtime state (evidence)', session.statusLabel ?? session.status],
+                ['Executor phase', session.runtime.latestPhase ?? '—'],
+                ['Provider', session.runtimeProvider],
+                ['Model', session.runtime.model ?? 'UNVERIFIED'],
+                ['Event cursor', String(session.runtime.eventCursor)],
+                ['Tokens', session.sessionMeta.tokensUsed],
+                ...(session.runtime.workContext
+                  ? [
+                      ['Tujuan', session.runtime.workContext.objective],
+                      ['Lingkup', session.runtime.workContext.scope || '—'],
+                      ['Kriteria selesai', session.runtime.workContext.acceptance || '—'],
+                    ]
+                  : []),
+                [
+                  'Bukti perubahan berkas',
+                  session.runtime.evidence
+                    ? [
+                        ...session.runtime.evidence.added.map((f) => `+ ${f.path} (${f.sha256.slice(0, 12)})`),
+                        ...session.runtime.evidence.modified.map((f) => `~ ${f.path} (${f.sha256.slice(0, 12)})`),
+                        ...session.runtime.evidence.removed.map((p) => `- ${p}`),
+                      ].join('; ') || 'tidak ada perubahan terukur'
+                    : 'belum ada',
+                ],
+                ['Penerimaan', session.runtime.acceptanceLabel],
+              ]
+            : [
+                ['Session ID', session.id.slice(0, 13) + '…'],
+                ['Workspace', session.project],
+                ['Observed Status', session.status],
+                ['Provider', session.runtimeProvider],
+                ['Engine', session.sessionMeta.model],
+                ['Branch', session.sessionMeta.branch],
+                ['Uptime', session.sessionMeta.uptime],
+                ['Tokens', session.sessionMeta.tokensUsed],
+                ['Sandbox', session.sessionMeta.sandbox],
+              ]),
         ].map(([k, v]) => (
           <div key={k} className="px-3 py-2 flex items-center justify-between gap-2 text-[12px]">
             <span className="text-hq-muted shrink-0">{k}</span>

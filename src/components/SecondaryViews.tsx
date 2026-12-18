@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Building2, Cpu, Link2Off, Shield, Terminal, Users } from 'lucide-react';
+import { ArrowRight, Building2, Link2Off, Terminal, Users } from 'lucide-react';
 import { AgentSession, AttentionRequest, RoomId } from '../types/agentHq';
 import { getRequestTypeMeta, RequestStatusIndicator } from './RequestStatusIndicator';
 import { countUnresolvedRequests, getUnresolvedRequestsForSession } from '../lib/attention';
@@ -13,6 +13,8 @@ interface SecondaryViewsProps {
   attentionRequests: AttentionRequest[];
   onJumpToSession: (roomId: RoomId, sessionId: string) => void;
   onSelectAttentionRequest: (req: AttentionRequest) => void;
+  /** Authenticated principal (from the Control Plane). Never a seeded name. */
+  currentUsername: string;
   activeOrgTab?: OrgTab;
   onChangeOrgTab?: (tab: OrgTab) => void;
 }
@@ -23,6 +25,7 @@ export function SecondaryViews({
   attentionRequests,
   onJumpToSession,
   onSelectAttentionRequest,
+  currentUsername,
   activeOrgTab,
   onChangeOrgTab,
 }: SecondaryViewsProps) {
@@ -92,26 +95,12 @@ export function SecondaryViews({
   const inspectedSession =
     sessions.find((s) => s.id === selectedSessionId) ?? sessions[0] ?? null;
 
+  // AHQ-E02.1-R1: no invented departments or leads. Only the authenticated
+  // workspace owner is real in E02; agent seats appear when real sessions exist.
   const departments = [
     {
-      dept: 'Security & Auth',
-      lead: 'Claude · agent-hq',
-      floor: 'Floor 1 · Waiting Area',
-      icon: <Shield className="w-4 h-4 text-hq-gold-primary" />,
-      room: 'waiting' as RoomId,
-      sessionId: sessions[0]?.id ?? '',
-    },
-    {
-      dept: 'Core Engineering',
-      lead: 'MrE · agent-hq 49ab1',
-      floor: 'Floor 2 · Development Room',
-      icon: <Cpu className="w-4 h-4 text-hq-green" />,
-      room: 'development' as RoomId,
-      sessionId: sessions[1]?.id ?? sessions[0]?.id ?? '',
-    },
-    {
       dept: 'Workspace Owner',
-      lead: 'risdyanto',
+      lead: currentUsername,
       floor: 'Floor 3 · Command Center',
       icon: <Users className="w-4 h-4 text-hq-cyan" />,
       room: 'command' as RoomId,
@@ -135,7 +124,7 @@ export function SecondaryViews({
               </h2>
               <p className="text-[12.5px] text-hq-muted">
                 Department hierarchy, registered AI agent seats, runtime session bindings, and
-                reviewer accountability for risdyanto.
+                reviewer accountability for {currentUsername}.
               </p>
             </div>
           </div>
@@ -230,10 +219,10 @@ export function SecondaryViews({
                     </div>
                     <div>
                       <div className="text-[13.5px] font-bold text-hq-platinum">
-                        Risdyanto <span className="font-mono text-hq-muted">(@risdyanto)</span>
+                        <span className="font-mono">@{currentUsername}</span>
                       </div>
                       <div className="text-[11.5px] text-hq-muted">
-                        Workspace Owner · Primary reviewer for WorkItem approvals
+                        Authenticated workspace user · Primary reviewer for WorkItem approvals
                       </div>
                     </div>
                   </div>
