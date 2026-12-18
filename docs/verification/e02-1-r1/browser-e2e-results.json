@@ -1,0 +1,117 @@
+{
+  "results": [
+    {
+      "step": 1,
+      "name": "Buka Agent HQ: layar login tampil",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 2,
+      "name": "Login sebagai owner berhasil",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 3,
+      "name": "Identitas terautentikasi: server /me = owner; HUD memakai principal itu",
+      "ok": true,
+      "detail": "me.principal=owner; Account menu (owner)"
+    },
+    {
+      "step": 4,
+      "name": "Office terbuka",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 5,
+      "name": "Tidak ada identitas seed di Office/HUD (teks, SVG, sprite Claude, gambar standby)",
+      "ok": true,
+      "detail": "bocor=[] sprite=0 gambar=/assets/office-floorplan-standby.png"
+    },
+    {
+      "step": 6,
+      "name": "Badge LIVE tidak muncul tanpa sesi; indikator BACKEND terpisah tampil",
+      "ok": true,
+      "detail": "LIVE=0; chip=\"BACKEND OK\""
+    },
+    {
+      "step": 7,
+      "name": "Attention Center tertutup saat Office pertama tampil",
+      "ok": true,
+      "detail": "popover terbuka=0"
+    },
+    {
+      "step": 8,
+      "name": "Attention Center terbuka hanya setelah klik pengguna; tanpa request palsu",
+      "ok": true,
+      "detail": "popover=1"
+    },
+    {
+      "step": 9,
+      "name": "Communication: empty state jujur",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 10,
+      "name": "Multi-Agent: empty state jujur",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 11,
+      "name": "Registrasi workspace dari browser lewat proxy Vite = 201 (bukan 403)",
+      "ok": true,
+      "detail": "status=201"
+    },
+    {
+      "step": 12,
+      "name": "Pilih workspace aktual di UI",
+      "ok": true,
+      "detail": "[\"Pilih workspace\",\"proj-a\"]"
+    },
+    {
+      "step": 13,
+      "name": "Browser tidak menerima CSRF 403 (tidak ada respons 403, tidak ada pesan CSRF di UI)",
+      "ok": true,
+      "detail": "403=[]"
+    },
+    {
+      "step": 14,
+      "name": "Server menyimpan pilihan workspace (/me.workspace_id = id proj-a)",
+      "ok": true,
+      "detail": "workspace_id=ad87b62b045e642d"
+    },
+    {
+      "step": 15,
+      "name": "Reload: workspace yang sama tetap terpilih",
+      "ok": true,
+      "detail": "label=proj-a"
+    },
+    {
+      "step": 16,
+      "name": "Agent Profile dari database tampil (nama + revisi) dan Sesi native: 0",
+      "ok": true,
+      "detail": "owner | Pilih workspace | proj-a | Profil agen: owner · revisi 1 | Sesi native: 0 | Logout"
+    },
+    {
+      "step": 17,
+      "name": "Logout: kembali ke layar login",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": 18,
+      "name": "Cookie lama dipakai ulang: GET /me dan mutasi = 401",
+      "ok": true,
+      "detail": "GET /me=401; PUT /me/workspace=401"
+    }
+  ],
+  "statuses": {
+    "200": 18,
+    "201": 1,
+    "401": 3
+  }
+}

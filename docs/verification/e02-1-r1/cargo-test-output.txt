@@ -1,0 +1,24 @@
+test f01_authentication_lifecycle ... ok
+test f02_workspace_registry_security ... ok
+test f03_profile_and_restart_persistence ... ok
+test f04_password_storage_and_anon_denial ... ok
+test f05_csrf_origin_host_contract ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.97s
+test t01_live_event_delivery ... ok
+test t02_multiple_subscribers ... ok
+test t03_duplicate_and_reconnect_dedupe ... ok
+test t04_reconnect_from_cursor ... ok
+test t05_snapshot_boundary_no_gap ... ok
+test t06_control_plane_restart ... ok
+test t07_slow_client_isolation ... ok
+test t08_burst_overflow_gap ... ok
+test t09_lost_command_ack_reconcile ... ok
+test t10_idempotency_and_conflict ... ok
+test t11_executor_restart_uncertain ... ok
+test t12_stale_permission_and_expiry ... ok
+test t13_revocation_stops_delivery ... ok
+test t14_retention_expired_resync ... ok
+test t15_session_privacy_isolation ... ok
+test t16_snapshot_boundary_consistency ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.51s
+EXIT=0

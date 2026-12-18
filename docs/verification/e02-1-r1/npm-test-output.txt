@@ -1,0 +1,7 @@
+# tests 79
+# suites 0
+# pass 79
+# fail 0
+# cancelled 0
+# skipped 0
+EXIT=0

@@ -1,0 +1,32 @@
+PASS  Workspace tugas teknis terdaftar (201)  — {"canonical_path":"/work/ws/e03-eng","id":"8af5964de54fc8e2","name":"e03-eng"}
+PASS  Awal: uji gagal (bug nyata ada)  — Ran 3 tests in 0.001s |  | FAILED (failures=1) | 
+PASS  Sesi mencapai status akhir completed (bukti runtime)  — status=completed
+PERMISSIONS [{"id":"per_27ab473db001OTy8p62ZvEdNMZ","action":"shell","resources":["python3 -m unittest 2>&1"]},{"id":"per_27ab4918f001j3ovlSsAgGaJ47","action":"edit","resources":["mathlib.py"]},{"id":"per_27ab49d7e001tQpo7bMpdBSTs0","action":"shell","resources":["python3 -m unittest 2>&1"]}]
+PASS  Izin nyata diminta runtime dan dijawab manusia lewat kartu  — 3 permintaan
+PASS  Verifikasi independen: python3 -m unittest lulus  — ---------------------------------------------------------------------- | Ran 3 tests in 0.001s |  | OK | 
+PASS  test_mathlib.py tidak berubah (SHA-256)  — 3636d8fa26ada2e19e4ee8622202be6bbe41e1f4b650b5e3c41da04764cbbac4
+PASS  Tidak ada berkas lain dibuat  — mathlib.py test_mathlib.py
+DIFF
+--- /tmp/mathlib.orig	2026-12-15 17:16:01.443568121 +0000
++++ mathlib.py	2026-12-15 17:16:25.039847572 +0000
+@@ -4,7 +4,7 @@
+ 
+ def average(values):
+     """Return the arithmetic mean of a non-empty list."""
+-    return sum(values) / (len(values) - 1)
++    return sum(values) / len(values)
+ 
+ 
+ def clamp(x, lo, hi):
+
+PASS  Diff nyata pada mathlib.py (perbaikan average)
+PASS  Bukti server mencatat mathlib.py termodifikasi, tanpa berkas tambahan  — {"added":[],"baseline_ms":1797354969827,"captured_ms":1797354989714,"modified":[{"before_sha256":"30ffe4f9590e26a04381585e6b6c26434ac88ff087051e8dbe87cef03adb885d","path":"mathlib.py","sha256":"87da14321282e74b269bd773b58ce4993d6f65fa8ad75623e9342306a2e2de12","size":205}],"removed":[],"truncated":false,"unchanged_count":1}
+PASS  Konteks kerja tersimpan (tujuan, lingkup, kriteria, profil)  — {"acceptance":"python3 -m unittest lulus semua; test_mathlib.py tidak berubah.","agent_profile":{"principal":"owner","revision":1},"created_ms":1797354969819,"objective":"The unit tests in this worksp
+PASS  Penerimaan belum dinilai (selesai eksekusi bukan penerimaan)
+PASS  Native session id & model dari runtime  — ses_d854ba20effe185sKk76xTqVWP opencode/big-pickle
+PASS  Server native ditutup bersih  — VerifiedCleanWithinSession
+PASS  Reload: Session Inspector menampilkan tujuan, bukti berkas, penerimaan belum dinilai
+PASS  Tidak ada respons API >=400 tak terduga / galat halaman
+CGROUP pids/mem/peak: 43 131952640
+TOTAL 15  PASS 15  FAIL 0
+done

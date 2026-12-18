@@ -1,0 +1,20 @@
+PASS  01 Buka Agent HQ: layar login tampil
+PASS  02 Login sebagai owner berhasil
+PASS  03 Identitas terautentikasi: server /me = owner; HUD memakai principal itu  — me.principal=owner; Account menu (owner)
+PASS  04 Office terbuka
+PASS  05 Tidak ada identitas seed di Office/HUD (teks, SVG, sprite Claude, gambar standby)  — bocor=[] sprite=0 gambar=/assets/office-floorplan-standby.png
+PASS  06 Badge LIVE tidak muncul tanpa sesi; indikator BACKEND terpisah tampil  — LIVE=0; chip="BACKEND OK"
+PASS  07 Attention Center tertutup saat Office pertama tampil  — popover terbuka=0
+PASS  08 Attention Center terbuka hanya setelah klik pengguna; tanpa request palsu  — popover=1
+PASS  09 Communication: empty state jujur
+PASS  10 Multi-Agent: empty state jujur
+PASS  11 Registrasi workspace dari browser lewat proxy Vite = 201 (bukan 403)  — status=201
+PASS  12 Pilih workspace aktual di UI  — ["Pilih workspace","proj-a"]
+PASS  13 Browser tidak menerima CSRF 403 (tidak ada respons 403, tidak ada pesan CSRF di UI)  — 403=[]
+PASS  14 Server menyimpan pilihan workspace (/me.workspace_id = id proj-a)  — workspace_id=ad87b62b045e642d
+PASS  15 Reload: workspace yang sama tetap terpilih  — label=proj-a
+PASS  16 Agent Profile dari database tampil (nama + revisi) dan Sesi native: 0  — owner | Pilih workspace | proj-a | Profil agen: owner · revisi 1 | Sesi native: 0 | Logout
+PASS  17 Logout: kembali ke layar login
+PASS  18 Cookie lama dipakai ulang: GET /me dan mutasi = 401  — GET /me=401; PUT /me/workspace=401
+RESPONSE_STATUS_COUNTS {"200":18,"201":1,"401":3}
+E2E_SUMMARY steps=18 pass=18 fail=0

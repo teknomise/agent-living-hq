@@ -1,0 +1,277 @@
+{
+  "results": [
+    {
+      "name": "Login sebagai owner",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Workspace sintetis terdaftar lewat browser (201)",
+      "ok": true,
+      "detail": "{\"canonical_path\":\"/work/ws/e03-ws\",\"id\":\"8bb89c72c7572ad6\",\"name\":\"e03-ws\"}"
+    },
+    {
+      "name": "Browser memilih workspace terdaftar (server menyimpan pilihan)",
+      "ok": true,
+      "detail": "workspace_id=8bb89c72c7572ad6"
+    },
+    {
+      "name": "Awal: tidak ada sesi/LIVE karangan",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A: OpenCode meminta izin nyata; keputusan manusia lewat kartu di browser",
+      "ok": true,
+      "detail": "[{\"id\":\"per_27ab5ff95001b8NuC5RF5xI9y2\",\"action\":\"edit\",\"resources\":[\"E03_NATIVE_PROOF.txt\"]}]"
+    },
+    {
+      "name": "A: sesi tersimpan di server (id HQ + native id dari runtime)",
+      "ok": true,
+      "detail": "hq=ses-ecad88fd9259774f6217 native=ses_d854a16cfffePdiYCr559GKkTn"
+    },
+    {
+      "name": "A: model berasal dari runtime (bukan karangan, bukan override)",
+      "ok": true,
+      "detail": "model=opencode/big-pickle"
+    },
+    {
+      "name": "A: file hasil diverifikasi langsung dari workspace (isi + SHA-256)",
+      "ok": true,
+      "detail": "sha256=ca102f5b299f89b299dadb900966af9813c61d4aa33c777f76267b832696ac30"
+    },
+    {
+      "name": "A: Communication menampilkan output aktual OpenCode (teks hasil + aktivitas tool)",
+      "ok": true,
+      "detail": "probe=Created E03_NATIVE_PROOF.txt w"
+    },
+    {
+      "name": "A: server native ditutup & diverifikasi bersih setelah selesai (tidak ada proses tertinggal)",
+      "ok": true,
+      "detail": "serve=0 report=VerifiedCleanWithinSession"
+    },
+    {
+      "name": "A: tepat satu spawn untuk sesi pertama",
+      "ok": true,
+      "detail": "spawn_count=1"
+    },
+    {
+      "name": "A: Session Inspector menampilkan rantai identitas (HQ session, native session, attempt, Executor session, model dari runtime)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B: reload memunculkan sesi dari snapshot server, transkrip tidak terduplikasi",
+      "ok": true,
+      "detail": "kemunculan=1"
+    },
+    {
+      "name": "B: identitas native sama setelah reload",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C: follow-up memakai native session ID yang sama pada sesi logis yang sama",
+      "ok": true,
+      "detail": "native=ses_d854a16cfffePdiYCr559GKkTn attempts=2"
+    },
+    {
+      "name": "C: file kedua dibuat, file pertama tidak berubah (SHA-256)",
+      "ok": true,
+      "detail": "sha2=ca86c13387e0d57b3a93fb4c5cde335d92e78263ba6ff7792983b9542e5ad4a4"
+    },
+    {
+      "name": "C: dua eksekusi berbeda, dua spawn tercatat",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C: hanya dua file bukti di workspace (tidak ada file lain)",
+      "ok": true,
+      "detail": "E03_FOLLOWUP_PROOF.txt E03_NATIVE_PROOF.txt"
+    },
+    {
+      "name": "P: izin ditolak manusia -> runtime tidak menulis berkas; hasil dilaporkan apa adanya",
+      "ok": true,
+      "detail": "ditolak=1 berkas_tidak_ada=1 status=failed"
+    },
+    {
+      "name": "E03.05: izin shell nyata diminta runtime dan dijawab manusia",
+      "ok": true,
+      "detail": "[{\"id\":\"per_27ab6789d001psa5KWANJdtgVd\",\"action\":\"shell\",\"resources\":[\"sleep 45\"]}]"
+    },
+    {
+      "name": "B: saat berjalan — LIVE hanya muncul dengan bukti Executor (status running, phase RUNNING)",
+      "ok": true,
+      "detail": "status=running phase=RUNNING"
+    },
+    {
+      "name": "B: composer tidak mengirim instruksi baru saat eksekusi berjalan",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B: reload saat berjalan — sesi tampil dari snapshot server, identitas native tetap sama, tetap LIVE",
+      "ok": true,
+      "detail": "native=ses_d85499b93ffeJcMiQB1enQsuik"
+    },
+    {
+      "name": "B: setiap koneksi WebSocket — event live dimulai ketat setelah head_seq snapshot (tanpa duplikasi)",
+      "ok": true,
+      "detail": "[{\"url\":\"/api/ws?session_id=exec-48-cp-48-1&after_seq=0&generation=1\",\"snapshotHead\":1,\"firstLiveSeq\":2,\"liveEvents\":14,\"strictlyAfter\":true},{\"url\":\"/api/ws?session_id=exec-48-cp-48-373&after_seq=0&generation=1\",\"snapshotHead\":1,\"firstLiveSeq\":2,\"liveEvents\":14,\"strictlyAfter\":true},{\"url\":\"/api/ws?session_id=exec-48-cp-48-773&after_seq=0&generation=1\",\"snapshotHead\":1,\"firstLiveSeq\":2,\"liveEvents\":11,\"strictlyAfter\":true},{\"url\":\"/api/ws?session_id=exec-48-cp-48-1260&after_seq=0&generation=1\",\"snapshotHead\":1,\"firstLiveSeq\":2,\"liveEvents\":7,\"strictlyAfter\":true},{\"url\":\"/api/ws?session_id=exec-48-cp-48-1260&after_seq=0&generation=1\",\"snapshotHead\":8,\"firstLiveSeq\":null,\"liveEvents\":0,\"strictlyAfter\":true}]"
+    },
+    {
+      "name": "D: Stop lewat UI — Executor menerima cancel, status cancelled dengan laporan verifikasi",
+      "ok": true,
+      "detail": "{\"direct_child_reaped\":true,\"elapsed_ms\":95,\"escaped\":[],\"failure_detail\":null,\"io_end_observed\":true,\"io_workers_joined\":true,\"session_empty\":true,\"status\":\"VerifiedCleanWithinSession\",\"zombies\":[]}"
+    },
+    {
+      "name": "D: tidak ada proses yatim di kontainer setelah Stop",
+      "ok": true,
+      "detail": "proses opencode/sleep tersisa=0"
+    },
+    {
+      "name": "D: UI menampilkan hasil cancel sesuai bukti",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "E: Control Plane dimatikan paksa lalu dinyalakan ulang (Executor tetap hidup)",
+      "ok": true,
+      "detail": "cp_lama=48 executor=58"
+    },
+    {
+      "name": "E: setelah CP restart, sesi direkonsiliasi dari Executor (bukan spawn baru): spawn_count tidak berubah",
+      "ok": true,
+      "detail": "spawn 5 -> 5"
+    },
+    {
+      "name": "E: status sesudah restart sesuai bukti (running terbukti oleh Executor, bukan dugaan)",
+      "ok": true,
+      "detail": "status=running phase=RUNNING"
+    },
+    {
+      "name": "E: UI tetap memuat sesi yang sama setelah restart",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Tidak ada respons API >=400 tak terduga dan tidak ada galat halaman",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "evidence": {
+    "permissionsA": [
+      {
+        "id": "per_27ab5ff95001b8NuC5RF5xI9y2",
+        "action": "edit",
+        "resources": [
+          "E03_NATIVE_PROOF.txt"
+        ]
+      }
+    ],
+    "session1": {
+      "hq": "ses-ecad88fd9259774f6217",
+      "native": "ses_d854a16cfffePdiYCr559GKkTn",
+      "attempt1": "ses-ecad88fd9259774f6217-a1",
+      "executor1": "exec-48-cp-48-1",
+      "model": "opencode/big-pickle",
+      "attempt2": "ses-ecad88fd9259774f6217-a2",
+      "executor2": "exec-48-cp-48-373"
+    },
+    "file1": {
+      "sha256": "ca102f5b299f89b299dadb900966af9813c61d4aa33c777f76267b832696ac30"
+    },
+    "permissionsC": [
+      {
+        "id": "per_27ab63485001aTrRqjLCGPWG0X",
+        "action": "edit",
+        "resources": [
+          "E03_FOLLOWUP_PROOF.txt"
+        ]
+      }
+    ],
+    "file2": {
+      "sha256": "ca86c13387e0d57b3a93fb4c5cde335d92e78263ba6ff7792983b9542e5ad4a4"
+    },
+    "workspaceFiles": "E03_FOLLOWUP_PROOF.txt E03_NATIVE_PROOF.txt",
+    "permissionsP": [
+      {
+        "id": "per_27ab655a7001oHMRyAGGCAFfyF",
+        "action": "edit",
+        "resources": [
+          "REJECT_ME.txt"
+        ]
+      }
+    ],
+    "permissionsLong": [
+      {
+        "id": "per_27ab6789d001psa5KWANJdtgVd",
+        "action": "shell",
+        "resources": [
+          "sleep 45"
+        ]
+      }
+    ],
+    "streamBoundary": [
+      {
+        "url": "/api/ws?session_id=exec-48-cp-48-1&after_seq=0&generation=1",
+        "snapshotHead": 1,
+        "firstLiveSeq": 2,
+        "liveEvents": 14,
+        "strictlyAfter": true
+      },
+      {
+        "url": "/api/ws?session_id=exec-48-cp-48-373&after_seq=0&generation=1",
+        "snapshotHead": 1,
+        "firstLiveSeq": 2,
+        "liveEvents": 14,
+        "strictlyAfter": true
+      },
+      {
+        "url": "/api/ws?session_id=exec-48-cp-48-773&after_seq=0&generation=1",
+        "snapshotHead": 1,
+        "firstLiveSeq": 2,
+        "liveEvents": 11,
+        "strictlyAfter": true
+      },
+      {
+        "url": "/api/ws?session_id=exec-48-cp-48-1260&after_seq=0&generation=1",
+        "snapshotHead": 1,
+        "firstLiveSeq": 2,
+        "liveEvents": 7,
+        "strictlyAfter": true
+      },
+      {
+        "url": "/api/ws?session_id=exec-48-cp-48-1260&after_seq=0&generation=1",
+        "snapshotHead": 8,
+        "firstLiveSeq": null,
+        "liveEvents": 0,
+        "strictlyAfter": true
+      }
+    ],
+    "processesBeforeStop": "4",
+    "processesAfterStop": "0",
+    "cancelReport": {
+      "direct_child_reaped": true,
+      "elapsed_ms": 95,
+      "escaped": [],
+      "failure_detail": null,
+      "io_end_observed": true,
+      "io_workers_joined": true,
+      "session_empty": true,
+      "status": "VerifiedCleanWithinSession",
+      "zombies": []
+    },
+    "longFileAbsent": "1",
+    "cpRestart": {
+      "spawnBefore": "5",
+      "spawnAfter": "5",
+      "statusAfter": "running",
+      "phaseAfter": "RUNNING",
+      "executorSession": "exec-48-cp-48-3193",
+      "finalStatus": "cancelled"
+    }
+  }
+}

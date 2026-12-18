@@ -1,0 +1,11 @@
+--- /tmp/mathlib.orig	2026-12-15 17:16:01.443568121 +0000
++++ mathlib.py	2026-12-15 17:16:25.039847572 +0000
+@@ -4,7 +4,7 @@
+ 
+ def average(values):
+     """Return the arithmetic mean of a non-empty list."""
+-    return sum(values) / (len(values) - 1)
++    return sum(values) / len(values)
+ 
+ 
+ def clamp(x, lo, hi):

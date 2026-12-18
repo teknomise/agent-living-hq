@@ -1,0 +1,34 @@
+PASS  Login sebagai owner
+PASS  Workspace sintetis terdaftar lewat browser (201)  — {"canonical_path":"/work/ws/e03-ws","id":"8bb89c72c7572ad6","name":"e03-ws"}
+PASS  Browser memilih workspace terdaftar (server menyimpan pilihan)  — workspace_id=8bb89c72c7572ad6
+PASS  Awal: tidak ada sesi/LIVE karangan
+PASS  A: OpenCode meminta izin nyata; keputusan manusia lewat kartu di browser  — [{"id":"per_27ab5ff95001b8NuC5RF5xI9y2","action":"edit","resources":["E03_NATIVE_PROOF.txt"]}]
+PASS  A: sesi tersimpan di server (id HQ + native id dari runtime)  — hq=ses-ecad88fd9259774f6217 native=ses_d854a16cfffePdiYCr559GKkTn
+PASS  A: model berasal dari runtime (bukan karangan, bukan override)  — model=opencode/big-pickle
+PASS  A: file hasil diverifikasi langsung dari workspace (isi + SHA-256)  — sha256=ca102f5b299f89b299dadb900966af9813c61d4aa33c777f76267b832696ac30
+PASS  A: Communication menampilkan output aktual OpenCode (teks hasil + aktivitas tool)  — probe=Created E03_NATIVE_PROOF.txt w
+PASS  A: server native ditutup & diverifikasi bersih setelah selesai (tidak ada proses tertinggal)  — serve=0 report=VerifiedCleanWithinSession
+PASS  A: tepat satu spawn untuk sesi pertama  — spawn_count=1
+PASS  A: Session Inspector menampilkan rantai identitas (HQ session, native session, attempt, Executor session, model dari runtime)
+PASS  B: reload memunculkan sesi dari snapshot server, transkrip tidak terduplikasi  — kemunculan=1
+PASS  B: identitas native sama setelah reload
+PASS  C: follow-up memakai native session ID yang sama pada sesi logis yang sama  — native=ses_d854a16cfffePdiYCr559GKkTn attempts=2
+PASS  C: file kedua dibuat, file pertama tidak berubah (SHA-256)  — sha2=ca86c13387e0d57b3a93fb4c5cde335d92e78263ba6ff7792983b9542e5ad4a4
+PASS  C: dua eksekusi berbeda, dua spawn tercatat
+PASS  C: hanya dua file bukti di workspace (tidak ada file lain)  — E03_FOLLOWUP_PROOF.txt E03_NATIVE_PROOF.txt
+PASS  P: izin ditolak manusia -> runtime tidak menulis berkas; hasil dilaporkan apa adanya  — ditolak=1 berkas_tidak_ada=1 status=failed
+PASS  E03.05: izin shell nyata diminta runtime dan dijawab manusia  — [{"id":"per_27ab6789d001psa5KWANJdtgVd","action":"shell","resources":["sleep 45"]}]
+PASS  B: saat berjalan — LIVE hanya muncul dengan bukti Executor (status running, phase RUNNING)  — status=running phase=RUNNING
+PASS  B: composer tidak mengirim instruksi baru saat eksekusi berjalan
+PASS  B: reload saat berjalan — sesi tampil dari snapshot server, identitas native tetap sama, tetap LIVE  — native=ses_d85499b93ffeJcMiQB1enQsuik
+PASS  B: setiap koneksi WebSocket — event live dimulai ketat setelah head_seq snapshot (tanpa duplikasi)  — [{"url":"/api/ws?session_id=exec-48-cp-48-1&after_seq=0&generation=1","snapshotHead":1,"firstLiveSeq":2,"liveEvents":14,"strictlyAfter":true},{"url":"/api/ws?session_id=exec-48-cp-48-373&after_seq=0&generation=1","snapshotHead":1,"firstLiveSeq":2,"liveEvents":14,"strictlyAfter":true},{"url":"/api/ws?session_id=exec-48-cp-48-773&after_seq=0&generation=1","snapshotHead":1,"firstLiveSeq":2,"liveEvents":11,"strictlyAfter":true},{"url":"/api/ws?session_id=exec-48-cp-48-1260&after_seq=0&generation=1","snapshotHead":1,"firstLiveSeq":2,"liveEvents":7,"strictlyAfter":true},{"url":"/api/ws?session_id=exec-48-cp-48-1260&after_seq=0&generation=1","snapshotHead":8,"firstLiveSeq":null,"liveEvents":0,"strictlyAfter":true}]
+PASS  D: Stop lewat UI — Executor menerima cancel, status cancelled dengan laporan verifikasi  — {"direct_child_reaped":true,"elapsed_ms":95,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+PASS  D: tidak ada proses yatim di kontainer setelah Stop  — proses opencode/sleep tersisa=0
+PASS  D: UI menampilkan hasil cancel sesuai bukti
+PASS  E: Control Plane dimatikan paksa lalu dinyalakan ulang (Executor tetap hidup)  — cp_lama=48 executor=58
+PASS  E: setelah CP restart, sesi direkonsiliasi dari Executor (bukan spawn baru): spawn_count tidak berubah  — spawn 5 -> 5
+PASS  E: status sesudah restart sesuai bukti (running terbukti oleh Executor, bukan dugaan)  — status=running phase=RUNNING
+PASS  E: UI tetap memuat sesi yang sama setelah restart
+PASS  Tidak ada respons API >=400 tak terduga dan tidak ada galat halaman
+
+TOTAL 32  PASS 32  FAIL 0

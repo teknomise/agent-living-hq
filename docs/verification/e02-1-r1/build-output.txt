@@ -1,0 +1,6 @@
+✓ 1684 modules transformed.
+dist/index.html                   1.49 kB │ gzip:   0.69 kB
+dist/assets/index-DNFAzYOX.css   69.28 kB │ gzip:  11.11 kB
+dist/assets/index-i7u7GXL0.js   428.58 kB │ gzip: 111.10 kB
+✓ built in 1.77s
+build EXIT=0
