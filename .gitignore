@@ -1,6 +1,7 @@
 # Dependencies
 node_modules/
 node_modules.tmp/
+target/
 .pnpm-store/
 .yarn/cache/
 .yarn/unplugged/
