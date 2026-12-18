@@ -1,0 +1,107 @@
+   Compiling typenum v1.20.1
+   Compiling getrandom v0.4.4
+   Compiling cpufeatures v0.3.2
+   Compiling futures-util v0.3.34
+   Compiling generic-array v0.14.7
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling digest v0.10.7
+   Compiling chacha20 v0.10.2
+   Compiling rand v0.10.5
+   Compiling uuid v1.29.3
+   Compiling geo v0.34.0
+   Compiling surrealdb-parse-common v4.1.0
+   Compiling futures-executor v0.3.34
+   Compiling futures v0.3.34
+   Compiling blake2 v0.10.6
+   Compiling hmac v0.12.1
+   Compiling revision v0.30.0
+   Compiling pbkdf2 v0.12.2
+   Compiling argon2 v0.5.3
+   Compiling sha1 v0.10.7
+   Compiling surrealdb-protocol v0.14.2
+   Compiling sha2 v0.10.9
+   Compiling surrealdb-iam v4.1.0
+   Compiling surrealdb-types v4.1.0
+   Compiling tungstenite v0.29.0
+   Compiling tokio-tungstenite v0.29.0
+   Compiling hybrid-array v0.4.16
+   Compiling tower v0.5.3
+   Compiling axum v0.8.9
+   Compiling surrealdb-common v4.1.0
+   Compiling surrealdb-cnf v4.1.0
+   Compiling surrealdb-rpc v4.1.0
+   Compiling surrealdb-engine-api v4.1.0
+   Compiling surrealdb v4.1.0
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.2
+   Compiling const-oid v0.10.3
+   Compiling digest v0.11.3
+   Compiling sha1 v0.11.0
+   Compiling tungstenite v0.30.0
+   Compiling agent-hq-poc07 v0.1.0 (/workspace)
+   Compiling tokio-tungstenite v0.30.0
+warning: variable does not need to be mutable
+   --> tests/streaming.rs:382:5
+    |
+382 |     mut pred: F,
+    |     ----^^^^
+    |     |
+    |     help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `dropped` is never read
+    --> tests/streaming.rs:993:23
+     |
+ 993 |       let mut dropped = 0u64;
+     |                         ^^^^ this value is reassigned later and never used
+...
+ 997 | /         dropped = health
+ 998 | |             .get("dropped_queue_items_total")
+ 999 | |             .and_then(|v| v.as_u64())
+1000 | |             .unwrap_or(0);
+     | |_________________________- `dropped` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `agent-hq-poc07` (test "streaming") generated 2 warnings (run `cargo fix --test "streaming" -p agent-hq-poc07` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 34.01s
+     Running tests/streaming.rs (target/debug/build/agent-hq-poc07/99070bd24e873aaa/out/streaming-99070bd24e873aaa)
+
+running 16 tests
+test t01_live_event_delivery ... T01 PASS execution=exec-1466-cp-1466-1
+ok
+test t02_multiple_subscribers ... T02 PASS execution=exec-1512-cp-1512-1
+ok
+test t03_duplicate_and_reconnect_dedupe ... T03 PASS execution=exec-1558-cp-1558-1 cursor=3
+ok
+test t04_reconnect_from_cursor ... T04 PASS execution=exec-1604-cp-1604-1 cursor=3
+ok
+test t05_snapshot_boundary_no_gap ... T05 PASS execution=exec-1650-cp-1650-1 cursor=6 snap_head=11 last=14
+ok
+test t06_control_plane_restart ... T06 PASS execution=exec-1696-cp-1696-1 cursor=3 ticks=2->10
+ok
+test t07_slow_client_isolation ... T07 PASS execution=exec-1747-cp-1747-1
+ok
+test t08_burst_overflow_gap ... T08 PASS execution=exec-1793-cp-1793-1 dropped_total=52
+ok
+test t09_lost_command_ack_reconcile ... T09 PASS session=exec-1839-cp-1839-1 query={"census_pids":[1844],"direct_reaped":false,"head_seq":3,"ok":true,"opencode_session_id":null,"output_tail":"FIXTURE_READY echo\r\nafter-ack-loss\r\nECHO:after-ack-loss\r\n","permission_revision":1,"pgid":1844,"phase":"RUNNING","protocol_version":1,"request_id":"cp-1839-5","root_pid":1844,"session_id":"exec-1839-cp-1839-1","sid":1844,"spawn_count":1,"type":"QueryResponse"}
+ok
+test t10_idempotency_and_conflict ... T10 PASS execution=exec-1885-cp-1885-1
+ok
+test t11_executor_restart_uncertain ... T11 PASS execution=exec-1931-cp-1931-1 phase_after_restart=UNKNOWN
+ok
+test t12_stale_permission_and_expiry ... T12 PASS execution=exec-1982-cp-1982-1 revision=1
+ok
+test t13_revocation_stops_delivery ... T13 PASS execution=exec-2028-cp-2028-1
+ok
+test t14_retention_expired_resync ... T14 PASS execution=exec-2074-cp-2074-1
+ok
+test t15_session_privacy_isolation ... T15 PASS alice=exec-2120-cp-2120-1 bob=exec-2120-cp-2120-3
+ok
+test t16_snapshot_boundary_consistency ... T16 PASS terminal_head=2 live_head=2 last=5
+ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.21s
+

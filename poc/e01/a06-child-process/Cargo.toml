@@ -1,0 +1,10 @@
+[package]
+name = "agent-hq-a06-poc"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "process", "io-util", "time"] }
+
+[dev-dependencies]
+tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "process", "io-util", "time"] }

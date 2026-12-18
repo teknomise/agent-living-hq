@@ -1,0 +1,59 @@
+   Compiling typenum v1.20.1
+   Compiling futures-macro v0.3.34
+   Compiling futures-util v0.3.34
+   Compiling generic-array v0.14.7
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling digest v0.10.7
+   Compiling sha1 v0.10.7
+   Compiling cpufeatures v0.3.2
+   Compiling tungstenite v0.29.0
+   Compiling hybrid-array v0.4.16
+   Compiling tower v0.5.3
+   Compiling tokio-tungstenite v0.29.0
+   Compiling getrandom v0.4.4
+   Compiling rand_core v0.10.1
+   Compiling axum v0.8.9
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.2
+   Compiling const-oid v0.10.3
+   Compiling digest v0.11.3
+   Compiling chacha20 v0.10.2
+   Compiling rand v0.10.5
+   Compiling sha1 v0.11.0
+   Compiling tungstenite v0.30.0
+   Compiling agent-hq-poc03 v0.1.0 (/workspace)
+   Compiling tokio-tungstenite v0.30.0
+warning: fields `ipc_dir` and `state_dir` are never read
+   --> tests/opencode_native.rs:120:5
+    |
+118 | struct Harness {
+    |        ------- fields in this struct
+119 |     dir: PathBuf,
+120 |     ipc_dir: PathBuf,
+    |     ^^^^^^^
+121 |     state_dir: PathBuf,
+    |     ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `agent-hq-poc03` (test "opencode_native") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.99s
+     Running tests/opencode_native.rs (target/debug/build/agent-hq-poc03/63c5987fc2786fce/out/opencode_native-63c5987fc2786fce)
+
+running 1 test
+test poc03_native_success_interrupt_resume ... NOTE poc03 model=<opencode-builtin-default> opencode_bin=/workspace/poc03run/bin/opencode
+NOTE workspace ws1 git_init=true
+NOTE session_export exit=Some(0) bytes=7667 contains_native_id=true
+POC03_EVIDENCE success session_id=exec-1189-cp-1189-1 native_session_id=ses_d8892af1effeac2KbNDHF0y7tM spawn_count=1 output_sha256=b5a77bb8da32f2d6cca006a88a2a3dba336ac26019a3f23e26bf0c3d25338a49 export_bytes=7667
+NOTE workspace ws2 git_init=true
+NOTE interrupt observe saw_sleep_in_output=false
+NOTE interrupt report direct_reaped=true session_empty=true io_workers_joined=true status="VerifiedCleanWithinSession"
+NOTE session_export exit=Some(0) bytes=4142 contains_native_id=true
+NOTE interrupt export bytes=4142 mentions_cancel_or_interrupt=true mentions_error=true
+POC03_EVIDENCE resume session_id=exec-1189-cp-1189-27 native_session_id=ses_d889285d6ffelvDF4UVYGixrSA spawn_count=3 resumed_sha256=d2eeb123f8af837b609608a2271a2719abc790865e081f98a8a97136ff9d4980
+POC03 PASS native_success_interrupt_resume
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 59.26s
+

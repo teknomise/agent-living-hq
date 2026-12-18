@@ -1,0 +1,37 @@
+--- path diagnostics for fixture exec as uid1002 ---
+drwxr-xr-x 1 root root    4096 Dec 14 18:21 /
+drwxr-xr-x 9 1000 1000    4096 Dec 14 18:21 /workspace
+drwxr-xr-x 3 1000 1000    4096 Dec 14 18:20 /workspace/target
+drwxr-xr-x 5 1000 1000    4096 Dec 14 18:21 /workspace/target/debug
+-rwxr-xr-x 2 1000 1000 4990648 Dec 14 18:21 /workspace/target/debug/poc-fixture
+FIXTURE_READY echo
+drwx--x--- 2 agent-hq-executor agent-hq-ipc 4096 Dec 14 18:21 /workspace/poc01-uid/ipc
+srw-rw---- 1 agent-hq-executor agent-hq-ipc 0 Dec 14 18:21 /workspace/poc01-uid/ipc/executor.sock
+principal=agent-hq-cp
+uid=1001
+pid=99
+starttime=137958185
+cgroup=
+HTTP/1.1 200 OK
+content-type: application/json
+content-length: 43
+connection: close
+date: Mon, 14 Dec 2026 18:21:28 GMT
+
+{"service":"agent-hq-server","status":"ok"}--- spawn echo via CP uid1001 -> Executor uid1002 ---
+HTTP/1.1 201 Created
+content-type: application/json
+content-length: 246
+connection: close
+date: Mon, 14 Dec 2026 18:21:28 GMT
+
+{"idempotency_key":"uidprobe-1","ok":true,"pgid":115,"phase":"EXECUTING","pid":115,"protocol_version":1,"replayed":false,"request_id":"cp-99-1","session_id":"exec-99-cp-99-1","sid":115,"spawn_count":1,"starttime":137958286,"type":"SpawnResponse"}spawn-count-file:
+1
+--- executor.log ---
+[poc01-executor] listening socket=/workspace/poc01-uid/ipc/executor.sock ledger_epoch=1
+[poc01-executor] spawned session=exec-99-cp-99-1 pid=115 sid=115 spawn_count=1
+
+Session terminated, killing shell...--- server.log ---
+[agent-hq-server] listening http://127.0.0.1:18081 pid=99
+
+Session terminated, killing shell...

@@ -1,0 +1,31 @@
+drwx--x--- 2 agent-hq-executor agent-hq-ipc 4096 Dec 14 18:07 /workspace/poc01-uid/ipc
+srw-rw---- 1 agent-hq-executor agent-hq-ipc 0 Dec 14 18:07 /workspace/poc01-uid/ipc/executor.sock
+principal=agent-hq-cp
+uid=1001
+pid=94
+starttime=137877441
+cgroup=
+-rw-r--r-- 1 agent-hq-cp agent-hq-ipc 66 Dec 14 18:08 /workspace/poc01-uid/cp/cp.identity
+HTTP/1.1 200 OK
+content-type: application/json
+content-length: 43
+connection: close
+date: Mon, 14 Dec 2026 18:08:01 GMT
+
+{"service":"agent-hq-server","status":"ok"}--- spawn echo via CP uid1001 -> Executor uid1002 ---
+HTTP/1.1 502 Bad Gateway
+content-type: application/json
+content-length: 70
+connection: close
+date: Mon, 14 Dec 2026 18:08:01 GMT
+
+{"error":"executor ipc read: Connection reset by peer (os error 104)"}spawn-count-file:
+0
+--- executor.log ---
+[poc01-executor] listening socket=/workspace/poc01-uid/ipc/executor.sock ledger_epoch=1
+[poc01-executor] peer rejected: Permission denied (os error 13)
+
+Session terminated, killing shell...--- server.log ---
+[agent-hq-server] listening http://127.0.0.1:18081 pid=94
+
+Session terminated, killing shell...

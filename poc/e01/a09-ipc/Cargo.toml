@@ -1,0 +1,12 @@
+[package]
+name = "agent-hq-a09-poc"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "process", "net", "io-util", "time", "sync"] }
+serde_json = "=1.0.157"
+libc = "=0.2.191"
+
+[dev-dependencies]
+tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "process", "net", "io-util", "time", "sync"] }
