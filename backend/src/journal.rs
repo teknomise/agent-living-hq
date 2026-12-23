@@ -7,6 +7,7 @@
 //! revocation lookups. SurrealDB server 4.0.2 + Rust SDK 4.1.0
 //! (the POC02.2-proven pairing). No Live Queries are used.
 
+use crate::db::{DbError, Run, MIGRATION_DEADLINE};
 use crate::events::EventEnvelope;
 use std::time::Duration;
 use surrealdb::engine::any::Any;
@@ -93,8 +94,10 @@ impl Journal {
     }
 
     pub(crate) async fn exec(&self, sql: &str) -> Result<(), String> {
-        let resp = self.client.query(sql).await.map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+        self.client
+            .query(sql)
+            .run_within(MIGRATION_DEADLINE)
+            .await?;
         Ok(())
     }
 
@@ -167,7 +170,7 @@ impl Journal {
     }
 
     pub async fn get_intent(&self, command_id: &str) -> Result<Option<IntentOut>, String> {
-        let resp = self
+        let mut resp = self
             .client
             .query(
                 "SELECT command_id, principal, session_id, payload_hash, state, \
@@ -175,10 +178,9 @@ impl Journal {
                  WHERE command_id=$cid;",
             )
             .bind(("cid", command_id.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<IntentOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<IntentOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows.into_iter().next())
     }
 
@@ -186,7 +188,7 @@ impl Journal {
         &self,
         session_id: &str,
     ) -> Result<Option<IntentOut>, String> {
-        let resp = self
+        let mut resp = self
             .client
             .query(
                 "SELECT command_id, principal, session_id, payload_hash, state, \
@@ -194,10 +196,9 @@ impl Journal {
                  WHERE session_id=$sid AND session_id != '';",
             )
             .bind(("sid", session_id.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<IntentOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<IntentOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows.into_iter().next())
     }
 
@@ -211,8 +212,7 @@ impl Journal {
         state: &str,
         permission_revision: i64,
     ) -> Result<(), String> {
-        let resp = self
-            .client
+        self.client
             .query(
                 "CREATE command_intent SET command_id=$cid, principal=$principal, \
                  session_id=$sid, payload_hash=$hash, state=$state, \
@@ -224,9 +224,8 @@ impl Journal {
             .bind(("hash", payload_hash.to_string()))
             .bind(("state", state.to_string()))
             .bind(("rev", permission_revision))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run()
+            .await?;
         Ok(())
     }
 
@@ -236,8 +235,7 @@ impl Journal {
         state: &str,
         session_id: &str,
     ) -> Result<(), String> {
-        let resp = self
-            .client
+        self.client
             .query(
                 "UPDATE command_intent SET state=$state, session_id=$sid \
                  WHERE command_id=$cid RETURN AFTER;",
@@ -245,24 +243,21 @@ impl Journal {
             .bind(("state", state.to_string()))
             .bind(("sid", session_id.to_string()))
             .bind(("cid", command_id.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run()
+            .await?;
         Ok(())
     }
 
     pub async fn revoke_principal(&self, principal: &str, new_revision: i64) -> Result<(), String> {
-        let resp = self
-            .client
+        self.client
             .query(
                 "UPDATE command_intent SET revoked=true, permission_revision=$rev \
                  WHERE principal=$principal RETURN AFTER;",
             )
             .bind(("rev", new_revision))
             .bind(("principal", principal.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run()
+            .await?;
         Ok(())
     }
 
@@ -272,8 +267,7 @@ impl Journal {
     /// as already-mirrored and continues.
     pub async fn put_durable_event(&self, event: &EventEnvelope) -> Result<(), String> {
         let payload_json = serde_json::to_string(&event.payload).unwrap_or_default();
-        let resp = self
-            .client
+        self.client
             .query(
                 "CREATE durable_event SET event_id=$eid, stream_id=$stream, \
                  stream_seq=$seq, generation=$gen, event_type=$etype, \
@@ -287,9 +281,8 @@ impl Journal {
             .bind(("dur", event.durability.clone()))
             .bind(("payload", payload_json))
             .bind(("rms", event.received_at_ms as i64))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run()
+            .await?;
         Ok(())
     }
 
@@ -299,7 +292,7 @@ impl Journal {
         stream_id: &str,
         after_seq: i64,
     ) -> Result<Vec<DurableEventOut>, String> {
-        let resp = self
+        let mut resp = self
             .client
             .query(
                 "SELECT event_id, stream_id, stream_seq, generation, event_type, \
@@ -309,10 +302,9 @@ impl Journal {
             )
             .bind(("stream", stream_id.to_string()))
             .bind(("after", after_seq))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<DurableEventOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<DurableEventOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows)
     }
 }
@@ -362,43 +354,22 @@ impl Journal {
     /// record schema_version=1 once (additive, idempotent).
     pub async fn migrate(&self) -> Result<(), String> {
         self.ensure_schema().await?;
-        let resp = self
-            .client
-            .query("SELECT version FROM schema_version WHERE version = 1;")
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        #[derive(Debug, SurrealValue)]
-        struct VersionRow {
-            version: i64,
-        }
-        let rows: Vec<VersionRow> = resp.take(0).map_err(|e| e.to_string())?;
-        if rows.is_empty() {
-            self.exec(&format!(
-                "CREATE schema_version SET version=1, applied_ms={};",
-                crate::events::now_ms()
-            ))
-            .await?;
-        }
-        // E03: additive session/attempt schema (version 2).
-        self.migrate_v2().await?;
-        self.migrate_v3().await?;
-        Ok(())
+        self.record_version(1).await?;
+        self.migrate_registry().await
     }
 
     pub async fn count_users(&self) -> Result<usize, String> {
-        let resp = self
+        let mut resp = self
             .client
             .query("SELECT principal, password_hash FROM user_account;")
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<UserOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<UserOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows.len())
     }
 
     pub async fn create_user(&self, principal: &str, password_hash: &str) -> Result<(), String> {
-        let resp = self
+        self
             .client
             .query(
                 "CREATE user_account SET principal=$p, password_hash=$h, created_ms=$now RETURN AFTER;",
@@ -406,21 +377,18 @@ impl Journal {
             .bind(("p", principal.to_string()))
             .bind(("h", password_hash.to_string()))
             .bind(("now", crate::events::now_ms() as i64))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run().await?;
         Ok(())
     }
 
     pub async fn get_user(&self, principal: &str) -> Result<Option<UserOut>, String> {
-        let resp = self
+        let mut resp = self
             .client
             .query("SELECT principal, password_hash FROM user_account WHERE principal=$p;")
             .bind(("p", principal.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<UserOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<UserOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows.into_iter().next())
     }
 
@@ -430,8 +398,7 @@ impl Journal {
         principal: &str,
         expires_ms: i64,
     ) -> Result<(), String> {
-        let resp = self
-            .client
+        self.client
             .query(
                 "CREATE auth_session SET token_hash=$th, principal=$p, expires_ms=$exp, \
                  revoked=false, created_ms=$now RETURN AFTER;",
@@ -440,78 +407,70 @@ impl Journal {
             .bind(("p", principal.to_string()))
             .bind(("exp", expires_ms))
             .bind(("now", crate::events::now_ms() as i64))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run()
+            .await?;
         Ok(())
     }
 
     pub async fn get_session(&self, token_hash: &str) -> Result<Option<SessionOut>, String> {
-        let resp = self
+        let mut resp = self
             .client
             .query(
                 "SELECT token_hash, principal, expires_ms, revoked FROM auth_session \
                  WHERE token_hash=$th;",
             )
             .bind(("th", token_hash.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<SessionOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<SessionOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows.into_iter().next())
     }
 
     pub async fn revoke_session_by_hash(&self, token_hash: &str) -> Result<(), String> {
-        let resp = self
-            .client
+        self.client
             .query("UPDATE auth_session SET revoked=true WHERE token_hash=$th RETURN AFTER;")
             .bind(("th", token_hash.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run()
+            .await?;
         Ok(())
     }
 
     pub async fn revoke_user_sessions(&self, principal: &str) -> Result<(), String> {
-        let resp = self
+        self
             .client
             .query(
                 "UPDATE auth_session SET revoked=true WHERE principal=$p AND revoked=false RETURN AFTER;",
             )
             .bind(("p", principal.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run().await?;
         Ok(())
     }
 
     pub async fn list_workspaces(&self, owner: &str) -> Result<Vec<WorkspaceOut>, String> {
-        let resp = self
+        let mut resp = self
             .client
             .query(
                 "SELECT meta::id(id) AS rid, owner_principal, name, canonical_path \
                  FROM workspace WHERE owner_principal=$owner ORDER BY canonical_path ASC;",
             )
             .bind(("owner", owner.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<WorkspaceOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<WorkspaceOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows)
     }
 
-    pub async fn get_workspace(&self, rid: &str) -> Result<Option<WorkspaceOut>, String> {
-        let resp = self
+    pub async fn get_workspace(&self, rid: &str) -> Result<Option<WorkspaceOut>, DbError> {
+        let mut resp = self
             .client
             .query(
                 "SELECT meta::id(id) AS rid, owner_principal, name, canonical_path \
                  FROM workspace WHERE meta::id(id) = $rid;",
             )
             .bind(("rid", rid.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<WorkspaceOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<WorkspaceOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows.into_iter().next())
     }
 
@@ -527,32 +486,29 @@ impl Journal {
              canonical_path=$path, created_ms={} RETURN AFTER;",
             crate::events::now_ms()
         );
-        let resp = self
-            .client
+        self.client
             .query(sql)
             .bind(("owner", owner.to_string()))
             .bind(("name", name.to_string()))
             .bind(("path", canonical_path.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run()
+            .await?;
         Ok(())
     }
 
     pub async fn get_selection(&self, principal: &str) -> Result<Option<String>, String> {
-        let resp = self
+        let mut resp = self
             .client
             .query("SELECT workspace_id FROM user_workspace_selection WHERE principal=$p;")
             .bind(("p", principal.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<SelectionOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<SelectionOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows.into_iter().next().map(|r| r.workspace_id))
     }
 
     pub async fn set_selection(&self, principal: &str, workspace_id: &str) -> Result<(), String> {
-        let resp = self
+        let mut resp = self
             .client
             .query(
                 "UPDATE user_workspace_selection SET workspace_id=$wid, updated_ms=$now \
@@ -561,13 +517,11 @@ impl Journal {
             .bind(("wid", workspace_id.to_string()))
             .bind(("now", crate::events::now_ms() as i64))
             .bind(("p", principal.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let updated: Vec<SelectionOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let updated: Vec<SelectionOut> = resp.take(0).map_err(DbError::from)?;
         if updated.is_empty() {
-            let resp = self
-                .client
+            self.client
                 .query(
                     "CREATE user_workspace_selection SET principal=$p, workspace_id=$wid, \
                      updated_ms=$now RETURN AFTER;",
@@ -575,9 +529,8 @@ impl Journal {
                 .bind(("p", principal.to_string()))
                 .bind(("wid", workspace_id.to_string()))
                 .bind(("now", crate::events::now_ms() as i64))
-                .await
-                .map_err(|e| e.to_string())?;
-            let _checked = resp.check().map_err(|e| e.to_string())?;
+                .run()
+                .await?;
         }
         Ok(())
     }
@@ -592,8 +545,7 @@ impl Journal {
         if self.get_profile(principal).await?.is_some() {
             return Ok(());
         }
-        let resp = self
-            .client
+        self.client
             .query(
                 "CREATE agent_profile SET principal=$p, display_name=$dn, \
                  routing_json=$rj, revision=1, provenance=$prov RETURN AFTER;",
@@ -602,24 +554,22 @@ impl Journal {
             .bind(("dn", display_name.to_string()))
             .bind(("rj", routing_json.to_string()))
             .bind(("prov", provenance.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let _checked = resp.check().map_err(|e| e.to_string())?;
+            .run()
+            .await?;
         Ok(())
     }
 
-    pub async fn get_profile(&self, principal: &str) -> Result<Option<ProfileOut>, String> {
-        let resp = self
+    pub async fn get_profile(&self, principal: &str) -> Result<Option<ProfileOut>, DbError> {
+        let mut resp = self
             .client
             .query(
                 "SELECT principal, display_name, routing_json, revision, provenance \
                  FROM agent_profile WHERE principal=$p;",
             )
             .bind(("p", principal.to_string()))
-            .await
-            .map_err(|e| e.to_string())?;
-        let mut resp = resp.check().map_err(|e| e.to_string())?;
-        let rows: Vec<ProfileOut> = resp.take(0).map_err(|e| e.to_string())?;
+            .run()
+            .await?;
+        let rows: Vec<ProfileOut> = resp.take(0).map_err(DbError::from)?;
         Ok(rows.into_iter().next())
     }
 }

@@ -20,9 +20,243 @@ Rust Control Plane + Executor promoted from the accepted POC07 crate
 - Agent Profile/routing: read-only API over the provisioned profile
   row (`provenance` distinguishes initial provisioning).
 
+## Session registry (E04.01, schema v7)
+
+`agent_session` / `execution_attempt` (E03) are the persistent session registry. Every
+migration is additive, idempotent and runs at each CP start (history: R2C below):
+
+- identities kept apart: agent profile (`profile_principal`/`profile_revision`), HQ session
+  (`sid`), native runtime session (`native_session_id`), execution attempt (`attempt_id`),
+  Executor process (`execution_attempt.executor_instance_id`, R2B below; `executor_epoch` is only
+  the ledger's rollback marker, not an instance) and workspace (`workspace_id`);
+- typed state (`src/session_state.rs`): execution state (`status`), connection state
+  (`connection_state`, `last_observed_ms`) and freshness (derived on read, never stored); every
+  write goes through the state machine and is conditional on the validated state;
+- `session_active_attempt` (unique on `sid`) is created with the attempt and released in the same
+  transaction as the attempt's ended phase (COMPLETED/FAILED/CANCELLED) — and only when terminal
+  evidence matched the attempt (R2A, below);
+- the session, its first attempt and the claim are registered in one transaction
+  (`register_session`).
+
+### Cancellation safety and active-claim integrity (R2A, schema v5)
+
+- **Unresolved is not ended.** `UNKNOWN` and `CANCEL_UNVERIFIED` keep the claim, never set
+  `ended_ms`, stay in `list_open_attempts`, and cannot be followed by a new attempt. The phase, not
+  `ended_ms`, decides. `open_attempt` also refuses (inside its transaction) when ANY attempt of the
+  session is unresolved, so a missing claim row in inconsistent data is never permission.
+  A session cannot settle (completed/failed/cancelled) next to an unresolved attempt.
+- **Terminal evidence (F8).** `attempt_update` writes COMPLETED/FAILED/CANCELLED only with
+  `TerminalEvidence` (`session_state.rs`) that matches the attempt row (command id, Executor
+  session) and proves the end: a report that proves every tracked process stopped (R4, below;
+  required for COMPLETED, FAILED and CANCELLED alike), a refusal code issued before any process
+  exists (`FORBIDDEN`/`REVOKED`/`INVALID_REQUEST`/`NOT_SPAWNED`), or authoritative ledger absence after a
+  30 s window with no Executor session ever recorded (both "never ran" → FAILED). Anything else is
+  rejected (`EVIDENCE_REJECTED`) and the attempt stays unresolved. Ambiguous refusals (ledger
+  error, lost ACK) stay `UNKNOWN` until the ledger resolves them. The reason is kept in
+  `report_json.terminal_evidence`.
+- **Resolution path.** `CANCEL_UNVERIFIED` resolves only to `CANCELLED`, by repeating the cancel
+  once the Executor can prove the boundary empty. There is no force-release / force-retry.
+- **Partial containment (F9).** Replaced by the tracking of R4, below. A survivor makes the report
+  `EscapeDetected`; nothing is killed that is not provably owned. This environment runs with
+  `POC01_ALLOW_UNVERIFIED_CGROUP=1`, so a clean report never means "cgroup empty".
+- **Migration v5** (also repairs databases that already recorded v4; idempotent): unresolved
+  attempts regain the claim; a contradictory `ended_ms` on them is cleared (old value kept in
+  `legacy_ended_ms`); a claim of an ended attempt is released; a claim pointing elsewhere is never
+  swapped. Every contradiction is written once to `registry_diagnostic` and shown as
+  `diagnostics` on the session; nothing is deleted.
+- API: attempt `terminal=false`, `blocks_new_execution`, `stop_verified`, `note`; session
+  `identity.new_execution_blocked`; cancel response `cancellation.{stop_requested,
+  stop_verified, new_execution_blocked}`; a follow-up on an unresolved session → 409
+  `ATTEMPT_UNRESOLVED`.
+
 No native execution is exposed by the E02 frontend. The Executor's
 fixture/opencode spawn paths remain backend code from POC01/POC03/POC07
 for regression and E03 reuse; they are not wired into the E02 UI.
+
+### Executor identity and transaction integrity (R2B, schema v6)
+
+**Executor identity (F2).** Every Executor boot draws a random `executor_instance_id`
+(`exi-` + 128 bits); it is constant while the process lives. `ledger_epoch` keeps its one job:
+detecting a restored/rolled-back ledger. It normally survives a restart, so it cannot tell two
+Executor processes apart. Every Executor answer names the instance that answers
+(`executor_instance_id`); answers about an execution also name the instance that spawned it
+(`spawn_instance_id`, from the ledger). An attempt is bound to its spawning instance once.
+Attempts and ledger records from before R2B have no id: that reads as *unknown* and is never
+derived from PID, time, epoch or session id. A successor instance may only report `UNKNOWN` or
+`RECONCILED_RUNNING` for an attempt it did not spawn; full recovery is E04.02/E04.09.
+
+**One versioned aggregate (F3, F4, F10).** A session, its attempts and its claim change together
+under `agent_session.registry_rev`. Every write loads them, decides in Rust, and commits one
+transaction that first checks and advances the revision; a lost race is re-decided on fresh data.
+The session's execution state is a projection of the claim holder's attempt (else the latest
+attempt), never an independent write. Each report names its attempt. Non-terminal reports also
+carry the revision read *before* asking the Executor and are dropped (`STALE_REPORT`) when
+anything newer was written, even if the state value is the same.
+
+| Attempt phase | May move to |
+|---|---|
+| `REQUESTED` | any other phase |
+| `EXECUTING`, `UNKNOWN` | any except `REQUESTED` |
+| `RUNNING`, `RECONCILED_RUNNING` | any except `REQUESTED`, `EXECUTING` |
+| `CANCEL_UNVERIFIED` | `CANCELLED` (with evidence) only |
+| `COMPLETED`, `FAILED`, `CANCELLED` | nothing (final) |
+
+| Session status | May move to |
+|---|---|
+| `created`, `starting`, `unknown` | any except `created` |
+| `running` | any except `created`, `starting` |
+| `completed`, `failed`, `cancelled` | `starting`, only inside the open-attempt transaction |
+| `cancel_unverified` | `cancelled` only |
+
+Ended phases still need R2A terminal evidence. Connection state and freshness are separate and
+never change the execution state.
+
+| Transaction | Written together | External effect |
+|---|---|---|
+| A register | session, first attempt, claim | dispatch, after commit |
+| B follow-up open | attempt, claim, session `starting` | dispatch, after commit |
+| C report / terminal | attempt phase + evidence, session projection, claim release | Executor asked before; none inside |
+| D dispatch ack | Executor session, instance, epoch, spawn count, phase, projection | spawn happened before |
+
+If D cannot be stored, the process may be running: the claim stays, no second dispatch is made,
+and the watcher (or startup reconciliation) settles the attempt from the Executor ledger by
+command id. `open_attempt` refuses a missing session and any attempt number other than latest + 1
+(409 `REGISTRY_CONFLICT`).
+
+**Migration v6** is additive and idempotent: it adds the optional instance field and re-projects
+sessions left half-updated by the older two-step writes (`session_state_resynced` in
+`registry_diagnostic`; a claim that points at another session's attempt is reported as
+`foreign_claim`, not repaired by guessing).
+
+**API:** attempts expose `executor_instance_id` (`null` = unknown), sessions
+`identity.executor.instance_id`; new 409 code `STALE_REPORT`; cancel answers 409 `NOT_RUNNING` if
+the attempt ended in the meantime.
+
+**Limit:** the lock between "dispatch in progress" and "never dispatched" is in memory, so one
+Control Plane per database is assumed.
+
+### Idempotency, faults and legacy data (R2C, schema v7)
+
+**Request identity (F6).** `client_request_id` belongs to its owner. It returns the earlier session
+only if workspace, prompt, scope and acceptance are all the same (`src/request_identity.rs`).
+Text is compared as executed: trimmed at the ends, an empty scope is no scope, nothing else is
+normalised. The SHA-256 of that payload is stored in `agent_session.request_digest`.
+
+| Repeated request id | Answer |
+|---|---|
+| same owner, same payload | 200, the same session; no new attempt, no second spawn |
+| same owner, other payload | 409 `REQUEST_ID_REUSED`; nothing about the earlier session is returned |
+| other owner | an independent request; the first owner's session is never visible |
+| row from before v7 whose recorded fields are enough | decided from those fields |
+| row from before v7 that cannot be compared | 409 `REQUEST_NOT_COMPARABLE` with the caller's own `session_id`; nothing is dispatched |
+
+A follow-up (`/sessions/{id}/messages`) is identified by session + prompt. The lookup is
+always by owner, and workspace ownership is checked again before any dispatch, also on a replay.
+Model, runtime and profile are chosen by the server, so they are not
+part of the request; the profile revision is recorded on the session.
+
+**Database faults (F5).** `src/db.rs` classifies every driver error from its structured details and
+keeps the original message. Every query has a deadline (10 s; 300 s for schema statements), because
+the driver waits forever on a database that stopped answering.
+
+| Fault | HTTP | Repeated by the server |
+|---|---|---|
+| lost write race / stale revision | 409 `REGISTRY_CONFLICT`, only after 30 rounds | yes, re-read and re-decided, with growing pauses |
+| constraint | 500 `REGISTRY_CONSTRAINT` | no |
+| timeout reported by the database | 504 `JOURNAL_TIMEOUT` | no |
+| no answer / connection lost | 503 `JOURNAL_UNAVAILABLE` | no |
+| anything else | 502 `JOURNAL_ERROR` | at most 3 times |
+
+Only database transactions are repeated. Dispatch and cancel happen outside them and are never
+repeated because a write was lost; the watcher settles such an attempt from the Executor ledger.
+`may_dispatch` is the last gate before a dispatch: the attempt must be `REQUESTED`, hold the claim,
+and be the only unresolved attempt. An `UNKNOWN` attempt is watched, not sent again.
+
+**Legacy data (F7).** Repair and diagnostic commit together, a finding is written once, and the old
+value is kept. One row that cannot be migrated is recorded (`row_not_migrated`) and skipped.
+"Blocked" means: a new execution is refused until the attempt is resolved with evidence.
+
+| Found in old data | Action | `registry_diagnostic.code` |
+|---|---|---|
+| ended attempt with `ended_ms = 0` | kept; no claim; API shows `ended_ms: null` | `ended_without_time` |
+| `UNKNOWN` / `CANCEL_UNVERIFIED` with `ended_ms > 0` | time moved to `legacy_ended_ms`; blocked | `contradictory_final_info_reset`, `legacy_cancel_unverified_ended_reset` |
+| unresolved attempt without claim | claim restored if free; blocked either way | `claim_restored`, `unresolved_attempt_without_claim` |
+| two or more unresolved attempts | none chosen as finished; blocked | `unresolved_attempt_without_claim` |
+| attempt without session | kept, never dispatched | `orphan_attempt` |
+| session without attempt | kept; blocked | `session_without_attempt` |
+| claim without attempt | kept; blocked | `orphan_claim` |
+| claim on another session's attempt | kept; blocked | `foreign_claim` |
+| claim on an ended attempt | released | `stale_claim_released` |
+| unknown phase / status | becomes `UNKNOWN` / `unknown`, original in `legacy_phase` / `legacy_status`; blocked | `unrecognised_phase`, `unrecognised_status` |
+| session state differs from its attempt | re-projected from the attempt | `session_state_resynced` |
+| unknown Executor instance | stays empty = unknown | none (normal for old rows) |
+
+| Schema | Adds | Since |
+|---|---|---|
+| v1 | journal, workspace, profile, binding | E02 |
+| v2, v3 | `agent_session`, `execution_attempt` | E03 |
+| v4 | typed states, connection state, `registry_rev`, `session_active_attempt` | E04.01 |
+| v5 | cancellation safety, `registry_diagnostic`, `legacy_ended_ms` | R2A |
+| v6 | `executor_instance_id`, re-projection of half-updated sessions | R2B |
+| v7 | `request_digest`, `legacy_status`, `legacy_phase`, audit of old rows | R2C |
+
+**Modules.** `session_state` (states, transitions, evidence; the only definition of "ended"),
+`session_store` (reads and transactions), `session_migrations` (v2-v7), `request_identity`, `db`
+(faults, deadline, the one retry loop), `sessions_api` (HTTP), `containment` (which process belongs
+to which execution, R4).
+
+**Names.** `executor_instance_id` is the Executor process. `ledger_epoch` is the ledger's rollback
+marker; the column and API field `executor_epoch` keep their E03 name and hold the ledger epoch.
+
+**Lints left as they are.** `too_many_arguments` is allowed on `attempt_update` and
+`update_agent_session`: their arguments are the columns of one report. The remaining clippy
+warnings are in E01-E03 code (`cancellation.rs`, `io.rs`, `ledger.rs`, `agent-hq-server.rs`, two test
+files), and one doc warning is in `poc-fixture.rs`; none is in registry code.
+
+### Process termination safety (R4)
+
+**An exit is not an end.** That the runtime exited says nothing about what it started. An attempt
+ends, and its claim goes, only when every process of it is proven stopped, or when it is recorded
+that no process was ever created.
+
+**Finding them (`src/containment.rs`).** The Executor is the child subreaper of everything it
+starts, so a descendant that loses its parent is adopted by the Executor, not by init. A sweep every
+250 ms, and every look before a decision, attributes each living process below the Executor by, in
+this order: pid + start time already known; its parent; the token in its environment; the runtime's
+own session. An orphan that matches nothing is `unattributed`: it is never signalled, and it blocks
+every execution that was running when it started. Processes are therefore never mixed between
+attempts.
+
+**Stopping them.** HQ signals only members of the runtime's own session, checked through a pidfd. A
+process of the attempt outside that session is found and reported, not killed.
+
+**One finalisation** serves every way to end: exit, crash, success reported by the runtime, Stop;
+CLI and server transport. It cleans the session, then looks until two looks in a row are clear.
+
+| Evidence at the end | Attempt | Claim |
+|---|---|---|
+| runtime reaped, IO ended, `escaped` and `unattributed` empty, two clear looks | COMPLETED / FAILED / CANCELLED | released |
+| a process of the attempt still lives | `UNKNOWN`; after Stop `CANCEL_UNVERIFIED` | kept |
+| an orphan that might be ours, or `/proc` cannot be read | same | kept |
+| Executor gone, or a successor answers | `UNKNOWN` | kept |
+| the Executor recorded that nothing was created (`NOT_SPAWNED`) | FAILED, never ran | released |
+| exit code, runtime success or connection loss alone | nothing changes | kept |
+
+An unproven natural end is looked at again every second and settles by itself once the last process
+is gone. An unverified Stop settles by repeating the Stop. Neither can be forced.
+
+The report says where the evidence comes from: `boundary: "session+ancestry"`, `tracking:
+"child_subreaper"`, `ended_by` (`runtime_exit`, `native_outcome`, `cancel`), `subtree_verified`,
+`escaped`, `unattributed`. The registry checks these fields itself (`session_state.rs`); a report
+without them ends nothing. `SPAWN_FAILED` (a process may exist) stays unresolved; `NOT_SPAWNED`
+means the operating system refused to create one.
+
+**Consequences.** After `npm run dev &` in a tool, the session refuses new instructions until that
+process ends. If the Executor is replaced while an attempt is open, the attempt stays blocked.
+
+**Not covered** (E04.02 / E04.05, needs a verified cgroup): work handed to a process outside the
+Executor (system daemon, `at`, container engine), a program that forges its token to hide, a process
+left behind after the Executor itself died, and killing what left the session.
 
 ## Environment (CP)
 

@@ -244,10 +244,11 @@ async fn authenticate_request(
                     json!({"error": "session expired or revoked", "error_code": "SESSION_INVALID"}),
                 ))
             }
+            // Refused, but not because of the login: the store cannot be asked (R2C F5).
             Err(_) => {
                 return Err((
-                    StatusCode::UNAUTHORIZED,
-                    json!({"error": "session validation failed", "error_code": "UNAUTHENTICATED"}),
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({"error": "session store unavailable", "error_code": "JOURNAL_UNAVAILABLE"}),
                 ))
             }
         }
@@ -573,7 +574,9 @@ async fn spawn_execution(
 ) -> (StatusCode, Json<Value>) {
     let principal = principal.to_string();
     let seq = request_id(&state.counter);
-    let session_id = format!("exec-{}-{}", std::process::id(), seq);
+    // Random, not pid + counter: both repeat when the Control Plane restarts in a container, and a
+    // repeated id would let one attempt's process answer for another attempt (R2B F3).
+    let session_id = format!("exec-{}", random_hex(12));
     let mut payload = Map::new();
     payload.insert(
         "fixture_mode".to_string(),
@@ -1019,10 +1022,16 @@ async fn login_handler(
         )
             .into_response();
     }
-    let user = match journal.get_user(&req.principal).await {
-        Ok(user) => user,
-        Err(_) => None,
-    };
+    let user =
+        match journal.get_user(&req.principal).await {
+            Ok(user) => user,
+            // An unreachable database says nothing about the password.
+            Err(_) => return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"error": "journal unavailable", "error_code": "JOURNAL_UNAVAILABLE"})),
+            )
+                .into_response(),
+        };
     let verified = match &user {
         Some(u) => verify_password(&req.password, &u.password_hash),
         None => false,
@@ -1257,7 +1266,10 @@ async fn select_workspace_handler(
             StatusCode::NOT_FOUND,
             Json(json!({"error": "unknown workspace_id", "error_code": "NOT_FOUND"})),
         ),
-        Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
+        Err(message) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": message.to_string()})),
+        ),
     }
 }
 
@@ -1293,7 +1305,10 @@ async fn agent_profile_handler(
             StatusCode::NOT_FOUND,
             Json(json!({"error": "no agent profile for principal", "error_code": "NOT_FOUND"})),
         ),
-        Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
+        Err(message) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": message.to_string()})),
+        ),
     }
 }
 

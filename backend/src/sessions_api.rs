@@ -19,7 +19,16 @@ use super::{
     auth_error, authenticate_request, ipc_call, is_revoked, mirror_new_events, random_hex,
     require_csrf, spawn_execution, AppState, SpawnRequest,
 };
-use agent_hq_backend::session_store::{AgentSessionOut, AttemptOut};
+use agent_hq_backend::db::DbError;
+use agent_hq_backend::request_identity::{clip, task_text, RequestPayload};
+use agent_hq_backend::session_state::{
+    AttemptPhase, EvidenceSource, Freshness, RegistryError, TerminalEvidence,
+    LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED,
+};
+use agent_hq_backend::session_store::{
+    AgentSessionOut, AttemptOut, AttemptReport, NewAttempt, NewSession, Observation, OpenOutcome,
+    RegisterOutcome, Reporter,
+};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -157,20 +166,78 @@ fn resolve_workspace_dir(state: &AppState, canonical_path: &str) -> Result<Strin
         })
 }
 
-fn status_for_phase(phase: &str) -> &'static str {
-    match phase {
-        "REQUESTED" | "EXECUTING" => "starting",
-        "RUNNING" | "RECONCILED_RUNNING" => "running",
-        "COMPLETED" => "completed",
-        "FAILED" => "failed",
-        "CANCELLED" => "cancelled",
-        "CANCEL_UNVERIFIED" => "cancel_unverified",
-        _ => "unknown",
+fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(|x| x.as_str()).unwrap_or("")
+}
+
+/// Identity of an Executor answer, exactly as the Executor stated it (absent = empty = unknown).
+fn reporter_of<'a>(resp: &'a Value, executor_sid: &'a str) -> Reporter<'a> {
+    Reporter {
+        executor_session_id: executor_sid,
+        instance_id: str_of(resp, "executor_instance_id"),
+        spawn_instance_id: str_of(resp, "spawn_instance_id"),
     }
 }
 
+/// `registry_rev` / identity violations are logged by callers; an invalid transition must never
+/// be swallowed into a "success" answer.
+fn registry_failure(e: &RegistryError) -> ApiResult {
+    match e {
+        RegistryError::InvalidTransition { .. } => err(
+            StatusCode::CONFLICT,
+            "INVALID_STATE_TRANSITION",
+            &e.to_string(),
+        ),
+        RegistryError::Conflict(_) => {
+            err(StatusCode::CONFLICT, "REGISTRY_CONFLICT", &e.to_string())
+        }
+        RegistryError::NotFound(_) => err(StatusCode::NOT_FOUND, "NOT_FOUND", &e.to_string()),
+        RegistryError::EvidenceRejected(_) => {
+            err(StatusCode::CONFLICT, "EVIDENCE_REJECTED", &e.to_string())
+        }
+        RegistryError::StaleReport(_) => err(StatusCode::CONFLICT, "STALE_REPORT", &e.to_string()),
+        RegistryError::Unresolved(_) => {
+            err(StatusCode::CONFLICT, "ATTEMPT_UNRESOLVED", &e.to_string())
+        }
+        // The stored data refuses this write; sending the request again does not help.
+        RegistryError::Constraint(_) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "REGISTRY_CONSTRAINT",
+            &e.to_string(),
+        ),
+        RegistryError::Timeout(_) => err(
+            StatusCode::GATEWAY_TIMEOUT,
+            "JOURNAL_TIMEOUT",
+            &e.to_string(),
+        ),
+        RegistryError::Unavailable(_) => err(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "JOURNAL_UNAVAILABLE",
+            &e.to_string(),
+        ),
+        RegistryError::Db(_) => err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &e.to_string()),
+    }
+}
+
+/// The same mapping for a read or single write that failed in the database.
+fn journal_failure(e: DbError) -> ApiResult {
+    registry_failure(&e.into())
+}
+
+/// A row that was just written, or that the caller has just seen, is not there any more.
+fn vanished(what: &str) -> ApiResult {
+    err(
+        StatusCode::BAD_GATEWAY,
+        "JOURNAL_ERROR",
+        &format!("{what} vanished"),
+    )
+}
+
+/// An attempt is terminal only when its PHASE ended with evidence (COMPLETED / FAILED /
+/// CANCELLED). `ended_ms` is a timestamp, not a verdict: `UNKNOWN` and `CANCEL_UNVERIFIED`
+/// attempts are never terminal, whatever `ended_ms` says (R2A F1).
 fn is_terminal(attempt: &AttemptOut) -> bool {
-    attempt.ended_ms > 0
+    attempt.attempt_phase().is_ended()
 }
 
 fn attempt_view(a: &AttemptOut) -> Value {
@@ -181,17 +248,43 @@ fn attempt_view(a: &AttemptOut) -> Value {
         "attempt_id": a.attempt_id,
         "attempt_no": a.attempt_no,
         "executor_session_id": if a.executor_session_id.is_empty() { Value::Null } else { json!(a.executor_session_id) },
+        // R2B F2: the Executor process that spawned this attempt (null = unknown, older row).
+        "executor_instance_id": if a.executor_instance_id.is_empty() { Value::Null } else { json!(a.executor_instance_id) },
+        // Executor ledger epoch: ledger rollback marker, NOT a process generation (null = not reported).
+        "executor_epoch": if a.executor_epoch > 0 { json!(a.executor_epoch) } else { Value::Null },
         "command_id": a.command_id,
         "prompt": a.prompt,
         "phase": a.phase,
         "terminal": terminal,
+        // R2A: an unresolved attempt (running, unknown, cancel_unverified) blocks new execution.
+        "blocks_new_execution": !terminal,
+        // `null` = no stop was requested; `false` = requested but NOT verified.
+        "stop_verified": match a.attempt_phase() {
+            AttemptPhase::Cancelled => json!(true),
+            AttemptPhase::CancelUnverified => json!(false),
+            _ => Value::Null,
+        },
+        "note": match a.attempt_phase() {
+            AttemptPhase::CancelUnverified => json!(
+                "Permintaan berhenti dikirim, tetapi penghentian proses belum terverifikasi; eksekusi baru diblokir."
+            ),
+            AttemptPhase::Unknown if report.is_object() => json!(
+                "Runtime sudah berhenti, tetapi proses yang dijalankannya belum terbukti berhenti; eksekusi baru diblokir sampai proses itu selesai."
+            ),
+            AttemptPhase::Unknown => json!(
+                "Status eksekusi tidak dapat dibuktikan; eksekusi baru diblokir sampai ada bukti."
+            ),
+            _ => Value::Null,
+        },
         "native_session_id": if a.native_session_id.is_empty() { Value::Null } else { json!(a.native_session_id) },
         "started_ms": a.started_ms,
-        "ended_ms": if terminal { json!(a.ended_ms) } else { Value::Null },
+        // `null` on an ended attempt = the end time was never recorded (damaged older row).
+        "ended_ms": if terminal && a.ended_ms > 0 { json!(a.ended_ms) } else { Value::Null },
         "last_seq": a.last_seq,
         // Terminal attempts carry their persisted transcript; a running attempt's live text
         // comes from the WebSocket snapshot + events (authoritative head_seq).
-        "output": if terminal { json!(a.output) } else { Value::Null },
+        // An unverified stop is not terminal, but the transcript stored at that moment is kept.
+        "output": if terminal || a.attempt_phase() == AttemptPhase::CancelUnverified { json!(a.output) } else { Value::Null },
         "output_truncated": a.output_truncated,
         // E03.07: what actually changed in the workspace during this attempt (hashes), computed by
         // the Control Plane from the filesystem, never from the model's own claims.
@@ -216,6 +309,23 @@ fn session_summary(s: &AgentSessionOut) -> Value {
         "created_ms": s.created_ms,
         "last_activity_ms": s.last_activity_ms,
         "event_cursor": s.event_cursor,
+        // E04.01 registry: execution state, connection state and freshness are three separate
+        // facts. `status` is kept (E03 contract) and equals `execution_state`.
+        "execution_state": s.status,
+        "connection_state": s.connection().as_str(),
+        "freshness": Freshness::derive(
+            s.execution_state(),
+            s.last_observed_ms,
+            agent_hq_backend::events::now_ms() as i64
+        )
+        .as_str(),
+        "last_observed_ms": if s.last_observed_ms > 0 { json!(s.last_observed_ms) } else { Value::Null },
+        "registry_rev": s.registry_rev,
+        "profile": if s.profile_principal.is_empty() {
+            Value::Null
+        } else {
+            json!({"principal": s.profile_principal, "revision": s.profile_revision})
+        },
     })
 }
 
@@ -228,6 +338,24 @@ fn session_view(s: &AgentSessionOut, attempts: &[AttemptOut]) -> Value {
         "note": "Eksekusi selesai bukan berarti pekerjaan diterima; menunggu penilaian manusia."
     });
     v["attempts"] = Value::Array(attempts.iter().map(attempt_view).collect());
+    // E04.01: the six identities, never conflated. The active attempt is the one that has not
+    // ended (the registry guarantees at most one).
+    let active = attempts.iter().find(|a| !is_terminal(a));
+    let latest = active.or(attempts.last());
+    v["identity"] = json!({
+        "hq_session_id": s.sid,
+        "agent_profile": if s.profile_principal.is_empty() { Value::Null } else { json!({"principal": s.profile_principal, "revision": s.profile_revision}) },
+        "native_session_id": if s.native_session_id.is_empty() { Value::Null } else { json!(s.native_session_id) },
+        "workspace_id": s.workspace_id,
+        "active_attempt_id": active.map(|a| json!(a.attempt_id)).unwrap_or(Value::Null),
+        "unresolved_attempt_ids": attempts.iter().filter(|a| !is_terminal(a)).map(|a| json!(a.attempt_id)).collect::<Vec<_>>(),
+        "new_execution_blocked": active.is_some(),
+        "executor": latest.map(|a| json!({
+            "session_id": if a.executor_session_id.is_empty() { Value::Null } else { json!(a.executor_session_id) },
+            "instance_id": if a.executor_instance_id.is_empty() { Value::Null } else { json!(a.executor_instance_id) },
+            "epoch": if a.executor_epoch > 0 { json!(a.executor_epoch) } else { Value::Null },
+        })).unwrap_or(Value::Null),
+    });
     v
 }
 
@@ -421,9 +549,15 @@ async fn capture_baseline(state: &AppState, workspace_id: &str, attempt_id: &str
         .map(|(k, (size, sha))| (k, json!([size, sha])))
         .collect();
     let doc = json!({"captured_ms": agent_hq_backend::events::now_ms(), "files": map, "truncated": truncated});
-    let _ = journal
+    if let Err(e) = journal
         .set_attempt_baseline(attempt_id, &doc.to_string())
-        .await;
+        .await
+    {
+        eprintln!(
+            "[agent-hq-server] baseline of {} not stored: {e}",
+            attempt_id
+        );
+    }
 }
 
 /// Compare the workspace now with the baseline taken at dispatch and persist the result.
@@ -471,9 +605,15 @@ async fn record_evidence(state: &AppState, workspace_id: &str, attempt: &Attempt
         "added": added, "modified": modified, "removed": removed, "unchanged_count": unchanged,
         "truncated": truncated_after || base.get("truncated").and_then(|v| v.as_bool()).unwrap_or(false),
     });
-    let _ = journal
+    if let Err(e) = journal
         .set_attempt_evidence(&attempt.attempt_id, &doc.to_string())
-        .await;
+        .await
+    {
+        eprintln!(
+            "[agent-hq-server] workspace evidence of {} not stored: {e}",
+            attempt.attempt_id
+        );
+    }
 }
 
 fn pending_cache() -> &'static Mutex<std::collections::HashMap<String, Vec<Value>>> {
@@ -505,36 +645,92 @@ fn watchers() -> &'static Mutex<HashSet<String>> {
     W.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Persist the outcome of one reconciliation pass. Returns true when the attempt is terminal.
-async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Result<bool, String> {
+/// Attempts whose dispatch (or "never dispatched" verdict) is being decided right now in this
+/// Control Plane. Without it a reconciliation could end an attempt as "never ran" in the instant
+/// before a slow dispatch reaches the Executor, releasing the claim of a process about to start.
+fn dispatching() -> &'static Mutex<HashSet<String>> {
+    static D: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    D.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct DispatchLock(String);
+
+impl DispatchLock {
+    fn try_acquire(attempt_id: &str) -> Option<Self> {
+        dispatching()
+            .lock()
+            .expect("dispatching poisoned")
+            .insert(attempt_id.to_string())
+            .then(|| Self(attempt_id.to_string()))
+    }
+}
+
+impl Drop for DispatchLock {
+    fn drop(&mut self) {
+        dispatching()
+            .lock()
+            .expect("dispatching poisoned")
+            .remove(&self.0);
+    }
+}
+
+/// Outcome of one reconciliation pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recon {
+    /// The attempt ended with evidence.
+    Terminal,
+    /// Observed alive (starting / running): poll fast.
+    Live,
+    /// Unresolved (unknown / cancel_unverified): needs evidence, poll slowly.
+    Unresolved,
+    /// The attempt row does not exist: nothing to watch.
+    Gone,
+}
+
+/// One reconciliation pass over one attempt: ask the Executor, then hand its answer to the registry,
+/// which applies it to attempt, session and claim in one transaction (R2B F3/F4). The Executor is
+/// always asked OUTSIDE any transaction. Never dispatches.
+async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Result<Recon, String> {
     let journal = state
         .journal
         .clone()
         .ok_or_else(|| "journal unavailable".to_string())?;
+    // The revision is read before the attempt and before the Executor is asked: whatever is
+    // written meanwhile is newer than this pass.
+    let revision = || async {
+        Ok::<_, String>(
+            journal
+                .get_agent_session(sid)
+                .await?
+                .map(|s| (s.registry_rev, s.workspace_id)),
+        )
+    };
+    let Some((mut basis, workspace_id)) = revision().await? else {
+        return Ok(Recon::Gone);
+    };
     let attempts = journal.list_attempts(sid).await?;
     let Some(attempt) = attempts.into_iter().find(|a| a.attempt_no == attempt_no) else {
-        return Err("attempt not found".to_string());
+        return Ok(Recon::Gone);
     };
     if is_terminal(&attempt) {
-        return Ok(true);
+        return Ok(Recon::Terminal);
     }
-    // 1) Dispatch outcome not yet known (lost ACK / CP crash): ask the Executor ledger by the
-    //    command id. NEVER spawn from here.
+    let was = attempt.attempt_phase();
+    // 1) Dispatch outcome not yet known (lost ACK / CP crash / acknowledgement not persisted): ask
+    //    the Executor ledger by the command id. NEVER spawn from here.
     let mut executor_sid = attempt.executor_session_id.clone();
     if executor_sid.is_empty() {
+        let never_spawned;
         let q = json!({
             "protocol_version": 1,
             "type": "QueryState",
             "payload": {"idempotency_key": attempt.command_id},
         });
-        match ipc_call(state, q).await {
+        match ipc_call(state, q.clone()).await {
             Ok(resp) if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
-                if let Some(found) = resp
-                    .get("session_id")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                {
-                    executor_sid = found.to_string();
+                executor_sid = str_of(&resp, "session_id").to_string();
+                never_spawned = resp.get("never_spawned").and_then(|v| v.as_bool()) == Some(true);
+                if !executor_sid.is_empty() {
                     journal
                         .attempt_mark_dispatched(
                             &attempt.attempt_id,
@@ -542,41 +738,35 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
                             resp.get("spawn_count")
                                 .and_then(|v| v.as_i64())
                                 .unwrap_or(0),
-                        )
-                        .await?;
-                }
-            }
-            Ok(resp) if resp.get("error_code").and_then(|v| v.as_str()) == Some("NOT_FOUND") => {
-                // The Executor ledger has no record of this command: it was never dispatched.
-                // Give an in-flight dispatch a short window, then mark FAILED (no redispatch).
-                let age = (agent_hq_backend::events::now_ms() as i64) - attempt.started_ms;
-                if age > 30_000 {
-                    let exit =
-                        json!({"error": "dispatch was never recorded by the Executor"}).to_string();
-                    journal
-                        .attempt_update(
-                            &attempt.attempt_id,
-                            "FAILED",
-                            "",
+                            // The epoch at dispatch is not known here, so it is not guessed.
                             0,
-                            true,
-                            "",
-                            false,
-                            &exit,
-                            "",
+                            // The instance that spawned it, from the ledger record itself — not the
+                            // instance answering now.
+                            str_of(&resp, "spawn_instance_id"),
                         )
                         .await?;
-                    journal
-                        .update_agent_session(sid, "failed", "", "", 0)
-                        .await?;
-                    return Ok(true);
+                    basis = revision().await?.map_or(basis, |(rev, _)| rev);
                 }
-                return Ok(false);
             }
-            _ => return Ok(false),
+            Ok(resp) if str_of(&resp, "error_code") == "NOT_FOUND" => {
+                return resolve_never_dispatched(state, &journal, &attempt, q).await;
+            }
+            _ => return Ok(Recon::Live),
+        }
+        if executor_sid.is_empty() && never_spawned {
+            // The refusal answer was lost, but the Executor recorded that nothing was created.
+            settle_refusal(
+                &journal,
+                &attempt,
+                NOT_SPAWNED,
+                "",
+                &json!({"error_code": NOT_SPAWNED}),
+            )
+            .await?;
+            return Ok(Recon::Terminal);
         }
         if executor_sid.is_empty() {
-            return Ok(false);
+            return Ok(Recon::Live);
         }
     }
     // 2) Ask the Executor for the authoritative state of the running/finished process.
@@ -586,26 +776,34 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
         "session_id": executor_sid,
         "payload": {},
     });
-    let resp = ipc_call(state, q).await?;
+    let resp = match ipc_call(state, q).await {
+        Ok(resp) => resp,
+        Err(message) => {
+            // HQ cannot reach the Executor: say so in the registry (connection state), do not
+            // guess an execution outcome.
+            let _ = journal
+                .record_observation(
+                    sid,
+                    &attempt.attempt_id,
+                    Some(basis),
+                    Observation::ExecutorUnreachable,
+                )
+                .await;
+            return Err(message);
+        }
+    };
     if resp.get("ok").and_then(|v| v.as_bool()) != Some(true) {
         return Err(format!("executor query failed: {resp}"));
     }
     mirror_new_events(state, &executor_sid).await;
+    let reporter = reporter_of(&resp, &executor_sid);
     let phase = resp
         .get("phase")
         .and_then(|v| v.as_str())
-        .unwrap_or("UNKNOWN")
-        .to_string();
-    let native = resp
-        .get("opencode_session_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+        .unwrap_or("UNKNOWN");
+    let native = str_of(&resp, "opencode_session_id");
     let head_seq = resp.get("head_seq").and_then(|v| v.as_i64()).unwrap_or(0);
-    let tail = resp
-        .get("output_tail")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
+    let tail = str_of(&resp, "output_tail");
     let driver_model = resp
         .pointer("/driver/model")
         .and_then(|v| v.as_str())
@@ -615,15 +813,28 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
         .clone()
         .or_else(|| find_model(tail))
         .unwrap_or_default();
-    set_pending(
-        sid,
-        resp.pointer("/driver/pending_permissions")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default(),
-    );
-    let terminal = matches!(phase.as_str(), "COMPLETED" | "FAILED" | "CANCELLED");
-    if terminal {
+    let pending = resp
+        .pointer("/driver/pending_permissions")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let observed = AttemptReport {
+        attempt_id: &attempt.attempt_id,
+        to: AttemptPhase::Unknown,
+        reporter: Some(reporter),
+        basis_rev: Some(basis),
+        native_session_id: native,
+        model: &model,
+        last_seq: head_seq,
+        output: "",
+        output_truncated: false,
+        exit_json: "",
+        report_json: "",
+        evidence: None,
+        obs: Observation::Executor,
+    };
+    let claimed = AttemptPhase::from_executor(phase);
+    if claimed.is_ended() {
         let (output, truncated) = match assemble_output(state, &executor_sid).await {
             Some(pair) => pair,
             // Spool unreadable: keep the bounded tail and say so.
@@ -639,62 +850,208 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
             .unwrap_or_default();
         let model_full = driver_model
             .or_else(|| find_model(&output))
-            .unwrap_or(model);
+            .unwrap_or_else(|| model.clone());
         // Evidence first: the attempt must never be visibly terminal without it.
-        if let Ok(Some(sess)) = journal.get_agent_session(sid).await {
-            record_evidence(state, &sess.workspace_id, &attempt).await;
+        record_evidence(state, &workspace_id, &attempt).await;
+        // R2A F8: the Executor's report is offered as evidence; the registry decides.
+        let ev = TerminalEvidence {
+            source: if claimed == AttemptPhase::Cancelled {
+                EvidenceSource::ExecutorCancel
+            } else {
+                EvidenceSource::ExecutorExit
+            },
+            command_id: attempt.command_id.clone(),
+            executor_session_id: executor_sid.clone(),
+            executor_instance_id: reporter.instance_id.to_string(),
+            reason: format!("executor_phase_{phase}"),
+            exit: resp.get("direct_exit").filter(|v| !v.is_null()).cloned(),
+            report: resp.get("report").filter(|v| !v.is_null()).cloned(),
+        };
+        let ended = AttemptReport {
+            to: claimed,
+            // An end is final: it stays true whatever was written since it was asked.
+            basis_rev: None,
+            model: &model_full,
+            output: &output,
+            output_truncated: truncated,
+            exit_json: &exit,
+            report_json: &report,
+            evidence: Some(&ev),
+            ..observed
+        };
+        let why = match journal.apply_report(&ended).await {
+            Ok(()) => {
+                set_pending(sid, Vec::new());
+                return Ok(Recon::Terminal);
+            }
+            Err(e @ (RegistryError::EvidenceRejected(_) | RegistryError::StaleReport(_))) => e,
+            Err(other) => return Err(other.to_string()),
+        };
+        // The report does not prove the whole boundary ended: stay unresolved, keep the claim,
+        // keep the report for the human.
+        if !matches!(was, AttemptPhase::Unknown | AttemptPhase::CancelUnverified) {
+            eprintln!("[agent-hq-server] terminal report for {sid}#{attempt_no} refused: {why}");
         }
+        if was == AttemptPhase::CancelUnverified {
+            return observe_only(&journal, sid, &attempt.attempt_id, basis).await;
+        }
+        return match journal
+            .apply_report(&AttemptReport {
+                model: &model_full,
+                report_json: &report,
+                ..observed
+            })
+            .await
+        {
+            Err(RegistryError::StaleReport(_)) => distrust(&journal, &attempt).await,
+            other => superseded_ok(other).map(|()| Recon::Unresolved),
+        };
+    }
+    // An unverified cancellation is resolved only by cancel evidence: whatever else the Executor
+    // reports (including a later "running") must not demote or settle it.
+    if was == AttemptPhase::CancelUnverified {
+        return observe_only(&journal, sid, &attempt.attempt_id, basis).await;
+    }
+    // Only phases HQ can account for are stored; anything else is UNKNOWN (never "finished").
+    let to = match claimed {
+        p @ (AttemptPhase::Running | AttemptPhase::ReconciledRunning) => p,
+        _ => AttemptPhase::Unknown,
+    };
+    // Why it is unknown (R4: the runtime ended, processes of it did not) is shown to the human.
+    let report = resp
+        .get("report")
+        .filter(|v| v.is_object())
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    match journal
+        .apply_report(&AttemptReport {
+            to,
+            report_json: &report,
+            ..observed
+        })
+        .await
+    {
+        Ok(()) => set_pending(sid, pending),
+        Err(RegistryError::StaleReport(why)) => {
+            eprintln!("[agent-hq-server] report for {sid}#{attempt_no} refused: {why}");
+            return distrust(&journal, &attempt).await;
+        }
+        Err(e) => superseded_ok(Err(e))?,
+    }
+    Ok(if to == AttemptPhase::Unknown {
+        Recon::Unresolved
+    } else {
+        Recon::Live
+    })
+}
+
+/// Losing to a newer write is not a failure of a repeated observation: the registry already holds
+/// something newer, and the next pass asks the Executor again.
+fn superseded_ok(result: Result<(), RegistryError>) -> Result<(), String> {
+    match result {
+        Ok(()) | Err(RegistryError::Conflict(_)) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+async fn observe_only(
+    journal: &agent_hq_backend::journal::Journal,
+    sid: &str,
+    attempt_id: &str,
+    basis: i64,
+) -> Result<Recon, String> {
+    superseded_ok(
+        journal
+            .record_observation(sid, attempt_id, Some(basis), Observation::Executor)
+            .await,
+    )?;
+    Ok(Recon::Unresolved)
+}
+
+/// The Executor that answers is not the one this attempt is bound to, and what it says cannot be
+/// attributed to this attempt: the outcome is unknown. The claim is kept.
+async fn distrust(
+    journal: &agent_hq_backend::journal::Journal,
+    attempt: &AttemptOut,
+) -> Result<Recon, String> {
+    if attempt.attempt_phase() != AttemptPhase::Unknown {
         journal
             .attempt_update(
                 &attempt.attempt_id,
-                &phase,
-                &native,
-                head_seq,
-                true,
-                &output,
-                truncated,
-                &exit,
-                &report,
+                AttemptPhase::Unknown,
+                "",
+                0,
+                "",
+                false,
+                "",
+                "",
+                None,
             )
             .await?;
-        journal
-            .update_agent_session(
-                sid,
-                status_for_phase(&phase),
-                &native,
-                &model_full,
-                head_seq,
-            )
-            .await?;
-        return Ok(true);
     }
-    let stored_phase = match phase.as_str() {
-        "RUNNING" | "RECONCILED_RUNNING" | "EXECUTING" => phase.as_str(),
-        _ => "UNKNOWN",
+    Ok(Recon::Unresolved)
+}
+
+/// The Executor ledger has no record of this command: it was never dispatched. An in-flight
+/// dispatch gets a window; afterwards the attempt is FAILED (no redispatch). The verdict excludes a
+/// dispatch of the same attempt by this Control Plane and is taken from a second look at the ledger.
+async fn resolve_never_dispatched(
+    state: &AppState,
+    journal: &agent_hq_backend::journal::Journal,
+    attempt: &AttemptOut,
+    query: Value,
+) -> Result<Recon, String> {
+    let age = (agent_hq_backend::events::now_ms() as i64) - attempt.started_ms;
+    if age <= LEDGER_ABSENT_GRACE_MS {
+        return Ok(Recon::Live);
+    }
+    let Some(_lock) = DispatchLock::try_acquire(&attempt.attempt_id) else {
+        return Ok(Recon::Live);
+    };
+    let again = ipc_call(state, query).await?;
+    if str_of(&again, "error_code") != "NOT_FOUND" {
+        return Ok(Recon::Live);
+    }
+    let exit = json!({"error": "dispatch was never recorded by the Executor"}).to_string();
+    // Authoritative ledger absence (NOT_FOUND by command id) after the grace window, with no
+    // Executor session ever recorded: provably never ran.
+    let ev = TerminalEvidence {
+        source: EvidenceSource::LedgerAbsent,
+        command_id: attempt.command_id.clone(),
+        executor_session_id: String::new(),
+        executor_instance_id: str_of(&again, "executor_instance_id").to_string(),
+        reason: "NOT_FOUND".to_string(),
+        exit: None,
+        report: None,
     };
     journal
         .attempt_update(
             &attempt.attempt_id,
-            stored_phase,
-            &native,
-            head_seq,
-            false,
+            AttemptPhase::Failed,
+            "",
+            0,
             "",
             false,
+            &exit,
             "",
-            "",
+            Some(&ev),
         )
         .await?;
-    journal
-        .update_agent_session(
-            sid,
-            status_for_phase(stored_phase),
-            &native,
-            &model,
-            head_seq,
-        )
-        .await?;
-    Ok(false)
+    Ok(Recon::Terminal)
+}
+
+/// How long a watcher waits before it looks again; `None` = it is done. `outcome` is `None` after
+/// an error. Errors never end it (R2B F4): a process may be running, and this watcher is what
+/// binds and settles the attempt. It only slows down.
+fn watcher_pause(outcome: Option<&Recon>, errors: u32) -> Option<Duration> {
+    let ms = match outcome {
+        Some(Recon::Terminal | Recon::Gone) => return None,
+        // Needs evidence, not frequency: do not hammer the registry every 400 ms.
+        Some(Recon::Unresolved) => 2_000,
+        None if errors > 150 => 10_000,
+        Some(Recon::Live) | None => 400,
+    };
+    Some(Duration::from_millis(ms))
 }
 
 fn spawn_watcher(state: AppState, sid: String, attempt_no: i64) {
@@ -706,24 +1063,22 @@ fn spawn_watcher(state: AppState, sid: String, attempt_no: i64) {
         }
     }
     tokio::spawn(async move {
-        let mut unknown_streak = 0u32;
+        let mut errors = 0u32;
         loop {
-            match reconcile_attempt(&state, &sid, attempt_no).await {
-                Ok(true) => break,
-                Ok(false) => {
-                    unknown_streak = 0;
-                }
+            let outcome = reconcile_attempt(&state, &sid, attempt_no).await;
+            match &outcome {
+                Ok(_) => errors = 0,
                 Err(message) => {
-                    unknown_streak += 1;
-                    if unknown_streak == 1 {
+                    errors = errors.saturating_add(1);
+                    if errors == 1 {
                         eprintln!("[agent-hq-server] reconcile {sid}#{attempt_no}: {message}");
-                    }
-                    if unknown_streak > 150 {
-                        break;
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_millis(400)).await;
+            let Some(pause) = watcher_pause(outcome.as_ref().ok(), errors) else {
+                break;
+            };
+            tokio::time::sleep(pause).await;
         }
         watchers().lock().expect("watchers poisoned").remove(&key);
     });
@@ -751,6 +1106,11 @@ pub async fn reconcile_open_attempts_on_start(state: &AppState) {
 
 /// Dispatch one attempt through the shared spawn path. Replays with the same command id are
 /// deduplicated by the intent journal and the Executor ledger.
+///
+/// The spawn is an external effect between two registry writes, never inside one. Whatever happens
+/// after the request may have reached the Executor — an error answer, a lost ACK, or a failure to
+/// store the acknowledgement — is NOT evidence that nothing runs: the attempt keeps its claim and a
+/// watcher settles it from the Executor ledger by command id. Nothing is dispatched twice.
 async fn dispatch_attempt(
     state: &AppState,
     principal: &str,
@@ -759,6 +1119,27 @@ async fn dispatch_attempt(
     workdir_name: &str,
 ) -> Result<(), ApiResult> {
     let journal = journal_of(state)?.clone();
+    let Some(_lock) = DispatchLock::try_acquire(&attempt.attempt_id) else {
+        // The same attempt is being dispatched (or settled) by another request right now.
+        return Ok(());
+    };
+    // Re-read under the lock: it may have been settled or acknowledged since the caller looked.
+    match journal.get_attempt(&attempt.attempt_id).await {
+        Ok(Some(now)) if is_terminal(&now) || !now.executor_session_id.is_empty() => return Ok(()),
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(err(StatusCode::NOT_FOUND, "NOT_FOUND", "unknown attempt")),
+        Err(m) => return Err(journal_failure(m)),
+    }
+    // Only an attempt that was certainly not sent yet, in a session without contradictions, may be
+    // sent (R2C F7). Everything else is settled by asking the Executor, never by sending again.
+    match journal.may_dispatch(&attempt.attempt_id).await {
+        Ok(true) => {}
+        Ok(false) => {
+            spawn_watcher(state.clone(), session.sid.clone(), attempt.attempt_no);
+            return Ok(());
+        }
+        Err(e) => return Err(registry_failure(&e)),
+    }
     if attempt.baseline_json.is_empty() {
         capture_baseline(state, &session.workspace_id, &attempt.attempt_id).await;
     }
@@ -775,78 +1156,99 @@ async fn dispatch_attempt(
         workdir: Some(workdir_name.to_string()),
     };
     let (status, Json(body)) = spawn_execution(state, principal, req).await;
-    if status == StatusCode::CREATED || status == StatusCode::OK {
-        let executor_sid = body
-            .get("session_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let spawn_count = body
-            .get("spawn_count")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        if executor_sid.is_empty() {
-            return Err(err(
-                StatusCode::BAD_GATEWAY,
-                "NO_EXECUTOR_SESSION",
-                "executor returned no session id",
-            ));
-        }
-        let (journal_a, sid, no) = (journal.clone(), session.sid.clone(), attempt.attempt_no);
-        journal_a
-            .attempt_mark_dispatched(&attempt.attempt_id, &executor_sid, spawn_count)
-            .await
-            .map_err(|m| err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m))?;
-        journal_a
-            .update_agent_session(&session.sid, "starting", "", "", 0)
-            .await
-            .map_err(|m| err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m))?;
-        spawn_watcher(state.clone(), sid, no);
-        return Ok(());
-    }
-    let code = body
-        .get("error_code")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let ambiguous = code.is_empty() || code == "ACK_LOST";
-    if ambiguous {
-        // Delivery uncertain: keep UNKNOWN, reconcile by command id; never resend.
-        journal
-            .attempt_update(
+    let watch = || spawn_watcher(state.clone(), session.sid.clone(), attempt.attempt_no);
+    let accepted = status == StatusCode::CREATED || status == StatusCode::OK;
+    let executor_sid = str_of(&body, "session_id");
+    let code = str_of(&body, "error_code");
+    if accepted && !executor_sid.is_empty() {
+        let bound = journal
+            .attempt_mark_dispatched(
                 &attempt.attempt_id,
-                "UNKNOWN",
-                "",
-                0,
-                false,
-                "",
-                false,
-                "",
-                "",
+                executor_sid,
+                body.get("spawn_count")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0),
+                body.get("ledger_epoch")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0),
+                str_of(&body, "spawn_instance_id"),
             )
-            .await
-            .map_err(|m| err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m))?;
-        spawn_watcher(state.clone(), session.sid.clone(), attempt.attempt_no);
-        return Ok(());
+            .await;
+        // The process exists whether or not that write succeeded.
+        watch();
+        return bound.map_err(|m| {
+            eprintln!(
+                "[agent-hq-server] {} is running but its acknowledgement was not stored: {m}",
+                attempt.attempt_id
+            );
+            registry_failure(&m)
+        });
     }
-    let exit =
-        json!({"error": body.get("error"), "error_code": code, "dispatch": "rejected"}).to_string();
-    let _ = journal
+    if !accepted && NEVER_SPAWNED_CODES.contains(&code) {
+        let exit = json!({"error": body.get("error"), "error_code": code, "dispatch": "rejected"});
+        let by = str_of(&body, "executor_instance_id");
+        let settled = settle_refusal(&journal, attempt, code, by, &exit).await;
+        if let Err(m) = settled {
+            eprintln!(
+                "[agent-hq-server] {}: refusal not stored: {m}",
+                attempt.attempt_id
+            );
+            watch();
+        }
+        return Err((status, Json(body)));
+    }
+    // Delivery uncertain, or an error that does not prove the process was never created (e.g. a
+    // ledger error after the spawn): UNKNOWN, reconcile by command id; never resend.
+    let stored = journal
         .attempt_update(
             &attempt.attempt_id,
-            "FAILED",
+            AttemptPhase::Unknown,
             "",
             0,
-            true,
             "",
             false,
-            &exit,
             "",
+            "",
+            None,
         )
         .await;
-    let _ = journal
-        .update_agent_session(&session.sid, "failed", "", "", 0)
-        .await;
+    watch();
+    if accepted || code.is_empty() || code == "ACK_LOST" {
+        return stored.map_err(|m| registry_failure(&m));
+    }
     Err((status, Json(body)))
+}
+
+/// End an attempt for which no process was ever created, with the refusal that proves it.
+async fn settle_refusal(
+    journal: &agent_hq_backend::journal::Journal,
+    attempt: &AttemptOut,
+    code: &str,
+    instance_id: &str,
+    exit: &Value,
+) -> Result<(), RegistryError> {
+    let ev = TerminalEvidence {
+        source: EvidenceSource::DispatchRejected,
+        command_id: attempt.command_id.clone(),
+        executor_session_id: String::new(),
+        executor_instance_id: instance_id.to_string(),
+        reason: code.to_string(),
+        exit: None,
+        report: None,
+    };
+    journal
+        .attempt_update(
+            &attempt.attempt_id,
+            AttemptPhase::Failed,
+            "",
+            0,
+            "",
+            false,
+            &exit.to_string(),
+            "",
+            Some(&ev),
+        )
+        .await
 }
 
 async fn load_owned_session(
@@ -863,7 +1265,7 @@ async fn load_owned_session(
             "session owned by another principal",
         )),
         Ok(None) => Err(err(StatusCode::NOT_FOUND, "NOT_FOUND", "unknown session")),
-        Err(m) => Err(err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m)),
+        Err(m) => Err(journal_failure(m)),
     }
 }
 
@@ -872,13 +1274,95 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
     let s = journal
         .get_agent_session(sid)
         .await
-        .map_err(|m| err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m))?
+        .map_err(journal_failure)?
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "NOT_FOUND", "unknown session"))?;
-    let attempts = journal
-        .list_attempts(sid)
+    let attempts = journal.list_attempts(sid).await.map_err(journal_failure)?;
+    let mut v = session_view(&s, &attempts);
+    // A claim blocks a new execution even when no attempt of the session accounts for it.
+    if journal
+        .active_claim(sid)
         .await
-        .map_err(|m| err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m))?;
-    Ok(session_view(&s, &attempts))
+        .map_err(journal_failure)?
+        .is_some()
+    {
+        v["identity"]["new_execution_blocked"] = json!(true);
+    }
+    // Contradictory legacy data the registry refused to guess about stays visible.
+    let diags = journal
+        .list_diagnostics(sid)
+        .await
+        .map_err(journal_failure)?;
+    if !diags.is_empty() {
+        v["diagnostics"] = Value::Array(
+            diags
+                .iter()
+                .map(|d| json!({"attempt_id": d.attempt_id, "code": d.code, "detail": d.detail, "created_ms": d.created_ms}))
+                .collect(),
+        );
+    }
+    Ok(v)
+}
+
+async fn replayed_view(state: &AppState, sid: &str) -> ApiResult {
+    match full_view(state, sid).await {
+        Ok(mut v) => {
+            v["replayed"] = json!(true);
+            (StatusCode::OK, Json(v))
+        }
+        Err(e) => e,
+    }
+}
+
+/// Answer to a registration whose `client_request_id` this principal already used (R2C F6). Only
+/// the very same request gets the session; the refusals never dispatch anything.
+async fn earlier_answer(state: &AppState, earlier: RegisterOutcome) -> ApiResult {
+    match earlier {
+        RegisterOutcome::Replayed(session) => replayed_view(state, &session.sid).await,
+        RegisterOutcome::NotComparable { sid, why } => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": format!(
+                    "client_request_id was used by an older session and it cannot be verified \
+                     that this is the same request: {why}; open that session or use a new id"
+                ),
+                "error_code": "REQUEST_NOT_COMPARABLE",
+                "session_id": sid,
+            })),
+        ),
+        RegisterOutcome::RequestIdReused | RegisterOutcome::Created => err(
+            StatusCode::CONFLICT,
+            "REQUEST_ID_REUSED",
+            "client_request_id already used for a different request",
+        ),
+    }
+}
+
+/// The Control Plane may have died between registering a session and dispatching it. The replay
+/// sends that first attempt with its recorded command id, if `dispatch_attempt` finds that safe.
+async fn redrive_first_attempt(state: &AppState, principal: &str, session: &AgentSessionOut) {
+    let Ok(journal) = journal_of(state) else {
+        return;
+    };
+    let Ok(Some(first)) = journal
+        .list_attempts(&session.sid)
+        .await
+        .map(|a| a.into_iter().next())
+    else {
+        return;
+    };
+    if is_terminal(&first) || !first.executor_session_id.is_empty() {
+        return;
+    }
+    let workspace = journal.get_workspace(&session.workspace_id).await;
+    let Ok(Some(workspace)) = workspace else {
+        return;
+    };
+    if workspace.owner_principal != principal {
+        return;
+    }
+    if let Ok(dir) = resolve_workspace_dir(state, &workspace.canonical_path) {
+        let _ = dispatch_attempt(state, principal, session, &first, &dir).await;
+    }
 }
 
 pub async fn create_session(
@@ -905,46 +1389,34 @@ pub async fn create_session(
         Ok(p) => p,
         Err(e) => return e,
     };
+    let task = req.task.as_ref();
+    let scope = task_text(task.and_then(|t| t.scope.as_deref()));
+    let acceptance = task_text(task.and_then(|t| t.acceptance.as_deref()));
+    let payload = RequestPayload {
+        workspace_id: &req.workspace_id,
+        prompt: &prompt,
+        scope,
+        acceptance,
+    };
     // Replay of the same request: return the recorded session; re-drive a never-dispatched
     // attempt with the SAME command id (idempotent), never a new one.
-    if let Ok(Some(existing)) = journal
-        .find_agent_session_by_request(&principal, &req.client_request_id)
+    match journal
+        .earlier_registration(&principal, &req.client_request_id, &payload)
         .await
     {
-        if let Ok(attempts) = journal.list_attempts(&existing.sid).await {
-            if let Some(first) = attempts.first() {
-                if first.prompt != prompt {
-                    return err(
-                        StatusCode::CONFLICT,
-                        "REQUEST_ID_REUSED",
-                        "client_request_id already used with a different prompt",
-                    );
-                }
-                if first.executor_session_id.is_empty() && !is_terminal(first) {
-                    if let Ok(ws) = journal.get_workspace(&existing.workspace_id).await {
-                        if let Some(ws) = ws {
-                            if let Ok(dir) = resolve_workspace_dir(&state, &ws.canonical_path) {
-                                let _ =
-                                    dispatch_attempt(&state, &principal, &existing, first, &dir)
-                                        .await;
-                            }
-                        }
-                    }
-                }
+        Ok(None) => {}
+        Ok(Some(earlier)) => {
+            if let RegisterOutcome::Replayed(session) = &earlier {
+                redrive_first_attempt(&state, &principal, session).await;
             }
+            return earlier_answer(&state, earlier).await;
         }
-        return match full_view(&state, &existing.sid).await {
-            Ok(mut v) => {
-                v["replayed"] = json!(true);
-                (StatusCode::OK, Json(v))
-            }
-            Err(e) => e,
-        };
+        Err(m) => return journal_failure(m),
     }
     let workspace = match journal.get_workspace(&req.workspace_id).await {
         Ok(Some(w)) => w,
         Ok(None) => return err(StatusCode::NOT_FOUND, "NOT_FOUND", "unknown workspace_id"),
-        Err(m) => return err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m),
+        Err(m) => return journal_failure(m),
     };
     if workspace.owner_principal != principal {
         return err(
@@ -959,95 +1431,61 @@ pub async fn create_session(
     };
     let sid = format!("ses-{}", random_hex(10));
     let title: String = prompt.chars().take(60).collect();
-    if let Err(m) = journal
-        .create_agent_session(
-            &sid,
-            &principal,
-            &req.client_request_id,
-            &req.workspace_id,
-            &workspace.name,
-            &title,
-        )
-        .await
-    {
-        // A concurrent identical request lost the unique-index race: return the winner.
-        if let Ok(Some(existing)) = journal
-            .find_agent_session_by_request(&principal, &req.client_request_id)
-            .await
-        {
-            if let Ok(mut v) = full_view(&state, &existing.sid).await {
-                v["replayed"] = json!(true);
-                return (StatusCode::OK, Json(v));
-            }
-        }
-        return err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m);
-    }
     let attempt_id = format!("{sid}-a1");
     let command_id = format!("hq-{sid}-a1");
-    if let Err(m) = journal
-        .create_attempt(
-            &attempt_id,
-            &sid,
-            1,
-            &command_id,
-            &req.client_request_id,
-            &prompt,
-            "",
-        )
+    // E03.07 work context (objective = the prompt) and the E04.01 profile identity are part of
+    // the registration itself: the session, its first attempt and its active-attempt claim are
+    // committed in one transaction, so a crash can never leave a session without an attempt.
+    let profile_revision = journal
+        .get_profile(&principal)
+        .await
+        .ok()
+        .flatten()
+        .map(|p| p.revision);
+    let ctx = json!({
+        "owner": principal,
+        "workspace": {"id": req.workspace_id, "name": workspace.name},
+        "objective": prompt,
+        "scope": scope.map(clip),
+        "acceptance": acceptance.map(clip),
+        "task_revision": 1,
+        "agent_profile": {"principal": principal, "revision": profile_revision},
+        "created_ms": agent_hq_backend::events::now_ms(),
+    })
+    .to_string();
+    match journal
+        .register_session(&NewSession {
+            sid: &sid,
+            owner: &principal,
+            client_request_id: &req.client_request_id,
+            workspace_id: &req.workspace_id,
+            workspace_name: &workspace.name,
+            title: &title,
+            prompt: &prompt,
+            attempt_id: &attempt_id,
+            command_id: &command_id,
+            work_context_json: &ctx,
+            scope,
+            acceptance,
+            profile_principal: &principal,
+            profile_revision: profile_revision.unwrap_or(0),
+        })
         .await
     {
-        return err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m);
-    }
-    // E03.07: persist the work context next to the identity chain (objective = the prompt).
-    {
-        let clip = |t: &Option<String>| {
-            t.as_deref()
-                .map(|v| v.trim().chars().take(2000).collect::<String>())
-                .filter(|v| !v.is_empty())
-        };
-        let (scope, acceptance) = match &req.task {
-            Some(t) => (clip(&t.scope), clip(&t.acceptance)),
-            None => (None, None),
-        };
-        let profile_revision = journal
-            .get_profile(&principal)
-            .await
-            .ok()
-            .flatten()
-            .map(|p| p.revision);
-        let ctx = json!({
-            "owner": principal,
-            "workspace": {"id": req.workspace_id, "name": workspace.name},
-            "objective": prompt,
-            "scope": scope,
-            "acceptance": acceptance,
-            "task_revision": 1,
-            "agent_profile": {"principal": principal, "revision": profile_revision},
-            "created_ms": agent_hq_backend::events::now_ms(),
-        });
-        if let Err(m) = journal.set_work_context(&sid, &ctx.to_string()).await {
-            return err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m);
-        }
+        Ok(RegisterOutcome::Created) => {}
+        // A concurrent request with this id won: answer from it, dispatch nothing here.
+        Ok(earlier) => return earlier_answer(&state, earlier).await,
+        Err(m) => return registry_failure(&m),
     }
     let session = match journal.get_agent_session(&sid).await {
         Ok(Some(s)) => s,
-        _ => {
-            return err(
-                StatusCode::BAD_GATEWAY,
-                "JOURNAL_ERROR",
-                "session vanished after create",
-            )
-        }
+        Ok(None) => return vanished("session"),
+        Err(m) => return journal_failure(m),
     };
-    let attempt = match journal.list_attempts(&sid).await {
-        Ok(mut a) if !a.is_empty() => a.remove(0),
-        _ => {
-            return err(
-                StatusCode::BAD_GATEWAY,
-                "JOURNAL_ERROR",
-                "attempt vanished after create",
-            )
-        }
+    let attempt = match journal.get_attempt(&attempt_id).await {
+        Ok(Some(a)) => a,
+        Ok(None) => return vanished("attempt"),
+        Err(m) => return journal_failure(m),
     };
     if let Err(e) = dispatch_attempt(&state, &principal, &session, &attempt, &dir).await {
         // The session record (with its FAILED attempt) stays; surface the failure.
@@ -1057,6 +1495,41 @@ pub async fn create_session(
         Ok(v) => (StatusCode::CREATED, Json(v)),
         Err(e) => e,
     }
+}
+
+/// Answer to a follow-up whose `client_request_id` this session already used, or `None` when it is
+/// new. A follow-up is identified by its session and prompt; it is re-driven only if it was never
+/// dispatched (same command id).
+async fn replay_followup(
+    state: &AppState,
+    principal: &str,
+    session: &AgentSessionOut,
+    client_request_id: &str,
+    prompt: &str,
+    dir: &str,
+) -> Option<ApiResult> {
+    let journal = match journal_of(state) {
+        Ok(j) => j,
+        Err(e) => return Some(e),
+    };
+    let existing = match journal
+        .find_attempt_by_request(&session.sid, client_request_id)
+        .await
+    {
+        Ok(found) => found?,
+        Err(m) => return Some(journal_failure(m)),
+    };
+    if existing.prompt != prompt {
+        return Some(err(
+            StatusCode::CONFLICT,
+            "REQUEST_ID_REUSED",
+            "client_request_id already used for a different request",
+        ));
+    }
+    if existing.executor_session_id.is_empty() && !is_terminal(&existing) {
+        let _ = dispatch_attempt(state, principal, session, &existing, dir).await;
+    }
+    Some(replayed_view(state, &session.sid).await)
 }
 
 pub async fn post_message(
@@ -1090,7 +1563,8 @@ pub async fn post_message(
     };
     let workspace = match journal.get_workspace(&session.workspace_id).await {
         Ok(Some(w)) => w,
-        _ => {
+        Err(m) => return journal_failure(m),
+        Ok(None) => {
             return err(
                 StatusCode::CONFLICT,
                 "WORKSPACE_GONE",
@@ -1102,32 +1576,22 @@ pub async fn post_message(
         Ok(d) => d,
         Err(e) => return e,
     };
-    // Replay of the same follow-up: re-drive only if never dispatched (same command id).
-    if let Ok(Some(existing)) = journal
-        .find_attempt_by_request(&sid, &req.client_request_id)
-        .await
-    {
-        if existing.prompt != prompt {
-            return err(
-                StatusCode::CONFLICT,
-                "REQUEST_ID_REUSED",
-                "client_request_id already used with a different prompt",
-            );
-        }
-        if existing.executor_session_id.is_empty() && !is_terminal(&existing) {
-            let _ = dispatch_attempt(&state, &principal, &session, &existing, &dir).await;
-        }
-        return match full_view(&state, &sid).await {
-            Ok(mut v) => {
-                v["replayed"] = json!(true);
-                (StatusCode::OK, Json(v))
-            }
-            Err(e) => e,
-        };
+    let replay = || {
+        replay_followup(
+            &state,
+            &principal,
+            &session,
+            &req.client_request_id,
+            &prompt,
+            &dir,
+        )
+    };
+    if let Some(answer) = replay().await {
+        return answer;
     }
     let attempts = match journal.list_attempts(&sid).await {
         Ok(a) => a,
-        Err(m) => return err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m),
+        Err(m) => return journal_failure(m),
     };
     let Some(last) = attempts.last() else {
         return err(StatusCode::CONFLICT, "NO_ATTEMPT", "session has no attempt");
@@ -1139,18 +1603,25 @@ pub async fn post_message(
     let attempts = journal.list_attempts(&sid).await.unwrap_or(attempts);
     let last = attempts.last().cloned().expect("non-empty");
     if !is_terminal(&last) {
-        return err(
-            StatusCode::CONFLICT,
-            "ATTEMPT_RUNNING",
-            "the previous instruction is still running",
-        );
+        return match last.attempt_phase() {
+            AttemptPhase::CancelUnverified | AttemptPhase::Unknown => err(
+                StatusCode::CONFLICT,
+                "ATTEMPT_UNRESOLVED",
+                "the previous instruction is unresolved (stop or outcome not verified); \
+                 a new instruction is blocked until it is verified",
+            ),
+            _ => err(
+                StatusCode::CONFLICT,
+                "ATTEMPT_RUNNING",
+                "the previous instruction is still running",
+            ),
+        };
     }
-    let session = journal
-        .get_agent_session(&sid)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(session);
+    let session = match journal.get_agent_session(&sid).await {
+        Ok(Some(s)) => s,
+        Ok(None) => return vanished("session"),
+        Err(m) => return journal_failure(m),
+    };
     if session.native_session_id.is_empty() {
         return err(
             StatusCode::CONFLICT,
@@ -1161,37 +1632,58 @@ pub async fn post_message(
     let no = last.attempt_no + 1;
     let attempt_id = format!("{sid}-a{no}");
     let command_id = format!("hq-{sid}-a{no}");
-    if let Err(m) = journal
-        .create_attempt(
-            &attempt_id,
-            &sid,
-            no,
-            &command_id,
-            &req.client_request_id,
-            &prompt,
-            &session.native_session_id,
-        )
+    // The active-attempt claim and the attempt row are created in one transaction: of N
+    // concurrent follow-ups exactly one opens an attempt, the others are refused here, before
+    // anything reaches the Executor.
+    match journal
+        .open_attempt(&NewAttempt {
+            attempt_id: &attempt_id,
+            sid: &sid,
+            attempt_no: no,
+            command_id: &command_id,
+            client_request_id: &req.client_request_id,
+            prompt: &prompt,
+            native_session_id: &session.native_session_id,
+        })
         .await
     {
-        // unique(sid, attempt_no): a concurrent follow-up won.
-        return err(
-            StatusCode::CONFLICT,
-            "ATTEMPT_RUNNING",
-            &format!("concurrent instruction in progress ({m})"),
-        );
+        Ok(OpenOutcome::Opened) => {}
+        Ok(OpenOutcome::ActiveAttempt) => {
+            return err(
+                StatusCode::CONFLICT,
+                "ATTEMPT_RUNNING",
+                "another instruction is still running for this session",
+            );
+        }
+        Ok(OpenOutcome::Unresolved) => {
+            return err(
+                StatusCode::CONFLICT,
+                "ATTEMPT_UNRESOLVED",
+                "an earlier instruction is unresolved, or the session's history is contradictory \
+                 (see diagnostics); a new instruction is blocked until it is verified",
+            );
+        }
+        Ok(OpenOutcome::NumberMismatch { .. }) => {
+            // Another instruction was opened AND finished since the attempts were read.
+            return err(
+                StatusCode::CONFLICT,
+                "REGISTRY_CONFLICT",
+                "the session changed while this instruction was being opened; send it again",
+            );
+        }
+        // The same request arrived twice at once and the other one opened the attempt.
+        Ok(OpenOutcome::DuplicateRequest) => {
+            return match replay().await {
+                Some(answer) => answer,
+                None => vanished("attempt"),
+            };
+        }
+        Err(m) => return registry_failure(&m),
     }
-    let attempt = match journal.list_attempts(&sid).await {
-        Ok(a) => match a.into_iter().find(|x| x.attempt_no == no) {
-            Some(x) => x,
-            None => {
-                return err(
-                    StatusCode::BAD_GATEWAY,
-                    "JOURNAL_ERROR",
-                    "attempt vanished after create",
-                )
-            }
-        },
-        Err(m) => return err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m),
+    let attempt = match journal.get_attempt(&attempt_id).await {
+        Ok(Some(a)) => a,
+        Ok(None) => return vanished("attempt"),
+        Err(m) => return journal_failure(m),
     };
     if let Err(e) = dispatch_attempt(&state, &principal, &session, &attempt, &dir).await {
         return e;
@@ -1213,12 +1705,15 @@ pub async fn list_sessions(State(state): State<AppState>, headers: HeaderMap) ->
     };
     let sessions = match journal.list_agent_sessions(&principal).await {
         Ok(s) => s,
-        Err(m) => return err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m),
+        Err(m) => return journal_failure(m),
     };
     let mut items = Vec::new();
     for s in &sessions {
         let mut v = session_summary(s);
-        let attempts = journal.list_attempts(&s.sid).await.unwrap_or_default();
+        let attempts = match journal.list_attempts(&s.sid).await {
+            Ok(a) => a,
+            Err(m) => return journal_failure(m),
+        };
         v["attempt_count"] = json!(attempts.len());
         v["latest_phase"] = attempts
             .last()
@@ -1292,7 +1787,10 @@ pub async fn reply_permission(
         Ok(j) => j.clone(),
         Err(e) => return e,
     };
-    let attempts = journal.list_attempts(&sid).await.unwrap_or_default();
+    let attempts = match journal.list_attempts(&sid).await {
+        Ok(a) => a,
+        Err(m) => return journal_failure(m),
+    };
     let Some(last) = attempts
         .last()
         .cloned()
@@ -1363,7 +1861,7 @@ pub async fn cancel_session(
     }
     let attempts = match journal.list_attempts(&sid).await {
         Ok(a) => a,
-        Err(m) => return err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m),
+        Err(m) => return journal_failure(m),
     };
     let Some(last) = attempts.last().cloned() else {
         return err(StatusCode::CONFLICT, "NO_ATTEMPT", "session has no attempt");
@@ -1403,12 +1901,9 @@ pub async fn cancel_session(
         return (StatusCode::BAD_GATEWAY, Json(response));
     }
     mirror_new_events(&state, &last.executor_session_id).await;
-    let clean = response.get("phase").and_then(|v| v.as_str()) == Some("CANCELLED");
-    let phase = if clean {
-        "CANCELLED"
-    } else {
-        "CANCEL_UNVERIFIED"
-    };
+    // The Executor claims a clean cancellation only for a verified-clean report; HQ still
+    // re-checks the report itself (registry evidence validation) before ending the attempt.
+    let claimed_clean = response.get("phase").and_then(|v| v.as_str()) == Some("CANCELLED");
     let native = response
         .get("opencode_session_id")
         .and_then(|v| v.as_str())
@@ -1462,27 +1957,92 @@ pub async fn cancel_session(
     if let Ok(Some(sess)) = journal.get_agent_session(&sid).await {
         record_evidence(&state, &sess.workspace_id, &last).await;
     }
-    if let Err(m) = journal
-        .attempt_update(
-            &last.attempt_id,
-            phase,
-            &native_found,
-            0,
-            true,
-            &output,
-            truncated,
-            &exit,
-            &report,
-        )
-        .await
-    {
-        return err(StatusCode::BAD_GATEWAY, "JOURNAL_ERROR", &m);
+    let ev = TerminalEvidence {
+        source: EvidenceSource::ExecutorCancel,
+        command_id: last.command_id.clone(),
+        executor_session_id: last.executor_session_id.clone(),
+        executor_instance_id: str_of(&response, "executor_instance_id").to_string(),
+        reason: "executor_cancel_report".to_string(),
+        exit: response
+            .get("direct_exit")
+            .filter(|v| !v.is_null())
+            .cloned(),
+        report: response.get("report").filter(|v| !v.is_null()).cloned(),
+    };
+    // Stop requested, process-tree termination NOT proven: unresolved, claim kept.
+    let unverified = AttemptReport {
+        attempt_id: &last.attempt_id,
+        to: AttemptPhase::CancelUnverified,
+        reporter: Some(reporter_of(&response, &last.executor_session_id)),
+        basis_rev: None,
+        native_session_id: &native_found,
+        model: &model,
+        last_seq: 0,
+        output: &output,
+        output_truncated: truncated,
+        exit_json: &exit,
+        report_json: &report,
+        evidence: None,
+        obs: Observation::Executor,
+    };
+    let verified = AttemptReport {
+        to: AttemptPhase::Cancelled,
+        evidence: Some(&ev),
+        ..unverified
+    };
+    let mut result = Err(RegistryError::EvidenceRejected("not claimed clean".into()));
+    if claimed_clean {
+        result = journal.apply_report(&verified).await;
+        if let Err(RegistryError::EvidenceRejected(why)) = &result {
+            eprintln!("[agent-hq-server] cancel evidence for {sid} rejected: {why}");
+        }
     }
-    let _ = journal
-        .update_agent_session(&sid, status_for_phase(phase), &native_found, &model, 0)
-        .await;
+    let written = match result {
+        Ok(()) => AttemptPhase::Cancelled,
+        Err(RegistryError::EvidenceRejected(_)) => {
+            result = journal.apply_report(&unverified).await;
+            AttemptPhase::CancelUnverified
+        }
+        Err(_) => AttemptPhase::CancelUnverified,
+    };
+    if let Err(m) = result {
+        // The attempt may have ended on its own while the stop was under way: that outcome stands.
+        if let Ok(Some(now)) = journal.get_attempt(&last.attempt_id).await {
+            if is_terminal(&now) {
+                return err(
+                    StatusCode::CONFLICT,
+                    "NOT_RUNNING",
+                    "the instruction ended before the stop took effect",
+                );
+            }
+        }
+        return registry_failure(&m);
+    }
     match full_view(&state, &sid).await {
-        Ok(v) => (StatusCode::OK, Json(v)),
+        Ok(mut v) => {
+            v["cancellation"] = json!({
+                "stop_requested": true,
+                "stop_verified": written == AttemptPhase::Cancelled,
+                "new_execution_blocked": written != AttemptPhase::Cancelled,
+            });
+            (StatusCode::OK, Json(v))
+        }
         Err(e) => e,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watcher_never_gives_up_on_an_attempt_that_is_not_settled() {
+        for errors in [1, 150, 151, 10_000, u32::MAX] {
+            assert!(watcher_pause(None, errors).is_some(), "{errors} errors");
+        }
+        assert!(watcher_pause(Some(&Recon::Live), 0).is_some());
+        assert!(watcher_pause(Some(&Recon::Unresolved), 0).is_some());
+        assert!(watcher_pause(Some(&Recon::Terminal), 0).is_none());
+        assert!(watcher_pause(Some(&Recon::Gone), 0).is_none());
     }
 }

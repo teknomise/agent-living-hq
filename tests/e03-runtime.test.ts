@@ -165,6 +165,30 @@ test('session mapping: LIVE only on Executor-proven running; unknown is read-onl
   const unknown = toAgentSession(session({ status: 'unknown' }, [attempt({ terminal: false, phase: 'UNKNOWN', output: null, ended_ms: null })]), null, 'owner');
   assert.equal(unknown.status, 'disconnected');
   assert.equal(unknown.runtime?.canFollowUp, false);
+  // R4: the runtime may have exited while something it started still runs: say so, claim nothing.
+  assert.ok(JSON.stringify(unknown.timeline).includes('belum terbukti berhenti'), 'unproven end is stated');
+  assert.ok(!JSON.stringify(unknown).includes('memverifikasi proses bersih'), 'no verified stop is claimed');
+
+  // R2A: an unverified stop is neither "running" nor a finished attempt: honest note, the stored
+  // transcript stays visible, and a new instruction is not offered.
+  const unverified = toAgentSession(
+    session({ status: 'cancel_unverified' }, [
+      attempt({
+        terminal: false,
+        phase: 'CANCEL_UNVERIFIED',
+        ended_ms: null,
+        blocks_new_execution: true,
+        stop_verified: false,
+      }),
+    ]),
+    null,
+    'owner',
+  );
+  assert.equal(unverified.runtime?.running, false, 'an unverified stop is not shown as running');
+  assert.equal(unverified.runtime?.canFollowUp, false, 'a new instruction is blocked');
+  const unverifiedText = JSON.stringify(unverified.timeline);
+  assert.ok(unverifiedText.includes('belum terverifikasi'), 'stop is not claimed as verified');
+  assert.ok(unverifiedText.includes('Created'), 'the stored transcript stays visible');
 
   const cancelled = toAgentSession(session({ status: 'cancelled' }, [attempt({ phase: 'CANCELLED', output: '' })]), null, 'owner');
   assert.ok(JSON.stringify(cancelled.timeline).includes('dihentikan'));

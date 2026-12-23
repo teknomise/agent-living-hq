@@ -18,7 +18,8 @@ function clock(ms: number): string {
 
 /** The text to render for one attempt: persisted transcript when terminal, live stream otherwise. */
 export function attemptText(attempt: ServerAttempt, live: LiveStreamState | null): string {
-  if (attempt.terminal) return attempt.output ?? '';
+  // R2A: an unverified stop is not terminal, but its stored transcript is still shown.
+  if (attempt.terminal || attempt.phase === 'CANCEL_UNVERIFIED') return attempt.output ?? '';
   if (live && attempt.executor_session_id && live.executorSessionId === attempt.executor_session_id) {
     return live.text;
   }
@@ -28,7 +29,8 @@ export function attemptText(attempt: ServerAttempt, live: LiveStreamState | null
 export function isRunning(session: ServerSession): boolean {
   const attempts = session.attempts ?? [];
   const last = attempts[attempts.length - 1];
-  if (last) return !last.terminal;
+  // An unverified stop (R2A) is unresolved, but it is not a process HQ can show as running.
+  if (last) return !last.terminal && last.phase !== 'CANCEL_UNVERIFIED';
   return session.status === 'starting' || session.status === 'running';
 }
 
@@ -62,7 +64,11 @@ export function runtimeIdentity(session: ServerSession): RuntimeIdentity {
     lastActivityMs: session.last_activity_ms,
     running,
     canFollowUp:
-      !running && Boolean(session.native_session_id) && session.status !== 'unknown' && attempts.length > 0,
+      !running &&
+      Boolean(session.native_session_id) &&
+      session.status !== 'unknown' &&
+      attempts.length > 0 &&
+      !last?.blocks_new_execution,
     workContext: session.work_context
       ? {
           objective: session.work_context.objective ?? '',
@@ -104,7 +110,10 @@ function terminalNote(attempt: ServerAttempt): string | null {
     case 'CANCELLED':
       return 'Eksekusi dihentikan oleh pengguna; Executor memverifikasi proses bersih.';
     case 'CANCEL_UNVERIFIED':
-      return '⚠️ Penghentian diminta tetapi kebersihan proses tidak terverifikasi.';
+      return '⚠️ Penghentian diminta, tetapi proses belum terverifikasi berhenti. Instruksi baru diblokir sampai penghentian terbukti.';
+    case 'UNKNOWN':
+      // R4: also a runtime that exited while something it started has not been proven stopped.
+      return '⚠️ Keadaan eksekusi belum dapat dipastikan: prosesnya belum terbukti berhenti. Instruksi baru diblokir sampai ada bukti.';
     default:
       return null;
   }
@@ -129,7 +138,9 @@ export function toAgentSession(
       timestamp: clock(attempt.started_ms),
       deliveryStatus: 'delivered', // recorded by the Control Plane journal
     });
-    const parsed = parseOpenCodeOutput(attemptText(attempt, live), { complete: attempt.terminal });
+    const parsed = parseOpenCodeOutput(attemptText(attempt, live), {
+      complete: attempt.terminal || attempt.phase === 'CANCEL_UNVERIFIED',
+    });
     tokensIn += parsed.tokens.input;
     tokensOut += parsed.tokens.output;
     const body: string[] = [...parsed.texts];
@@ -162,6 +173,8 @@ export function toAgentSession(
         ? 'OpenCode menunggu keputusan izin Anda (kartu izin di bawah).'
         : session.status === 'running'
         ? 'OpenCode sedang mengeksekusi (proses aktif terverifikasi oleh Executor).'
+        : session.status === 'unknown'
+        ? 'Menunggu bukti dari Executor bahwa semua proses sudah berhenti…'
         : 'Menunggu bukti runtime pertama dari Executor…';
   }
   return {

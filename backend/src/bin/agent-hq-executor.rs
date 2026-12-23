@@ -20,7 +20,8 @@ use agent_hq_backend::framing::{read_frame, write_frame};
 use agent_hq_backend::identity;
 use agent_hq_backend::ledger::{ClaimOutcome, DispatchOutcome, Ledger, RecordState};
 use agent_hq_backend::oc_api::Api;
-use agent_hq_backend::session::{DirectExit, OwnedSession};
+use agent_hq_backend::session::{is_never_created, DirectExit, OwnedSession};
+use agent_hq_backend::session_state::NOT_SPAWNED;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -140,10 +141,25 @@ struct SessionEntry {
     cached_phase: Option<String>,
     cached_exit: Option<DirectExit>,
     cached_report: Option<CancellationReport>,
+    /// R4: the runtime ended on its own, but processes of the execution may still run. The outcome
+    /// is held back until a later look proves they are gone.
+    unsettled: Option<NaturalEnd>,
+    /// What ended the execution; part of the report.
+    ended_by: &'static str,
     next_seq: u64,
     last_output_chars: usize,
     /// E03: hanya ada untuk sesi yang digerakkan lewat API server resmi.
     driver: Option<DriverState>,
+}
+
+/// How an execution ended without a stop request.
+#[derive(Clone)]
+struct NaturalEnd {
+    success: bool,
+    /// `runtime_exit`: the runtime process ended. `native_outcome`: the runtime reported its result.
+    by: &'static str,
+    outcome: String,
+    native: Value,
 }
 
 #[derive(Default)]
@@ -296,6 +312,10 @@ impl SessionEntry {
 
 struct Shared {
     config: Config,
+    /// R2B F2: identity of THIS Executor process, drawn at random on every boot and constant until
+    /// it exits. Not derived from pid, time or the ledger epoch (the epoch only marks a ledger
+    /// rollback and is normally identical across restarts).
+    instance_id: String,
     ledger: std::sync::Mutex<Ledger>,
     sessions: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<SessionEntry>>>>,
     spawn_count: std::sync::Mutex<u64>,
@@ -328,6 +348,16 @@ impl Shared {
             format!("{}\n", self.spawn_count()),
         );
     }
+}
+
+/// Fresh 128-bit Executor instance identity. Fails closed: without entropy the Executor does not
+/// start, rather than running under a guessable or repeated identity.
+fn new_instance_id() -> std::io::Result<String> {
+    use std::io::Read as _;
+    let mut buf = [0u8; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
+    let hex: String = buf.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("exi-{hex}"))
 }
 
 fn err_response(request_id: &str, code: &str, message: &str) -> Value {
@@ -587,6 +617,15 @@ fn find_native_session_id(text: &str) -> Option<String> {
     None
 }
 
+/// `NOT_SPAWNED` proves that no process was created; `SPAWN_FAILED` does not.
+fn spawn_error_code(err: &std::io::Error) -> &'static str {
+    if is_never_created(err) {
+        NOT_SPAWNED
+    } else {
+        "SPAWN_FAILED"
+    }
+}
+
 async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -> Value {
     // Model selection: payload.model, else POC03_MODEL env, else None
     // meaning "OpenCode built-in default model" (no --model flag is
@@ -658,6 +697,7 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
                 "replayed": true,
                 "idempotency_key": record.key,
                 "session_id": record.session_id,
+                "spawn_instance_id": record.executor_instance_id,
                 "phase": record.state.as_str(),
                 "pid": record.pid,
                 "sid": record.sid,
@@ -692,6 +732,7 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
                 "replayed": true,
                 "idempotency_key": record.key,
                 "session_id": record.session_id,
+                "spawn_instance_id": record.executor_instance_id,
                 "phase": record.state.as_str(),
                 "pid": record.pid,
                 "sid": record.sid,
@@ -728,11 +769,11 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
                     principal,
                     &parsed.idempotency_key,
                     false,
-                    &format!("port_alloc_failed:{err}"),
+                    &format!("{NOT_SPAWNED}:port_alloc_failed:{err}"),
                 );
                 return err_response(
                     &parsed.request_id,
-                    "SPAWN_FAILED",
+                    NOT_SPAWNED,
                     &format!("no loopback port: {err}"),
                 );
             }
@@ -766,11 +807,11 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
                 principal,
                 &parsed.idempotency_key,
                 false,
-                &format!("opencode_spawn_failed:{err}"),
+                &format!("{}:{err}", spawn_error_code(&err)),
             );
             return err_response(
                 &parsed.request_id,
-                "SPAWN_FAILED",
+                spawn_error_code(&err),
                 &format!("opencode spawn failed: {err}"),
             );
         }
@@ -788,6 +829,7 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
             &parsed.idempotency_key,
             &parsed.session_id,
             1,
+            &shared.instance_id,
             pid,
             starttime,
             sid,
@@ -813,6 +855,8 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
         cached_phase: None,
         cached_exit: None,
         cached_report: None,
+        unsettled: None,
+        ended_by: "",
         next_seq: 1,
         last_output_chars: 0,
         driver: if server_mode {
@@ -864,6 +908,9 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
         "opencode_session_id": native_session_id,
         "model": model,
         "spawn_count": spawn_count,
+        // Ledger rollback marker only; the process that spawned is `spawn_instance_id` (R2B F2).
+        "spawn_instance_id": shared.instance_id,
+        "ledger_epoch": shared.ledger.lock().expect("ledger mutex poisoned").epoch(),
     })
 }
 
@@ -897,6 +944,7 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
                 "replayed": true,
                 "idempotency_key": record.key,
                 "session_id": record.session_id,
+                "spawn_instance_id": record.executor_instance_id,
                 "phase": record.state.as_str(),
                 "pid": record.pid,
                 "sid": record.sid,
@@ -929,6 +977,7 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
                 "replayed": true,
                 "idempotency_key": record.key,
                 "session_id": record.session_id,
+                "spawn_instance_id": record.executor_instance_id,
                 "phase": record.state.as_str(),
                 "pid": record.pid,
                 "sid": record.sid,
@@ -970,11 +1019,11 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
                 principal,
                 &parsed.idempotency_key,
                 false,
-                &format!("spawn_failed:{err}"),
+                &format!("{}:{err}", spawn_error_code(&err)),
             );
             return err_response(
                 &parsed.request_id,
-                "SPAWN_FAILED",
+                spawn_error_code(&err),
                 &format!("pty spawn failed: {err}"),
             );
         }
@@ -992,6 +1041,7 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
             &parsed.idempotency_key,
             &parsed.session_id,
             1,
+            &shared.instance_id,
             pid,
             starttime,
             sid,
@@ -1017,6 +1067,8 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
         cached_phase: None,
         cached_exit: None,
         cached_report: None,
+        unsettled: None,
+        ended_by: "",
         next_seq: 1,
         last_output_chars: 0,
         driver: None,
@@ -1053,7 +1105,88 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
         "pgid": pgid,
         "starttime": starttime,
         "spawn_count": spawn_count,
+        // Ledger rollback marker only; the process that spawned is `spawn_instance_id` (R2B F2).
+        "spawn_instance_id": shared.instance_id,
+        "ledger_epoch": shared.ledger.lock().expect("ledger mutex poisoned").epoch(),
     })
+}
+
+/// The one way an execution ends by itself, whoever notices first (poller, query, driver; R4).
+/// The runtime's exit or result is not the end of its tools: the session is cleaned up and the
+/// outcome is only published when nothing of the execution is left. Until then the phase is
+/// `UNKNOWN`, no terminal event is written, and the poller keeps looking.
+async fn settle_natural_end(shared: &Shared, entry: &mut SessionEntry, end: NaturalEnd) {
+    let report = cancel_tree(&mut entry.session, Duration::from_millis(2000)).await;
+    entry.session.drain_pty();
+    entry.capture_pty_chunk(shared);
+    publish_natural_end(shared, entry, end, report);
+}
+
+fn publish_natural_end(
+    shared: &Shared,
+    entry: &mut SessionEntry,
+    end: NaturalEnd,
+    report: CancellationReport,
+) {
+    let clean = report.status == TerminalStatus::VerifiedCleanWithinSession;
+    let first = !entry.terminal_recorded;
+    entry.terminal_recorded = true;
+    entry.ended_by = end.by;
+    if let Some(d) = entry.driver.as_mut() {
+        d.pending.clear();
+    }
+    entry.cached_exit = report.direct_exit.clone();
+    let payload = json!({
+        "exit": report.direct_exit.as_ref().map(exit_json),
+        "root_pid": entry.session.root_pid,
+        "native": end.native,
+        "server_cleanup": report_json(&report, end.by),
+    });
+    let phase = match (clean, end.success) {
+        (false, _) => "UNKNOWN",
+        (true, true) => "COMPLETED",
+        (true, false) => "FAILED",
+    };
+    entry.cached_phase = Some(phase.to_string());
+    if clean {
+        record_terminal_quiet(
+            shared,
+            &entry.principal,
+            &entry.ledger_key,
+            end.success,
+            &format!("{}; cleanup {:?}", end.outcome, report.status),
+        );
+        let event = if end.success {
+            "execution.completed"
+        } else {
+            "execution.failed"
+        };
+        let _ = entry.append_event(shared, event, DURABLE, None, payload);
+        entry.unsettled = None;
+    } else {
+        if first {
+            eprintln!(
+                "[poc01-executor] {}: ended ({}), but not proven stopped: {:?} escaped={:?} unattributed={:?}",
+                entry.stream_id, end.outcome, report.status, report.escaped, report.unattributed
+            );
+            let _ = entry.append_event(shared, "execution.unverified_end", DURABLE, None, payload);
+        }
+        entry.unsettled = Some(end);
+    }
+    entry.cached_report = Some(report);
+}
+
+fn runtime_exit(entry: &SessionEntry, exit: &DirectExit) -> NaturalEnd {
+    NaturalEnd {
+        // A server never ends by itself before its result was seen.
+        success: exit.success && entry.driver.is_none(),
+        by: "runtime_exit",
+        outcome: format!(
+            "exit success={} code={:?} signal={:?}",
+            exit.success, exit.code, exit.signal
+        ),
+        native: Value::Null,
+    }
 }
 
 /// POC07: per-session spool poller. Lives in the Executor, so PTY
@@ -1066,60 +1199,32 @@ fn spawn_poller(shared: Arc<Shared>, session_id: String) {
             let Some(entry_arc) = get_entry(&shared, &session_id) else {
                 return;
             };
-            let terminal_done = {
+            let pause = {
                 let mut entry = entry_arc.lock().await;
                 entry.session.drain_pty();
                 entry.capture_pty_chunk(&shared);
-                match entry.session.try_wait_direct() {
-                    Ok(Some(exit)) => {
-                        if !entry.terminal_recorded {
-                            let _ = entry.session.finish_io().await;
-                            entry.session.drain_pty();
-                            entry.capture_pty_chunk(&shared);
-                            let outcome = format!(
-                                "exit success={} code={:?} signal={:?}",
-                                exit.success, exit.code, exit.signal
-                            );
-                            record_terminal_quiet(
-                                &shared,
-                                &entry.principal.clone(),
-                                &entry.ledger_key.clone(),
-                                exit.success && entry.driver.is_none(),
-                                &outcome,
-                            );
-                            let event_type = if exit.success && entry.driver.is_none() {
-                                "execution.completed"
-                            } else {
-                                "execution.failed"
-                            };
-                            let root_pid = entry.session.root_pid;
-                            let _ = entry.append_event(
-                                &shared,
-                                event_type,
-                                DURABLE,
-                                None,
-                                json!({"exit": exit_json(&exit), "root_pid": root_pid}),
-                            );
-                            entry.terminal_recorded = true;
-                            entry.cached_phase = Some(
-                                if exit.success && entry.driver.is_none() {
-                                    "COMPLETED"
-                                } else {
-                                    "FAILED"
-                                }
-                                .to_string(),
-                            );
-                            entry.cached_exit = Some(exit.clone());
-                        }
-                        entry.terminal_recorded
+                if !entry.terminal_recorded {
+                    if let Ok(Some(exit)) = entry.session.try_wait_direct() {
+                        let end = runtime_exit(&entry, &exit);
+                        settle_natural_end(&shared, &mut entry, end).await;
                     }
-                    _ => entry.terminal_recorded,
+                }
+                if let Some(end) = entry.unsettled.clone() {
+                    // Survivors are not signalled: they are waited for.
+                    if entry.session.survey().is_ok_and(|s| s.is_clear()) {
+                        let report = entry.session.refresh_outcome().await;
+                        entry.session.drain_pty();
+                        entry.capture_pty_chunk(&shared);
+                        publish_natural_end(&shared, &mut entry, end, report);
+                    }
+                }
+                match (&entry.unsettled, entry.terminal_recorded) {
+                    (Some(_), _) => 1000,
+                    (None, true) => return,
+                    (None, false) => 50,
                 }
             };
-            if terminal_done {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            tokio::time::sleep(Duration::from_millis(pause)).await;
         }
     });
 }
@@ -1281,36 +1386,13 @@ async fn driver_terminal(shared: &Arc<Shared>, sid: &str, success: bool, outcome
     }
     // Server hanya dipakai untuk eksekusi ini: tutup pohon prosesnya dan
     // verifikasi bersih (sama dengan jalur cancel A08).
-    let report = cancel_tree(&mut e.session, Duration::from_millis(2000)).await;
-    let principal = e.principal.clone();
-    let key = e.ledger_key.clone();
-    record_terminal_quiet(
-        shared,
-        &principal,
-        &key,
+    let end = NaturalEnd {
         success,
-        &format!("native {outcome}; server cleanup {:?}", report.status),
-    );
-    let root_pid = e.session.root_pid;
-    let _ = e.append_event(
-        shared,
-        if success {
-            "execution.completed"
-        } else {
-            "execution.failed"
-        },
-        DURABLE,
-        None,
-        json!({
-            "native": {"outcome": outcome, "session_id": native, "model": model},
-            "server_cleanup": report_json(&report),
-            "root_pid": root_pid,
-        }),
-    );
-    e.terminal_recorded = true;
-    e.cached_phase = Some(if success { "COMPLETED" } else { "FAILED" }.to_string());
-    e.cached_exit = report.direct_exit.clone();
-    e.cached_report = Some(report);
+        by: "native_outcome",
+        outcome: format!("native {outcome}"),
+        native: json!({"outcome": outcome, "session_id": native, "model": model}),
+    };
+    settle_natural_end(shared, &mut e, end).await;
 }
 
 fn spawn_driver(
@@ -1640,14 +1722,22 @@ fn exit_json(exit: &DirectExit) -> Value {
     })
 }
 
-fn report_json(report: &CancellationReport) -> Value {
+fn report_json(report: &CancellationReport, ended_by: &str) -> Value {
     json!({
+        // What "clean" covers: the runtime's session plus every process below the Executor that
+        // belongs to this execution, or might (`containment`). It does not cover work handed to a
+        // process outside the Executor; a verified cgroup boundary is not used (E04.02 / E04.05).
+        "boundary": "session+ancestry",
+        "tracking": "child_subreaper",
+        "ended_by": ended_by,
         "status": format!("{:?}", report.status),
         "direct_child_reaped": report.direct_child_reaped,
         "session_empty": report.session_empty,
+        "subtree_verified": report.subtree_verified,
         "io_end_observed": report.io_end_observed,
         "io_workers_joined": report.io_workers_joined,
         "escaped": report.escaped,
+        "unattributed": report.unattributed,
         "zombies": report.zombies,
         "elapsed_ms": report.elapsed.as_millis() as u64,
         "failure_detail": report.failure_detail,
@@ -1657,6 +1747,12 @@ fn report_json(report: &CancellationReport) -> Value {
 async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -> Value {
     if let Some(entry_arc) = get_entry(shared, &parsed.session_id) {
         let mut entry = entry_arc.lock().await;
+        if !entry.terminal_recorded {
+            if let Ok(Some(exit)) = entry.session.try_wait_direct() {
+                let end = runtime_exit(&entry, &exit);
+                settle_natural_end(shared, &mut entry, end).await;
+            }
+        }
         entry.session.drain_pty();
         // R1 consistency: spool any newly drained PTY chunk BEFORE
         // capturing head_seq/output_tail, so the snapshot tail can
@@ -1667,7 +1763,7 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
         // R1: head_seq is captured under the same entry lock as the
         // snapshot state below, so (phase, output_tail, head_seq) are
         // a consistent as-of-head snapshot.
-        let mut head_seq = entry.next_seq.saturating_sub(1);
+        let head_seq = entry.next_seq.saturating_sub(1);
         if let Some(report) = entry.cached_report.clone() {
             return json!({
                 "protocol_version": 1,
@@ -1682,76 +1778,20 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
                 "sid": entry.session.sid,
                 "output_tail": entry.tail_view(),
                 "driver": entry.driver_json(),
+                "spawn_instance_id": shared.instance_id,
                 "spawn_count": shared.spawn_count(),
-                "report": report_json(&report),
+                "report": report_json(&report, entry.ended_by),
                 "direct_exit": entry.cached_exit.as_ref().map(exit_json),
             });
         }
         match entry.session.try_wait_direct() {
-            Ok(Some(exit)) => {
-                if !entry.terminal_recorded {
-                    let _ = entry.session.finish_io().await;
-                    entry.session.drain_pty();
-                    let outcome = format!(
-                        "exit success={} code={:?} signal={:?}",
-                        exit.success, exit.code, exit.signal
-                    );
-                    record_terminal_quiet(
-                        shared,
-                        principal,
-                        &entry.ledger_key.clone(),
-                        exit.success && entry.driver.is_none(),
-                        &outcome,
-                    );
-                    entry.capture_pty_chunk(shared);
-                    let root_pid = entry.session.root_pid;
-                    let driver_owned = entry.driver.is_some();
-                    let _ = entry.append_event(
-                        shared,
-                        if exit.success && !driver_owned {
-                            "execution.completed"
-                        } else {
-                            "execution.failed"
-                        },
-                        DURABLE,
-                        None,
-                        json!({"exit": exit_json(&exit), "root_pid": root_pid}),
-                    );
-                    entry.terminal_recorded = true;
-                    // R1: head must include the terminal event just appended.
-                    head_seq = entry.next_seq.saturating_sub(1);
-                    entry.cached_phase = Some(
-                        if exit.success && entry.driver.is_none() {
-                            "COMPLETED"
-                        } else {
-                            "FAILED"
-                        }
-                        .to_string(),
-                    );
-                    entry.cached_exit = Some(exit.clone());
-                }
-                let phase = entry
-                    .cached_phase
-                    .clone()
-                    .unwrap_or_else(|| "TERMINATED".to_string());
-                json!({
-                    "protocol_version": 1,
-                    "type": "QueryResponse",
-                    "request_id": parsed.request_id,
-                    "ok": true,
-                    "session_id": parsed.session_id,
-                    "phase": phase,
-                    "opencode_session_id": native_session_id,
-                    "head_seq": head_seq,
-                    "root_pid": entry.session.root_pid,
-                    "sid": entry.session.sid,
-                    "output_tail": entry.tail_view(),
-                "driver": entry.driver_json(),
-                    "spawn_count": shared.spawn_count(),
-                    "direct_reaped": entry.cached_exit.is_some(),
-                    "direct_exit": entry.cached_exit.as_ref().map(exit_json),
-                })
-            }
+            // Unreachable in practice: an exit is settled above and leaves a report. Never call it
+            // an end without one.
+            Ok(Some(_)) => err_response(
+                &parsed.request_id,
+                "QUERY_FAILED",
+                "the runtime ended and its cleanup is not finished",
+            ),
             Ok(None) => {
                 let census_pids: Vec<u32> = entry
                     .session
@@ -1772,6 +1812,7 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
                     "pgid": entry.session.pgid,
                     "output_tail": entry.tail_view(),
                 "driver": entry.driver_json(),
+                "spawn_instance_id": shared.instance_id,
                     "spawn_count": shared.spawn_count(),
                     "census_pids": census_pids,
                     "direct_reaped": false,
@@ -1849,6 +1890,7 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
             "request_id": parsed.request_id,
             "ok": true,
             "session_id": record.session_id,
+            "spawn_instance_id": record.executor_instance_id,
             "idempotency_key": record.key,
             "ledger_phase": record.state.as_str(),
             "phase": phase,
@@ -1856,6 +1898,7 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
             "pid": record.pid,
             "sid": record.sid,
             "pgid": record.pgid,
+            "never_spawned": record.outcome.as_deref().is_some_and(|o| o.starts_with(NOT_SPAWNED)),
             "outcome": record.outcome,
             "head_seq": head_seq,
             "spawn_count": shared.spawn_count(),
@@ -1903,7 +1946,9 @@ async fn handle_cancel(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -
     entry.session.drain_pty();
     let report = cancel_tree(&mut entry.session, Duration::from_millis(grace_ms)).await;
     entry.session.drain_pty();
-    if !entry.terminal_recorded {
+    entry.ended_by = "cancel";
+    // A stop takes over an end that was not proven yet.
+    if entry.unsettled.take().is_some() || !entry.terminal_recorded {
         record_terminal_quiet(
             shared,
             principal,
@@ -1918,7 +1963,7 @@ async fn handle_cancel(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -
             "execution.cancelled",
             DURABLE,
             None,
-            json!({"report": report_json(&report), "root_pid": root_pid}),
+            json!({"report": report_json(&report, "cancel"), "root_pid": root_pid}),
         );
         entry.terminal_recorded = true;
     }
@@ -1943,8 +1988,9 @@ async fn handle_cancel(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -
         "sid": entry.session.sid,
         "output_tail": entry.tail_view(),
                 "driver": entry.driver_json(),
+                "spawn_instance_id": shared.instance_id,
         "spawn_count": shared.spawn_count(),
-        "report": report_json(&report),
+        "report": report_json(&report, "cancel"),
         "direct_exit": entry.cached_exit.as_ref().map(exit_json),
     })
 }
@@ -2108,7 +2154,7 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
                 continue;
             }
         };
-        let response = match parsed.msg_type.as_str() {
+        let mut response = match parsed.msg_type.as_str() {
             "SpawnRequest" => handle_spawn(&shared, &peer.principal, &parsed).await,
             "CancelRequest" => handle_cancel(&shared, &peer.principal, &parsed).await,
             "QueryState" => handle_query(&shared, &peer.principal, &parsed).await,
@@ -2126,6 +2172,12 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
             }),
             _ => err_response(&parsed.request_id, "INVALID_REQUEST", "unhandled type"),
         };
+        // R2B F2: every answer (Spawn, Ping, QueryState, Cancel, EventFeed, errors) says which
+        // Executor instance is speaking. `spawn_instance_id`, where present, says which instance
+        // created the process the answer is about.
+        if let Some(obj) = response.as_object_mut() {
+            obj.insert("executor_instance_id".into(), json!(shared.instance_id));
+        }
         if write_frame(&mut stream, &response).await.is_err() {
             return;
         }
@@ -2196,10 +2248,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(0);
     let shared = Arc::new(Shared {
         config: config.clone(),
+        instance_id: new_instance_id()?,
         ledger: std::sync::Mutex::new(ledger),
         sessions: std::sync::Mutex::new(HashMap::new()),
         spawn_count: std::sync::Mutex::new(initial_count),
     });
+    // R4: before the first execution, so that no orphan is ever missed.
+    agent_hq_backend::containment::start_sweeper()?;
     shared.write_spawn_count_file();
     let listener = provision_socket(&config)?;
     if let Some(ready) = &config.ready_file {
@@ -2216,8 +2271,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     eprintln!(
-        "[poc01-executor] listening socket={} ledger_epoch={}",
+        "[poc01-executor] listening socket={} instance={} ledger_epoch={}",
         config.socket_path.display(),
+        shared.instance_id,
         shared.ledger.lock().expect("ledger mutex poisoned").epoch()
     );
     loop {

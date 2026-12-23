@@ -71,6 +71,10 @@ export interface ServerAttempt {
   /** Executor-reported phase: EXECUTING | RUNNING | RECONCILED_RUNNING | COMPLETED | FAILED | CANCELLED | CANCEL_UNVERIFIED | UNKNOWN */
   phase: string;
   terminal: boolean;
+  /** R2A: true while the attempt is unresolved (running, unknown, cancel_unverified). */
+  blocks_new_execution?: boolean;
+  /** R2A: null = no stop requested; false = requested but NOT verified; true = verified. */
+  stop_verified?: boolean | null;
   native_session_id: string | null;
   started_ms: number;
   ended_ms: number | null;

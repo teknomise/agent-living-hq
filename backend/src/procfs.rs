@@ -123,6 +123,8 @@ pub fn read_stat(pid: u32) -> Result<ProcInfo, ProcError> {
     match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
         Ok(content) => parse_stat_content(pid, &content),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(ProcError::NotFound(pid)),
+        // It ended between the open and the read.
+        Err(err) if err.raw_os_error() == Some(libc::ESRCH) => Err(ProcError::NotFound(pid)),
         Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
             Err(ProcError::Permission(pid, err))
         }
@@ -138,6 +140,27 @@ pub fn read_stat_optional(pid: u32) -> Result<Option<ProcInfo>, ProcError> {
         Err(ProcError::NotFound(_)) => Ok(None),
         Err(err) => Err(err),
     }
+}
+
+/// Every process currently visible in `/proc` (one pass). Processes that vanish between the
+/// directory listing and the stat read are skipped; any other error aborts, so a caller never
+/// treats an unreadable table as an empty one.
+pub fn all_processes() -> Result<Vec<ProcInfo>, ProcError> {
+    let entries = std::fs::read_dir("/proc").map_err(|source| ProcError::Io { pid: 0, source })?;
+    let mut all = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| ProcError::Io { pid: 0, source })?;
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        match read_stat(pid) {
+            Ok(info) => all.push(info),
+            Err(ProcError::NotFound(_)) => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(all)
 }
 
 /// Enumerate every process whose session id equals `sid`.

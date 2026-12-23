@@ -168,6 +168,7 @@ pub fn signal_verified(expected: &ProcInfo, signal: i32) -> Result<(), SignalErr
     verify_identity(&first, expected)?;
 
     let pidfd = PidFd::open(expected.pid).map_err(|err| match err.kind() {
+        _ if err.raw_os_error() == Some(libc::ESRCH) => SignalError::AlreadyGone,
         io::ErrorKind::NotFound => SignalError::AlreadyGone,
         _ => SignalError::CapabilityUnavailable(err),
     })?;
@@ -176,6 +177,7 @@ pub fn signal_verified(expected: &ProcInfo, signal: i32) -> Result<(), SignalErr
     verify_identity(&second, expected)?;
 
     pidfd.send_signal(signal).map_err(|err| match err.kind() {
+        _ if err.raw_os_error() == Some(libc::ESRCH) => SignalError::AlreadyGone,
         io::ErrorKind::NotFound => SignalError::AlreadyGone,
         io::ErrorKind::PermissionDenied => SignalError::PermissionDenied(err),
         _ => SignalError::Io(err),

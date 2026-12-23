@@ -1,5 +1,6 @@
+use crate::containment::Survey;
 use crate::pidfd::SignalError;
-use crate::procfs::{self, ProcInfo};
+use crate::procfs::{ProcError, ProcInfo};
 use crate::session::{DirectExit, OwnedSession};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -25,12 +26,17 @@ pub enum TerminalStatus {
 pub struct CancellationReport {
     pub direct_child_reaped: bool,
     pub session_empty: bool,
+    /// No process of the execution, and no orphan that might be one, was left below the Executor.
+    pub subtree_verified: bool,
     pub io_end_observed: bool,
     pub io_workers_joined: bool,
     pub status: TerminalStatus,
     pub direct_exit: Option<DirectExit>,
     pub failure_detail: Option<String>,
+    /// Living processes of the execution outside the root's session.
     pub escaped: Vec<u32>,
+    /// Living orphans that could not be attributed to any execution. Never signalled.
+    pub unattributed: Vec<u32>,
     pub zombies: Vec<u32>,
     pub elapsed: Duration,
 }
@@ -39,35 +45,69 @@ const FORCE_BOUND: Duration = Duration::from_secs(5);
 const REAP_BOUND: Duration = Duration::from_secs(5);
 const VERIFY_BOUND: Duration = Duration::from_secs(5);
 
-fn escaped_pids(session: &OwnedSession) -> Vec<u32> {
-    let mut escaped = Vec::new();
-    for known in session.known_descendants() {
-        if let Ok(Some(current)) = procfs::read_stat_optional(known.pid) {
-            if current.starttime == known.starttime && current.session != session.sid {
-                escaped.push(current.pid);
+/// How long the last look waits for processes outside the session to end by themselves (a tool that
+/// ends with its runtime) before they count as survivors.
+const SETTLE_BOUND: Duration = Duration::from_secs(1);
+/// A process may be forked while `/proc` is being read: only two clear looks in a row count.
+const CONFIRM_PAUSE: Duration = Duration::from_millis(30);
+
+async fn last_look(session: &mut OwnedSession) -> Result<Survey, ProcError> {
+    let deadline = std::time::Instant::now() + SETTLE_BOUND;
+    loop {
+        let survey = session.survey()?;
+        if survey.is_clear() {
+            tokio::time::sleep(CONFIRM_PAUSE).await;
+            let again = session.survey()?;
+            if again.is_clear() {
+                return Ok(again);
             }
+        } else if std::time::Instant::now() >= deadline {
+            return Ok(survey);
         }
+        tokio::time::sleep(CONFIRM_PAUSE).await;
     }
-    escaped
 }
 
-fn build_report(
-    session: &OwnedSession,
+/// The verdict. "Clean" needs a completed last look that found no process of this execution and no
+/// orphan that might be one, on top of the reaped root and the ended output.
+async fn conclude(
+    session: &mut OwnedSession,
     direct_exit: Option<DirectExit>,
-    session_empty: bool,
-    zombies: Vec<u32>,
-    io_end_observed: bool,
-    io_workers_joined: bool,
-    hard_fail: &Option<String>,
-    elapsed: Duration,
+    (io_end_observed, io_workers_joined): (bool, bool),
+    hard_fail: Option<String>,
+    started: std::time::Instant,
 ) -> CancellationReport {
-    let escaped = escaped_pids(session);
+    let look = last_look(session).await;
+    let pids = |v: Vec<&ProcInfo>| v.iter().map(|p| p.pid).collect::<Vec<u32>>();
+    let (survey, unreadable) = match look {
+        Ok(survey) => (survey, None),
+        Err(err) => (Survey::default(), Some(format!("process survey: {err}"))),
+    };
+    let own = |p: &&ProcInfo| p.session == session.sid;
+    let escaped = pids(
+        survey
+            .owned
+            .iter()
+            .filter(|p| p.is_active() && !own(p))
+            .collect(),
+    );
+    let zombies = pids(
+        survey
+            .owned
+            .iter()
+            .filter(|p| p.is_zombie() && own(p))
+            .collect(),
+    );
+    let unattributed = pids(survey.unattributed.iter().collect());
+    let subtree_verified = unreadable.is_none() && survey.is_clear();
+    let session_empty =
+        unreadable.is_none() && !survey.owned.iter().any(|p| p.is_active() && own(&p));
     let direct_child_reaped = direct_exit.is_some();
     let status = if hard_fail.is_some() {
         TerminalStatus::Failed
     } else if !escaped.is_empty() {
         TerminalStatus::EscapeDetected
-    } else if direct_child_reaped && session_empty && io_end_observed && io_workers_joined {
+    } else if subtree_verified && direct_child_reaped && io_end_observed && io_workers_joined {
         TerminalStatus::VerifiedCleanWithinSession
     } else {
         TerminalStatus::CleanupIncomplete
@@ -75,14 +115,16 @@ fn build_report(
     CancellationReport {
         direct_child_reaped,
         session_empty,
+        subtree_verified,
         io_end_observed,
         io_workers_joined,
         status,
         direct_exit,
-        failure_detail: hard_fail.clone(),
+        failure_detail: hard_fail.or(unreadable),
         escaped,
+        unattributed,
         zombies,
-        elapsed,
+        elapsed: started.elapsed(),
     }
 }
 
@@ -124,41 +166,20 @@ impl OwnedSession {
         (eof, joined)
     }
 
-    /// Recompute the terminal report from current observable state
-    /// (used after an escapee is terminated externally and IO is
-    /// finished). Direct-exit status is taken from the last report when
-    /// the handle can no longer be polled.
-    pub fn refresh_outcome(&mut self) -> CancellationReport {
-        let previous = self.last_report.clone();
+    /// Look again after an unclean report, without signalling anything: the survivors may have
+    /// ended by themselves.
+    pub async fn refresh_outcome(&mut self) -> CancellationReport {
+        let started = std::time::Instant::now();
         let direct_exit = match self.try_wait_direct() {
             Ok(Some(exit)) => Some(exit),
-            _ => previous.as_ref().and_then(|r| r.direct_exit.clone()),
-        };
-        let (session_empty, zombies) = match self.census() {
-            Ok(members) => {
-                let zombies: Vec<u32> = members
-                    .iter()
-                    .filter(|m| m.is_zombie())
-                    .map(|m| m.pid)
-                    .collect();
-                let empty = !members.iter().any(|m| m.is_active());
-                (empty, zombies)
-            }
-            Err(_) => (false, Vec::new()),
-        };
-        let report = build_report(
-            self,
-            direct_exit,
-            session_empty,
-            zombies,
-            self.io_end_cached,
-            self.io_joined_cached,
-            &self.hard_fail.clone(),
-            previous
+            _ => self
+                .last_report
                 .as_ref()
-                .map(|r| r.elapsed)
-                .unwrap_or(Duration::ZERO),
-        );
+                .and_then(|r| r.direct_exit.clone()),
+        };
+        let io = self.finish_io().await;
+        // An earlier failure to signal does not matter once everything is proven gone.
+        let report = conclude(self, direct_exit, io, None, started).await;
         self.state = LifecycleState::Terminal(report.status);
         self.last_report = Some(report.clone());
         report
@@ -193,16 +214,15 @@ fn note_signal_result(
 /// Running → TerminatingGrace → TerminatingForce (if needed) →
 /// Verifying → terminal status. Signals are delivered per verified
 /// process via pidfd; no numeric-PID fallback exists anywhere here.
-/// Idempotent: calls after a terminal VerifiedClean/Failed outcome
-/// return the recorded report without sending further signals.
+/// Idempotent: calls after a terminal VerifiedClean/Failed outcome send
+/// no further signals; after Failed they only look again.
 pub async fn cancel_tree(session: &mut OwnedSession, grace: Duration) -> CancellationReport {
-    if let Some(prev) = &session.last_report {
-        if matches!(
-            prev.status,
-            TerminalStatus::VerifiedCleanWithinSession | TerminalStatus::Failed
-        ) {
-            return prev.clone();
+    match session.last_report.as_ref().map(|r| r.status) {
+        Some(TerminalStatus::VerifiedCleanWithinSession) => {
+            return session.last_report.clone().expect("just seen");
         }
+        Some(TerminalStatus::Failed) => return session.refresh_outcome().await,
+        _ => {}
     }
     let started = std::time::Instant::now();
     session.state = LifecycleState::TerminatingGrace;
@@ -346,58 +366,33 @@ pub async fn cancel_tree(session: &mut OwnedSession, grace: Duration) -> Cancell
     }
 
     session.state = LifecycleState::Verifying;
-    // Session emptiness: bounded census poll; zombies are recorded
-    // separately and do not count as active members.
-    let mut session_empty = false;
-    let mut zombies: Vec<u32> = Vec::new();
-    {
-        let deadline = std::time::Instant::now() + VERIFY_BOUND;
-        loop {
-            match session.census() {
-                Ok(members) => {
-                    zombies = members
-                        .iter()
-                        .filter(|m| m.is_zombie())
-                        .map(|m| m.pid)
-                        .collect();
-                    if !members.iter().any(|m| m.is_active()) {
-                        session_empty = true;
-                        break;
-                    }
-                }
-                Err(err) => {
-                    if hard_fail.is_none() {
-                        hard_fail = Some(format!("census during verification: {err}"));
-                    }
-                    break;
-                }
-            }
-            if std::time::Instant::now() >= deadline {
+    // Session emptiness: bounded census poll. Zombies are no longer running, but they get the same
+    // chance to be reaped before the last look counts them.
+    let deadline = std::time::Instant::now() + VERIFY_BOUND;
+    loop {
+        match session.census() {
+            Ok(members) if members.is_empty() => break,
+            Ok(_) => {}
+            Err(err) => {
+                hard_fail.get_or_insert_with(|| format!("census during verification: {err}"));
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
     // IO finish (non-destructive): may legitimately report EOF not yet
     // observed (e.g. an escapee still holding a pipe); that is recorded
     // honestly and can be re-finished after external cleanup.
-    let (io_end, io_joined) = session.finish_io().await;
+    let io = session.finish_io().await;
 
-    session.hard_fail = hard_fail.clone();
     if let Some(detail) = &hard_fail {
         eprintln!("[a08-cancel] hard_fail: {detail}");
     }
-    let report = build_report(
-        session,
-        direct_exit,
-        session_empty,
-        zombies,
-        io_end,
-        io_joined,
-        &hard_fail,
-        started.elapsed(),
-    );
+    let report = conclude(session, direct_exit, io, hard_fail, started).await;
     session.state = LifecycleState::Terminal(report.status);
     session.last_report = Some(report.clone());
     report

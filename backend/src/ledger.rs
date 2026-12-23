@@ -83,6 +83,9 @@ pub struct LedgerRecord {
     pub anchor: Option<String>,
     pub anchor_id: Option<String>,
     pub outcome: Option<String>,
+    /// R2B F2: Executor instance (boot) that spawned the process. `None` = recorded before
+    /// instances existed, or never spawned: unknown, never guessed.
+    pub executor_instance_id: Option<String>,
     pub created_ms: u64,
     pub updated_ms: u64,
 }
@@ -592,6 +595,7 @@ impl Ledger {
                         anchor: None,
                         anchor_id: None,
                         outcome: None,
+                        executor_instance_id: None,
                         created_ms: value.get("ts_ms").and_then(|v| v.as_u64()).unwrap_or(0),
                         updated_ms: value.get("ts_ms").and_then(|v| v.as_u64()).unwrap_or(0),
                     },
@@ -634,6 +638,11 @@ impl Ledger {
                         .get("generation")
                         .and_then(|v| v.as_u64())
                         .unwrap_or(0);
+                    record.executor_instance_id = value
+                        .get("executor_instance_id")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string());
                     record.pid = value.get("pid").and_then(|v| v.as_u64()).map(|n| n as u32);
                     record.starttime = value.get("starttime").and_then(|v| v.as_u64());
                     record.sid = value.get("sid").and_then(|v| v.as_i64()).map(|n| n as i32);
@@ -762,6 +771,7 @@ impl Ledger {
             anchor: None,
             anchor_id: None,
             outcome: None,
+            executor_instance_id: None,
             created_ms: now,
             updated_ms: now,
         };
@@ -816,12 +826,14 @@ impl Ledger {
         Ok(DispatchOutcome::Won(updated))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn record_executing(
         &mut self,
         principal: &str,
         key: &str,
         session_id: &str,
         generation: u64,
+        executor_instance_id: &str,
         pid: u32,
         starttime: u64,
         sid: i32,
@@ -836,6 +848,7 @@ impl Ledger {
             vec![
                 ("session_id", Value::String(session_id.to_string())),
                 ("generation", json!(generation)),
+                ("executor_instance_id", json!(executor_instance_id)),
                 ("pid", json!(pid)),
                 ("starttime", json!(starttime)),
                 ("sid", json!(sid)),
@@ -862,6 +875,8 @@ impl Ledger {
         entry.state = RecordState::Executing;
         entry.session_id = Some(session_id.to_string());
         entry.generation = generation;
+        entry.executor_instance_id =
+            Some(executor_instance_id.to_string()).filter(|s| !s.is_empty());
         entry.pid = Some(pid);
         entry.starttime = Some(starttime);
         entry.sid = Some(sid);
@@ -1009,4 +1024,64 @@ pub fn read_external_epoch(path: &Path) -> Option<u64> {
 #[allow(dead_code)]
 fn _seek_unused(file: &mut File) -> Result<u64, std::io::Error> {
     file.seek(SeekFrom::Start(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R2B T03 (ledger half): the epoch marks a ledger ROLLBACK. Reopening the same ledger (what an
+    /// Executor restart does) keeps it; only an external epoch ahead of the header changes it. The
+    /// instance id recorded with the spawn survives the reopen unchanged.
+    #[test]
+    fn t03_epoch_marks_rollback_and_instance_id_is_kept_per_spawn() {
+        let dir = std::env::temp_dir().join(format!("r2b-ledger-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let (path, epoch) = (dir.join("ledger.jsonl"), dir.join("epoch.txt"));
+        let first = {
+            let mut l = Ledger::open(&path, &epoch, 0, 0).unwrap();
+            l.prepare("p", "k", "h").unwrap();
+            l.mark_dispatch_attempted("p", "k", None, None).unwrap();
+            l.record_executing("p", "k", "exec-1", 1, "exi-one", 1, 1, 1, 1, None, None)
+                .unwrap();
+            l.epoch()
+        };
+        {
+            let mut l = Ledger::open(&path, &epoch, 0, 0).unwrap();
+            assert_eq!(l.epoch(), first, "a restart does not change the epoch");
+            assert!(!l.rollback_detected);
+            assert_eq!(
+                l.get("p", "k").unwrap().executor_instance_id.as_deref(),
+                Some("exi-one")
+            );
+        }
+        std::fs::write(&epoch, format!("{}\n", first + 1)).unwrap();
+        {
+            let l = Ledger::open(&path, &epoch, 0, 0).unwrap();
+            assert!(l.rollback_detected, "the epoch still detects a rollback");
+            assert_eq!(l.epoch(), first + 1);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A ledger line written before R2B has no instance id: unknown, not invented.
+    #[test]
+    fn executing_record_without_instance_reads_as_unknown() {
+        let mut records = HashMap::new();
+        Ledger::apply(
+            &mut records,
+            &json!({"kind":"prepared","principal":"p","key":"k","payload_hash":"h"}),
+        );
+        Ledger::apply(
+            &mut records,
+            &json!({"kind":"executing","principal":"p","key":"k","session_id":"exec-1","pid":1}),
+        );
+        let r = &records[&("p".to_string(), "k".to_string())];
+        assert_eq!(r.state, RecordState::Executing);
+        assert_eq!(r.executor_instance_id, None);
+    }
 }

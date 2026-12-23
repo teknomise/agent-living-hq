@@ -1,4 +1,5 @@
 use crate::cancellation::LifecycleState;
+use crate::containment::{Ownership, Survey, TOKEN_VAR};
 use crate::io::{PtyIo, TokioIo};
 use crate::pidfd::{group_probe, PidFd, SignalError};
 use crate::procfs::{self, ProcInfo};
@@ -100,6 +101,27 @@ fn reap_handle_bounded(handle: &mut RootHandle, kill_first: bool, timeout: Durat
     }
 }
 
+/// The spawn stopped before any process existed. Every other spawn error leaves that open.
+#[derive(Debug)]
+struct NeverCreated(String);
+
+impl std::fmt::Display for NeverCreated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NeverCreated {}
+
+fn never_created(why: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, NeverCreated(why))
+}
+
+/// Whether a spawn error proves that no process was created.
+pub fn is_never_created(err: &io::Error) -> bool {
+    err.get_ref().is_some_and(|e| e.is::<NeverCreated>())
+}
+
 fn verify_posture(pid: u32) -> io::Result<(i32, i32, u64)> {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
@@ -148,11 +170,11 @@ pub struct OwnedSession {
     tokio_io: Option<TokioIo>,
     pty_io: Option<PtyIo>,
     pty_master: Option<Box<dyn MasterPty + Send>>,
+    owner: Ownership,
     known_descendants: Vec<ProcInfo>,
     pub last_report: Option<crate::cancellation::CancellationReport>,
     pub(crate) io_end_cached: bool,
     pub(crate) io_joined_cached: bool,
-    pub(crate) hard_fail: Option<String>,
 }
 
 impl OwnedSession {
@@ -174,10 +196,14 @@ impl OwnedSession {
                 Ok(())
             });
         }
-        let child = cmd.spawn()?;
-        let pid = child.id().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "spawned child has no pid")
+        let (child, mut owner) = Ownership::spawn(|token| {
+            let child = cmd.env(TOKEN_VAR, token).spawn()?;
+            let pid = child.id().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "spawned child has no pid")
+            })?;
+            Ok((child, pid))
         })?;
+        let pid = child.id().unwrap_or_default();
         let handle = RootHandle::Tokio(child);
         let (pgid, sid, starttime) = match verify_posture(pid) {
             Ok(values) => values,
@@ -187,6 +213,7 @@ impl OwnedSession {
                 return Err(err);
             }
         };
+        owner.confirm(starttime);
         let root_pidfd = match PidFd::open(pid) {
             Ok(fd) => Some(fd),
             Err(err) => {
@@ -213,11 +240,11 @@ impl OwnedSession {
             tokio_io: Some(tokio_io),
             pty_io: None,
             pty_master: None,
+            owner,
             known_descendants: Vec::new(),
             last_report: None,
             io_end_cached: false,
             io_joined_cached: false,
-            hard_fail: None,
         })
     }
 
@@ -247,12 +274,7 @@ impl OwnedSession {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .map_err(|err| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("stage=openpty err={err:?}"),
-                )
-            })?;
+            .map_err(|err| never_created(format!("stage=openpty err={err:?}")))?;
         let mut builder = CommandBuilder::new(exe);
         // POC01.1 adaptation: pin the child cwd to "/" instead of
         // portable-pty's default (HOME/passwd-home lookup). For a
@@ -263,16 +285,18 @@ impl OwnedSession {
         for arg in args {
             builder.arg(arg);
         }
-        let child = slave.spawn_command(builder).map_err(|err| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("stage=spawn_command err={err:?}"),
-            )
+        let (child, mut owner) = Ownership::spawn(|token| {
+            builder.env(TOKEN_VAR, token);
+            let child = slave
+                .spawn_command(builder)
+                .map_err(|err| never_created(format!("stage=spawn_command err={err:?}")))?;
+            let pid = child.process_id().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "pty child has no pid")
+            })?;
+            Ok((child, pid))
         })?;
         drop(slave);
-        let pid = child
-            .process_id()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "pty child has no pid"))?;
+        let pid = child.process_id().unwrap_or_default();
         let handle = RootHandle::Pty(child);
         let (pgid, sid, starttime) = match verify_posture(pid) {
             Ok(values) => values,
@@ -285,6 +309,7 @@ impl OwnedSession {
                 ));
             }
         };
+        owner.confirm(starttime);
         let root_pidfd = match PidFd::open(pid) {
             Ok(fd) => Some(fd),
             Err(err) => {
@@ -320,22 +345,35 @@ impl OwnedSession {
             tokio_io: None,
             pty_io: Some(pty_io),
             pty_master: Some(master),
+            owner,
             known_descendants: Vec::new(),
             last_report: None,
             io_end_cached: false,
             io_joined_cached: false,
-            hard_fail: None,
         })
     }
 
-    pub fn census(&self) -> Result<Vec<ProcInfo>, procfs::ProcError> {
-        procfs::census_by_sid(self.sid)
+    /// Living processes of this execution, and orphans that might be (`containment`).
+    pub fn survey(&self) -> Result<Survey, procfs::ProcError> {
+        self.owner.survey()
     }
 
-    pub fn register_descendant(&mut self, info: ProcInfo) {
-        if info.pid != self.root_pid && !self.known_descendants.iter().any(|k| k.pid == info.pid) {
-            self.known_descendants.push(info);
-        }
+    /// Members of the root's session that belong to this execution. Only these are ever signalled.
+    pub fn census(&self) -> Result<Vec<ProcInfo>, procfs::ProcError> {
+        let mut members = self.survey()?.owned;
+        members.retain(|p| p.session == self.sid);
+        Ok(members)
+    }
+
+    /// Look at the execution's processes now and return how many of them are alive outside the
+    /// root's session. Detect-only: nothing is signalled here.
+    pub fn track_ancestry(&mut self) -> Result<usize, procfs::ProcError> {
+        self.known_descendants = self.survey()?.owned;
+        Ok(self
+            .known_descendants
+            .iter()
+            .filter(|p| p.is_active() && p.session != self.sid)
+            .count())
     }
 
     pub fn known_descendants(&self) -> &[ProcInfo] {
