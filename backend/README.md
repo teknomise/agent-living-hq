@@ -132,8 +132,8 @@ sessions left half-updated by the older two-step writes (`session_state_resynced
 `identity.executor.instance_id`; new 409 code `STALE_REPORT`; cancel answers 409 `NOT_RUNNING` if
 the attempt ended in the meantime.
 
-**Limit:** the lock between "dispatch in progress" and "never dispatched" is in memory, so one
-Control Plane per database is assumed.
+Since E04.06 "in progress" and "never dispatched" are told apart by the command ledger (below), not by
+a lock in memory. One Control Plane per database is still assumed.
 
 ### Idempotency, faults and legacy data (R2C, schema v7)
 
@@ -199,10 +199,12 @@ value is kept. One row that cannot be migrated is recorded (`row_not_migrated`) 
 | v5 | cancellation safety, `registry_diagnostic`, `legacy_ended_ms` | R2A |
 | v6 | `executor_instance_id`, re-projection of half-updated sessions | R2B |
 | v7 | `request_digest`, `legacy_status`, `legacy_phase`, audit of old rows | R2C |
+| v8 | `command_intent` becomes the command ledger; `legacy_state` | E04.06 |
 
 **Modules.** `session_state` (states, transitions, evidence; the only definition of "ended"),
-`session_store` (reads and transactions), `session_migrations` (v2-v7), `request_identity`, `db`
-(faults, deadline, the one retry loop), `sessions_api` (HTTP), `containment` (which process belongs
+`session_store` (reads and transactions), `session_migrations` (v2-v8), `request_identity`, `db`
+(faults, deadline, the one retry loop), `sessions_api` (HTTP), `command_ledger` (command states and
+storage, v8), `commands_api` (sending and looking up commands), `containment` (which process belongs
 to which execution, R4).
 
 **Names.** `executor_instance_id` is the Executor process. `ledger_epoch` is the ledger's rollback
@@ -258,6 +260,89 @@ process ends. If the Executor is replaced while an attempt is open, the attempt 
 Executor (system daemon, `at`, container engine), a program that forges its token to hide, a process
 left behind after the Executor itself died, and killing what left the session.
 
+## Command ledger (E04.06, schema v8)
+
+Everything with an effect on a runtime is a command: create a session, send an instruction, answer a
+permission request, stop, and the E02 `/executions` start / input / stop. Retry and resume are not
+commands of their own: a repetition returns the earlier result, a resume is a new instruction.
+
+**Two halves, one `command_id`, no third ledger.**
+
+| | Authority on | Kept in |
+|---|---|---|
+| Control Plane | what was asked, by whom, and whether it was sent | `command_intent` (SurrealDB) |
+| Executor | what it received and what it did | its JSONL ledger |
+
+Neither ledger holds instruction text or terminal input, only a fingerprint. For terminal input it is an
+HMAC-SHA-256 with a random key that exists only in the memory of the running Control Plane: a short secret
+cannot be found by trying. The price: after a restart a repeated input cannot be compared and is refused
+(`INPUT_NOT_COMPARABLE`), never written twice.
+
+**The rule against a second effect.** A command is stored first (for an attempt, in the transaction that
+creates the attempt). Only the write `ACCEPTED -> DISPATCHED` gives the right to send, the database lets
+one caller win it, and nothing leads back to `ACCEPTED`. After it a command is asked about, never sent
+again. This is at most once plus reconciliation, not exactly once.
+
+| State | Meaning |
+|---|---|
+| `ACCEPTED` | stored, certainly not sent |
+| `DISPATCHED` | being sent, or sent; an effect is possible |
+| `ACKNOWLEDGED` | the Executor has it; the effect is unknown |
+| `APPLIED` | it took effect (a process exists); not finished |
+| `COMPLETED` / `FAILED` | finished, with / without success |
+| `REJECTED` | certainly no effect |
+| `UNCERTAIN` | it cannot be told; only evidence moves it. A timeout ends here, not in `FAILED` |
+
+**What proves "never arrived".** Each Executor ledger has a random identity. A command is bound to
+`ledger_ref` (identity / epoch), the entry count and a checksum over all entries so far. "Not found" counts
+only in that ledger, if it still begins with exactly those entries, and with nothing that old purged. The
+number of entries is also kept beside the epoch file (`*.entries`): a ledger that opens shorter than that
+is an older copy and gets a new epoch, and so does a ledger that is started where one was before. (Without
+the length file only the checksum over the entries is left as a check.) The Executor then closes the id
+(`void_if_absent`), so a late delivery is refused (`COMMAND_VOID`). A command that reaches another ledger
+is refused (`LEDGER_CHANGED`). In every other case the command stays `UNCERTAIN`, the attempt keeps its
+claim, and nothing runs.
+
+**Restart.** The Control Plane sends nothing by itself. Open permission and stop commands are looked up;
+attempts are reconciled as before; a command that was never sent is dropped (`NOT_SENT`) unless its user
+repeats it within the window (30 s for an attempt).
+
+**Permission.** One request, one decision, for one attempt. The same decision again returns its result
+(`replayed`). If the answer of the runtime was lost, its own `permission.replied` event decides; if it still
+asks, the answer is `STILL_PENDING`, and only the same decision can be made again.
+
+**Stop.** Simultaneous stops share one command. A stop that ended unverified can be repeated (a new
+command; stopping twice is safe). A stop after a proven end changes nothing.
+
+| API | |
+|---|---|
+| `GET /sessions/{id}/commands` | the history: id, type, owner, attempt, workspace, digest, state, reason, `send_count` (0 or 1), times |
+| `POST /sessions/{id}/cancel` | optional `client_request_id`, `attempt_id` |
+| `POST /sessions/{id}/permissions/{rid}/reply` | optional `attempt_id`; pending requests now carry theirs |
+| `POST /executions/{id}/cancel`, `/input` | optional `idempotency_key`; 409 `USE_SESSIONS_API` for an execution of a session |
+| 409 `STALE_COMMAND` | for an earlier attempt |
+| 409 `PERMISSION_ALREADY_DECIDED` | another decision may already have been applied |
+| 502 `COMMAND_UNCERTAIN`, `STILL_PENDING` | see above |
+
+A read grant no longer allows input to, or a stop of, somebody else's execution. Requests are finished even
+when the browser disconnects. The browser keeps the id of a command whose answer was lost
+(`src/lib/requestIds.ts`).
+
+**Migration v8** claims no more than was known: an old intent without an execution may have been sent, so it
+becomes `UNCERTAIN`; only an attempt that never had an intent is `ACCEPTED`.
+
+**No answer.** Every call to the Executor has a deadline. A command without an answer in time is
+`UNCERTAIN` and looked up in the background, about 35 times with growing pauses; it is never sent again.
+
+**Who may do what** (checked by the server). A read grant gives the view and the stream of one execution.
+Input, stop, permission replies, sessions and their history belong to the owner. `POST /executions` starts
+no native work for anybody (`USE_SESSIONS_API`) and takes no id of the shape `hq-…` or with a colon.
+`/admin/grant`: only the owner of the execution. `/admin/revoke`: oneself, or the operator.
+
+**Limits.** One Control Plane per database. A restore of the whole Executor state directory (ledger, epoch
+and length file together) to the exact moment a command was sent is not recognised. The browser forgets its
+ids when the page is reloaded. `/admin/revoke` lasts until the Control Plane restarts.
+
 ## Environment (CP)
 
 | Variable | Meaning |
@@ -270,6 +355,7 @@ left behind after the Executor itself died, and killing what left the session.
 | `AHQ_INITIAL_OWNER_PASSWORD` | **Required on first boot** when no user exists; hashed immediately, never stored/logged. CP refuses to start without it in that state (fail-closed, no default credential) |
 | `AHQ_INITIAL_OWNER_PRINCIPAL` | Default `owner` |
 | `AHQ_WORKSPACE_ROOT` | Canonicalized at startup; workspace endpoints 503 until set/valid |
+| `AHQ_EXECUTOR_QUERY_TIMEOUT_MS` / `AHQ_EXECUTOR_COMMAND_TIMEOUT_MS` | Deadline of a question / a command to the Executor (15000 / 60000; 500 to 300000) |
 | `AHQ_COOKIE_SECURE` | `1` adds the `Secure` cookie attribute |
 
 ## Local development (no Docker)

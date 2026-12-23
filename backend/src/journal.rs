@@ -1,6 +1,6 @@
 //! POC07.1 SurrealDB journal (CP side).
 //!
-//! Stores command intents (durable before dispatch) and a mirror of
+//! Stores command intents (durable before dispatch; `command_ledger`) and a mirror of
 //! durable-class events. The Executor ledger remains the dispatch
 //! authority; this journal is the CP-side durable record used for
 //! uncertain-command reconciliation and post-restart ownership /
@@ -20,17 +20,6 @@ pub type JournalClient = Surreal<Any>;
 #[derive(Debug)]
 pub struct Journal {
     pub(crate) client: JournalClient,
-}
-
-#[derive(Debug, SurrealValue)]
-pub struct IntentOut {
-    pub command_id: String,
-    pub principal: String,
-    pub session_id: String,
-    pub payload_hash: String,
-    pub state: String,
-    pub permission_revision: i64,
-    pub revoked: bool,
 }
 
 #[derive(Debug, SurrealValue)]
@@ -166,85 +155,6 @@ impl Journal {
                 Err(err) => return Err(format!("schema statement failed ({sql}): {err}")),
             }
         }
-        Ok(())
-    }
-
-    pub async fn get_intent(&self, command_id: &str) -> Result<Option<IntentOut>, String> {
-        let mut resp = self
-            .client
-            .query(
-                "SELECT command_id, principal, session_id, payload_hash, state, \
-                 permission_revision, revoked FROM command_intent \
-                 WHERE command_id=$cid;",
-            )
-            .bind(("cid", command_id.to_string()))
-            .run()
-            .await?;
-        let rows: Vec<IntentOut> = resp.take(0).map_err(DbError::from)?;
-        Ok(rows.into_iter().next())
-    }
-
-    pub async fn get_intent_by_session(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<IntentOut>, String> {
-        let mut resp = self
-            .client
-            .query(
-                "SELECT command_id, principal, session_id, payload_hash, state, \
-                 permission_revision, revoked FROM command_intent \
-                 WHERE session_id=$sid AND session_id != '';",
-            )
-            .bind(("sid", session_id.to_string()))
-            .run()
-            .await?;
-        let rows: Vec<IntentOut> = resp.take(0).map_err(DbError::from)?;
-        Ok(rows.into_iter().next())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn put_intent(
-        &self,
-        command_id: &str,
-        principal: &str,
-        session_id: &str,
-        payload_hash: &str,
-        state: &str,
-        permission_revision: i64,
-    ) -> Result<(), String> {
-        self.client
-            .query(
-                "CREATE command_intent SET command_id=$cid, principal=$principal, \
-                 session_id=$sid, payload_hash=$hash, state=$state, \
-                 permission_revision=$rev, revoked=false RETURN AFTER;",
-            )
-            .bind(("cid", command_id.to_string()))
-            .bind(("principal", principal.to_string()))
-            .bind(("sid", session_id.to_string()))
-            .bind(("hash", payload_hash.to_string()))
-            .bind(("state", state.to_string()))
-            .bind(("rev", permission_revision))
-            .run()
-            .await?;
-        Ok(())
-    }
-
-    pub async fn update_intent(
-        &self,
-        command_id: &str,
-        state: &str,
-        session_id: &str,
-    ) -> Result<(), String> {
-        self.client
-            .query(
-                "UPDATE command_intent SET state=$state, session_id=$sid \
-                 WHERE command_id=$cid RETURN AFTER;",
-            )
-            .bind(("state", state.to_string()))
-            .bind(("sid", session_id.to_string()))
-            .bind(("cid", command_id.to_string()))
-            .run()
-            .await?;
         Ok(())
     }
 
@@ -481,8 +391,9 @@ impl Journal {
         name: &str,
         canonical_path: &str,
     ) -> Result<(), String> {
+        // Quoted: an id that happens to have only digits would become a number, and never be found.
         let sql = format!(
-            "CREATE workspace:{rid_hex} SET owner_principal=$owner, name=$name, \
+            "CREATE workspace:`{rid_hex}` SET owner_principal=$owner, name=$name, \
              canonical_path=$path, created_ms={} RETURN AFTER;",
             crate::events::now_ms()
         );

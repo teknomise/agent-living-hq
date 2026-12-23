@@ -10,6 +10,7 @@ import {
   type ServerSession,
   type WorkspaceInfo,
 } from './lib/api';
+import { RequestIds, commandErrorText } from './lib/requestIds';
 import { isRunning, toAgentSession } from './lib/runtimeSessions';
 import { useAttemptStream } from './lib/useAttemptStream';
 import { NewSessionPanel } from './components/NewSessionPanel';
@@ -129,6 +130,8 @@ function LoginGate({
     </div>
   );
 }
+
+const requestIds = new RequestIds();
 
 export default function App() {
   // AHQ-E02.1-R1: normal operation starts from an EMPTY dataset. Identity comes
@@ -322,14 +325,17 @@ export default function App() {
     setActionBusy(true);
     setActionError(null);
     try {
-      const created = await api.createSession(me.workspace_id, prompt, crypto.randomUUID(), task);
+      const workspaceId = me.workspace_id;
+      const created = await requestIds.run(['create', workspaceId, prompt, task ?? null], (id) =>
+        api.createSession(workspaceId, prompt, id, task),
+      );
       setSessionDetails((prev) => ({ ...prev, [created.id]: created }));
       setActiveSessionId(created.id);
       setComposingNew(false);
       setWorkspaceTab('communication');
       void refreshList();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Gagal memulai sesi.');
+      setActionError(commandErrorText(err, 'Gagal memulai sesi.'));
     } finally {
       setActionBusy(false);
     }
@@ -339,11 +345,17 @@ export default function App() {
     setActionBusy(true);
     setActionError(null);
     try {
-      const updated = await api.cancelSession(sessionId);
+      // A stop is for the instruction the user sees; a later one is a stop of its own.
+      const attemptId = sessionDetails[sessionId]?.attempts?.at(-1)?.attempt_id;
+      const updated = await requestIds.run(
+        ['stop', sessionId, attemptId ?? null],
+        (id) => api.cancelSession(sessionId, id, attemptId),
+        true,
+      );
       setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
       void refreshList();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Gagal menghentikan sesi.');
+      setActionError(commandErrorText(err, 'Gagal menghentikan sesi.'));
       void refreshDetail(sessionId);
     } finally {
       setActionBusy(false);
@@ -354,11 +366,12 @@ export default function App() {
     setActionBusy(true);
     setActionError(null);
     try {
-      const updated = await api.replyPermission(sessionId, requestId, decision);
+      const request = sessionDetails[sessionId]?.pending_permissions?.find((p) => p.id === requestId);
+      const updated = await api.replyPermission(sessionId, requestId, decision, request?.attempt_id);
       setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
       void refreshList();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Gagal mengirim keputusan izin.');
+      setActionError(commandErrorText(err, 'Gagal mengirim keputusan izin.'));
       void refreshDetail(sessionId);
     } finally {
       setActionBusy(false);
@@ -704,11 +717,13 @@ export default function App() {
     setActionBusy(true);
     setActionError(null);
     try {
-      const updated = await api.sendMessage(sessionId, text, crypto.randomUUID());
+      const updated = await requestIds.run(['message', sessionId, text], (id) =>
+        api.sendMessage(sessionId, text, id),
+      );
       setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
       void refreshList();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Gagal mengirim instruksi.');
+      setActionError(commandErrorText(err, 'Gagal mengirim instruksi.'));
       void refreshDetail(sessionId);
     } finally {
       setActionBusy(false);

@@ -284,7 +284,21 @@ pub const LEDGER_ABSENT_GRACE_MS: i64 = 30_000;
 /// authorisation, Executor request validation). Every other error code — ledger errors, IPC
 /// errors, a lost ACK — is ambiguous: the process may exist, so the attempt stays `UNKNOWN` and is
 /// resolved only by Executor evidence (or by the ledger-absence window).
-pub const NEVER_SPAWNED_CODES: [&str; 4] = ["FORBIDDEN", "REVOKED", "INVALID_REQUEST", NOT_SPAWNED];
+pub const NEVER_SPAWNED_CODES: [&str; 6] = [
+    "FORBIDDEN",
+    "REVOKED",
+    "INVALID_REQUEST",
+    NOT_SPAWNED,
+    COMMAND_VOID,
+    LEDGER_CHANGED,
+];
+
+/// The Executor refused a command whose id had been closed: it never ran (E04.06).
+pub const COMMAND_VOID: &str = "COMMAND_VOID";
+
+/// The Executor's ledger is not the one the command was bound to; it was refused. This is proof only
+/// because the Control Plane sends a spawn once: no earlier delivery can have run (E04.06).
+pub const LEDGER_CHANGED: &str = "LEDGER_CHANGED";
 
 /// The Executor's own proof that the operating system refused to create the process. It is kept in
 /// its ledger, so it also settles an attempt whose refusal answer was lost.

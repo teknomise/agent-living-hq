@@ -659,7 +659,7 @@ async fn t02_multiple_subscribers() {
         "POST",
         "/admin/grant",
         Some(&json!({"session_id": id, "principal": "bob"})),
-        None,
+        Some(ALICE),
         &[],
     )
     .await;
@@ -1348,7 +1348,7 @@ async fn t13_revocation_stops_delivery() {
         "POST",
         "/admin/revoke",
         Some(&json!({"principal": "alice"})),
-        None,
+        Some(ALICE),
         &[],
     )
     .await;

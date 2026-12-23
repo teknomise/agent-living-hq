@@ -21,9 +21,9 @@ use agent_hq_backend::identity;
 use agent_hq_backend::ledger::{ClaimOutcome, DispatchOutcome, Ledger, RecordState};
 use agent_hq_backend::oc_api::Api;
 use agent_hq_backend::session::{is_never_created, DirectExit, OwnedSession};
-use agent_hq_backend::session_state::NOT_SPAWNED;
+use agent_hq_backend::session_state::{COMMAND_VOID, LEDGER_CHANGED, NOT_SPAWNED};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -319,9 +319,32 @@ struct Shared {
     ledger: std::sync::Mutex<Ledger>,
     sessions: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<SessionEntry>>>>,
     spawn_count: std::sync::Mutex<u64>,
+    /// Ids of the commands this process is carrying out right now. A ledger record that says
+    /// "attempted" and is not in here was interrupted: its outcome is unknown.
+    in_progress: std::sync::Mutex<HashSet<String>>,
 }
 
 impl Shared {
+    fn ledger_facts(&self) -> Value {
+        self.ledger.lock().expect("ledger mutex poisoned").facts()
+    }
+
+    fn is_in_progress(&self, id: &str) -> bool {
+        self.in_progress
+            .lock()
+            .expect("in_progress mutex poisoned")
+            .contains(id)
+    }
+
+    /// `None`: another request for this command is already being carried out.
+    fn start_command(&self, id: &str) -> Option<InProgress<'_>> {
+        self.in_progress
+            .lock()
+            .expect("in_progress mutex poisoned")
+            .insert(id.to_string())
+            .then(|| InProgress(self, id.to_string()))
+    }
+
     fn spawn_count(&self) -> u64 {
         *self.spawn_count.lock().expect("spawn count mutex poisoned")
     }
@@ -370,6 +393,120 @@ fn err_response(request_id: &str, code: &str, message: &str) -> Value {
     })
 }
 
+/// The command id was closed before this command arrived: nothing runs, now or later (E04.06).
+fn void_response(request_id: &str) -> Value {
+    err_response(
+        request_id,
+        COMMAND_VOID,
+        "this command was closed before it arrived; it is never executed",
+    )
+}
+
+/// Add what an input / cancel command did: `applied`, `refused` (certainly no effect) or
+/// `uncertain`. It is stored in the ledger and tells the Control Plane more than an error code.
+fn with_effect(mut response: Value, effect: &str) -> Value {
+    response["effect"] = json!(effect);
+    response
+}
+
+/// Claim an input / cancel command in the ledger, before anything happens. `Err` is the answer to a
+/// command that must not run (again).
+fn claim_command(shared: &Shared, principal: &str, parsed: &Parsed) -> Result<(), Value> {
+    let refuse = |code: &str, message: &str| {
+        with_effect(err_response(&parsed.request_id, code, message), "refused")
+    };
+    let id = &parsed.idempotency_key;
+    if id.is_empty() {
+        return Err(refuse(
+            "INVALID_REQUEST",
+            &format!("{} requires idempotency_key", parsed.msg_type),
+        ));
+    }
+    // Input may be a password typed into a terminal: nothing derived from it is written down. That an
+    // id is not used for other input is checked by the Control Plane, which also sends it only once.
+    let content = if parsed.msg_type == "InputRequest" {
+        &Value::Null
+    } else {
+        &parsed.payload
+    };
+    let hash = agent_hq_backend::ledger::payload_hash(
+        &json!([parsed.msg_type, parsed.session_id, content]).to_string(),
+    );
+    let mut ledger = shared.ledger.lock().expect("ledger mutex poisoned");
+    let record = match ledger.prepare(principal, id, &hash) {
+        Ok(ClaimOutcome::New(_)) => match ledger.mark_dispatch_attempted(principal, id, None, None)
+        {
+            Ok(DispatchOutcome::Won(_)) => return Ok(()),
+            Ok(DispatchOutcome::Already(r)) => r,
+            Ok(DispatchOutcome::Conflict) => {
+                return Err(refuse("IDEMPOTENCY_CONFLICT", "command id already used"))
+            }
+            Err(m) => return Err(refuse("LEDGER_ERROR", &m)),
+        },
+        Ok(ClaimOutcome::Existing(r)) => r,
+        Ok(ClaimOutcome::Conflict) => {
+            return Err(refuse(
+                "IDEMPOTENCY_CONFLICT",
+                "command id already used with a different payload",
+            ))
+        }
+        Err(m) => return Err(refuse("LEDGER_ERROR", &m)),
+    };
+    drop(ledger);
+    if record.state == RecordState::Voided {
+        return Err(with_effect(void_response(&parsed.request_id), "refused"));
+    }
+    Err(json!({
+        "protocol_version": 1,
+        "type": "CommandReplay",
+        "request_id": parsed.request_id,
+        "ok": true,
+        "replayed": true,
+        "idempotency_key": id,
+        "ledger_phase": record.state.as_str(),
+        "outcome": record.outcome,
+    }))
+}
+
+/// Run an input / cancel command at most once and keep its outcome in the ledger.
+async fn handle_once(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -> Value {
+    if let Err(answer) = claim_command(shared, principal, parsed) {
+        return answer;
+    }
+    let response = if parsed.msg_type == "CancelRequest" {
+        handle_cancel(shared, principal, parsed).await
+    } else {
+        handle_input(shared, parsed).await
+    };
+    let effect = response["effect"].as_str().unwrap_or("uncertain");
+    let detail = response["error_code"]
+        .as_str()
+        .or(response["phase"].as_str())
+        .or(response["decision"].as_str())
+        .unwrap_or("done");
+    record_terminal_quiet(
+        shared,
+        principal,
+        &parsed.idempotency_key,
+        effect != "uncertain",
+        &format!("{effect}:{detail}"),
+    );
+    response
+}
+
+/// Marks a command as being carried out by this process, until dropped.
+struct InProgress<'a>(&'a Shared, String);
+
+impl Drop for InProgress<'_> {
+    fn drop(&mut self) {
+        self.0
+            .in_progress
+            .lock()
+            .expect("in_progress mutex poisoned")
+            .remove(&self.1);
+    }
+}
+
 fn tail_text(text: &str, max_chars: usize) -> String {
     let count = text.chars().count();
     if count <= max_chars {
@@ -384,6 +521,8 @@ struct Parsed {
     request_id: String,
     idempotency_key: String,
     session_id: String,
+    /// The ledger the Control Plane bound this command to (empty = not stated).
+    ledger_ref: String,
     payload: Value,
 }
 
@@ -408,6 +547,7 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
         "workspace_id",
         "execution_generation",
         "deadline_ms",
+        "ledger_ref",
         "payload",
     ];
     for key in obj.keys() {
@@ -451,7 +591,12 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
             "workdir",
         ],
         "CancelRequest" => &["grace_ms"],
-        "QueryState" => &["idempotency_key"],
+        "QueryState" => &[
+            "idempotency_key",
+            "void_if_absent",
+            "fresh_permissions",
+            "ledger_mark",
+        ],
         "InputRequest" => &["data"],
         "EventFeed" => &["after_seq", "limit"],
         _ => &[],
@@ -548,6 +693,11 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
         request_id,
         idempotency_key,
         session_id,
+        ledger_ref: obj
+            .get("ledger_ref")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
         payload,
     })
 }
@@ -689,6 +839,9 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
     match claim {
         Ok(ClaimOutcome::New(_)) => {}
         Ok(ClaimOutcome::Existing(record)) => {
+            if record.state == RecordState::Voided {
+                return void_response(&parsed.request_id);
+            }
             return json!({
                 "protocol_version": 1,
                 "type": "SpawnResponse",
@@ -724,6 +877,9 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
     match dispatched {
         Ok(DispatchOutcome::Won(_)) => {}
         Ok(DispatchOutcome::Already(record)) => {
+            if record.state == RecordState::Voided {
+                return void_response(&parsed.request_id);
+            }
             return json!({
                 "protocol_version": 1,
                 "type": "SpawnResponse",
@@ -936,6 +1092,9 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
     let record = match claim {
         Ok(ClaimOutcome::New(record)) => record,
         Ok(ClaimOutcome::Existing(record)) => {
+            if record.state == RecordState::Voided {
+                return void_response(&parsed.request_id);
+            }
             return json!({
                 "protocol_version": 1,
                 "type": "SpawnResponse",
@@ -969,6 +1128,9 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
     match dispatched {
         Ok(DispatchOutcome::Won(_)) => {}
         Ok(DispatchOutcome::Already(record)) => {
+            if record.state == RecordState::Voided {
+                return void_response(&parsed.request_id);
+            }
             return json!({
                 "protocol_version": 1,
                 "type": "SpawnResponse",
@@ -1281,7 +1443,7 @@ async fn refresh_pending(
     entry_arc: &Arc<tokio::sync::Mutex<SessionEntry>>,
     api: &Api,
     native: &str,
-) {
+) -> bool {
     if let Ok((200, v)) = api
         .request(
             "GET",
@@ -1299,8 +1461,10 @@ async fn refresh_pending(
         let mut e = entry_arc.lock().await;
         if let Some(d) = e.driver.as_mut() {
             d.pending = list;
+            return true;
         }
     }
+    false
 }
 
 async fn is_terminal(entry_arc: &Arc<tokio::sync::Mutex<SessionEntry>>) -> bool {
@@ -1627,22 +1791,25 @@ async fn handle_permission_reply(
     pending: Vec<Value>,
     data: &str,
 ) -> Value {
+    let refused = |id: &str, code: &str, message: &str| {
+        with_effect(err_response(id, code, message), "refused")
+    };
     let (Some(api), Some(native)) = (api, native) else {
-        return err_response(
+        return refused(
             &parsed.request_id,
             "INPUT_FAILED",
             "native runtime is not ready for a reply",
         );
     };
     let Ok(req) = serde_json::from_str::<Value>(data) else {
-        return err_response(
+        return refused(
             &parsed.request_id,
             "INVALID_REQUEST",
             "InputRequest data must be JSON",
         );
     };
     if req.get("kind").and_then(|v| v.as_str()) != Some("permission_reply") {
-        return err_response(
+        return refused(
             &parsed.request_id,
             "INPUT_UNSUPPORTED",
             "only permission_reply input is supported for opencode sessions",
@@ -1655,14 +1822,14 @@ async fn handle_permission_reply(
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
-        return err_response(
+        return refused(
             &parsed.request_id,
             "INVALID_REQUEST",
             "request_id has invalid characters",
         );
     }
     if !["once", "reject"].contains(&decision) {
-        return err_response(
+        return refused(
             &parsed.request_id,
             "INVALID_REQUEST",
             "decision must be once or reject",
@@ -1672,7 +1839,7 @@ async fn handle_permission_reply(
         .iter()
         .any(|p| p.get("id").and_then(|v| v.as_str()) == Some(rid))
     {
-        return err_response(
+        return refused(
             &parsed.request_id,
             "NOT_FOUND",
             "no such pending permission request",
@@ -1695,13 +1862,27 @@ async fn handle_permission_reply(
             "session_id": parsed.session_id,
             "decision": decision,
             "request": rid,
+            "effect": "applied",
         }),
-        Ok((status, v)) => err_response(
+        // A definite answer of the runtime: this reply changed nothing.
+        Ok((status, v)) if (400..500).contains(&status) => refused(
             &parsed.request_id,
             "INPUT_FAILED",
             &format!("native reply refused: HTTP {status} {v}"),
         ),
-        Err(e) => err_response(&parsed.request_id, "INPUT_FAILED", &e),
+        // The runtime may or may not have taken it.
+        Ok((status, v)) => with_effect(
+            err_response(
+                &parsed.request_id,
+                "INPUT_FAILED",
+                &format!("native reply unclear: HTTP {status} {v}"),
+            ),
+            "uncertain",
+        ),
+        Err(e) => with_effect(
+            err_response(&parsed.request_id, "INPUT_FAILED", &e),
+            "uncertain",
+        ),
     }
 }
 
@@ -1744,7 +1925,52 @@ fn report_json(report: &CancellationReport, ended_by: &str) -> Value {
     })
 }
 
+/// Read a ledger record together with whether this process is working on it, as one observation:
+/// both under the ledger lock. A command is marked before its first record and unmarked after its
+/// last one, and records change only under that lock, so "prepared and nobody working on it" is then
+/// true, whichever of the two is read first (E04.06 F2, N1).
+fn observe<L, R>(
+    ledger: &std::sync::Mutex<L>,
+    record: impl FnOnce(&mut L) -> R,
+    in_progress: impl FnOnce() -> bool,
+) -> (R, bool) {
+    let mut held = ledger.lock().expect("ledger mutex poisoned");
+    let found = record(&mut held);
+    (found, in_progress())
+}
+
+/// Proof that this command started nothing and never will: its id was closed; it was interrupted
+/// before anything was started (a later request with this id is only answered from the record); or
+/// the operating system refused.
+fn never_spawned(state: RecordState, outcome: Option<&str>, in_progress: bool) -> bool {
+    state == RecordState::Voided
+        || (state == RecordState::Prepared && !in_progress)
+        || outcome.is_some_and(|o| o.starts_with(NOT_SPAWNED))
+}
+
 async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -> Value {
+    // The list kept here follows the runtime's events; after a lost answer only the runtime itself
+    // can say what it still waits for.
+    if parsed.payload["fresh_permissions"] == true {
+        if let Some(entry_arc) = get_entry(shared, &parsed.session_id) {
+            let driver = {
+                let e = entry_arc.lock().await;
+                let d = e.driver.as_ref();
+                d.and_then(|d| Some((d.api.clone()?, d.native_id.clone()?)))
+            };
+            let fresh = match driver {
+                Some((api, native)) => refresh_pending(&entry_arc, &api, &native).await,
+                None => false,
+            };
+            if !fresh {
+                return err_response(
+                    &parsed.request_id,
+                    "RUNTIME_SILENT",
+                    "the runtime did not give its list of permission requests",
+                );
+            }
+        }
+    }
     if let Some(entry_arc) = get_entry(shared, &parsed.session_id) {
         let mut entry = entry_arc.lock().await;
         if !entry.terminal_recorded {
@@ -1849,9 +2075,19 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
                 "unknown session_id and no ledger record",
             );
         };
-        let record = {
-            let mut ledger = shared.ledger.lock().expect("ledger mutex poisoned");
-            ledger.get(principal, &key)
+        let (found, in_progress) = observe(
+            &shared.ledger,
+            |ledger| match ledger.get(principal, &key) {
+                None if parsed.payload["void_if_absent"] == true => {
+                    ledger.void_if_absent(principal, &key).map(Some)
+                }
+                found => Ok(found),
+            },
+            || shared.is_in_progress(&key),
+        );
+        let record = match found {
+            Ok(r) => r,
+            Err(m) => return err_response(&parsed.request_id, "LEDGER_ERROR", &m),
         };
         let Some(record) = record else {
             return err_response(&parsed.request_id, "NOT_FOUND", "no ledger record for key");
@@ -1898,7 +2134,8 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
             "pid": record.pid,
             "sid": record.sid,
             "pgid": record.pgid,
-            "never_spawned": record.outcome.as_deref().is_some_and(|o| o.starts_with(NOT_SPAWNED)),
+            "never_spawned": never_spawned(record.state, record.outcome.as_deref(), in_progress),
+            "in_progress": in_progress,
             "outcome": record.outcome,
             "head_seq": head_seq,
             "spawn_count": shared.spawn_count(),
@@ -1906,18 +2143,50 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
     }
 }
 
+/// A stop that arrives after the execution ended, proven, on its own changes nothing: that outcome
+/// stands and is what the answer reports (E04.06).
+fn already_ended(shared: &Shared, parsed: &Parsed, entry: &SessionEntry) -> Option<Value> {
+    let ended = entry.terminal_recorded && entry.unsettled.is_none() && entry.ended_by != "cancel";
+    let report = entry.cached_report.as_ref().filter(|_| ended)?;
+    Some(json!({
+        "protocol_version": 1,
+        "type": "QueryResponse",
+        "request_id": parsed.request_id,
+        "ok": true,
+        "session_id": parsed.session_id,
+        "phase": entry.cached_phase,
+        "already_ended": true,
+        "opencode_session_id": entry.native_view(),
+        "root_pid": entry.session.root_pid,
+        "sid": entry.session.sid,
+        "output_tail": entry.tail_view(),
+        "driver": entry.driver_json(),
+        "spawn_instance_id": shared.instance_id,
+        "spawn_count": shared.spawn_count(),
+        "report": report_json(report, entry.ended_by),
+        "direct_exit": entry.cached_exit.as_ref().map(exit_json),
+        "effect": "refused",
+    }))
+}
+
 async fn handle_cancel(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -> Value {
     let Some(entry_arc) = get_entry(shared, &parsed.session_id) else {
-        return err_response(
-            &parsed.request_id,
-            "NOT_FOUND",
-            "unknown session_id (no live session entry; nothing cancelled)",
+        return with_effect(
+            err_response(
+                &parsed.request_id,
+                "NOT_FOUND",
+                "unknown session_id (no live session entry; nothing cancelled)",
+            ),
+            "refused",
         );
     };
     // E03: minta runtime native berhenti lewat API resmi (best effort); pohon
     // proses tetap ditutup dan diverifikasi di bawah.
     let interrupt_target = {
         let mut e = entry_arc.lock().await;
+        if let Some(answer) = already_ended(shared, parsed, &e) {
+            return answer;
+        }
         match e.driver.as_mut() {
             Some(d) => {
                 d.cancelling = true;
@@ -1943,6 +2212,9 @@ async fn handle_cancel(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -
         .unwrap_or(2000)
         .min(10_000);
     let mut entry = entry_arc.lock().await;
+    if let Some(answer) = already_ended(shared, parsed, &entry) {
+        return answer;
+    }
     entry.session.drain_pty();
     let report = cancel_tree(&mut entry.session, Duration::from_millis(grace_ms)).await;
     entry.session.drain_pty();
@@ -1992,12 +2264,16 @@ async fn handle_cancel(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -
         "spawn_count": shared.spawn_count(),
         "report": report_json(&report, "cancel"),
         "direct_exit": entry.cached_exit.as_ref().map(exit_json),
+        "effect": "applied",
     })
 }
 
 async fn handle_input(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
     let Some(entry_arc) = get_entry(shared, &parsed.session_id) else {
-        return err_response(&parsed.request_id, "NOT_FOUND", "unknown session_id");
+        return with_effect(
+            err_response(&parsed.request_id, "NOT_FOUND", "unknown session_id"),
+            "refused",
+        );
     };
     let data = parsed
         .payload
@@ -2012,14 +2288,24 @@ async fn handle_input(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
             .map(|d| (d.api.clone(), d.native_id.clone(), d.pending.clone()))
     };
     if let Some((api, native, pending)) = driver_target {
-        return handle_permission_reply(parsed, api, native, pending, &data).await;
+        let response = handle_permission_reply(parsed, api, native, pending, &data).await;
+        if response["effect"] == "applied" {
+            // Answered: do not offer it again before the runtime is asked for its list.
+            if let Some(d) = entry_arc.lock().await.driver.as_mut() {
+                d.pending.retain(|p| p["id"] != response["request"]);
+            }
+        }
+        return response;
     }
     let entry = entry_arc.lock().await;
     if entry.is_opencode {
-        return err_response(
-            &parsed.request_id,
-            "INPUT_UNSUPPORTED",
-            "opencode run sessions take their prompt at spawn; resume via a new SpawnRequest with native_session_id",
+        return with_effect(
+            err_response(
+                &parsed.request_id,
+                "INPUT_UNSUPPORTED",
+                "opencode run sessions take their prompt at spawn; resume via a new SpawnRequest with native_session_id",
+            ),
+            "refused",
         );
     }
     match entry
@@ -2033,8 +2319,13 @@ async fn handle_input(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
             "ok": true,
             "session_id": parsed.session_id,
             "written": data.len(),
+            "effect": "applied",
         }),
-        Err(message) => err_response(&parsed.request_id, "INPUT_FAILED", &message),
+        // Part of it may have been written.
+        Err(message) => with_effect(
+            err_response(&parsed.request_id, "INPUT_FAILED", &message),
+            "uncertain",
+        ),
     }
 }
 
@@ -2154,11 +2445,32 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
                 continue;
             }
         };
+        let effectful = matches!(
+            parsed.msg_type.as_str(),
+            "SpawnRequest" | "CancelRequest" | "InputRequest"
+        );
+        let bound_elsewhere = effectful
+            && !parsed.ledger_ref.is_empty()
+            && shared.ledger_facts()["ref"] != parsed.ledger_ref;
+        let _running = effectful
+            .then(|| shared.start_command(&parsed.idempotency_key))
+            .flatten();
         let mut response = match parsed.msg_type.as_str() {
+            // E04.06: a command belongs to the ledger it was bound to. Any other ledger does not
+            // know it, so executing it there could be the second time.
+            _ if bound_elsewhere => with_effect(
+                err_response(
+                    &parsed.request_id,
+                    LEDGER_CHANGED,
+                    "the Executor ledger is not the one this command was bound to",
+                ),
+                "refused",
+            ),
             "SpawnRequest" => handle_spawn(&shared, &peer.principal, &parsed).await,
-            "CancelRequest" => handle_cancel(&shared, &peer.principal, &parsed).await,
+            "CancelRequest" | "InputRequest" => {
+                handle_once(&shared, &peer.principal, &parsed).await
+            }
             "QueryState" => handle_query(&shared, &peer.principal, &parsed).await,
-            "InputRequest" => handle_input(&shared, &parsed).await,
             "EventFeed" => handle_event_feed(&shared, &parsed),
             "Ping" => json!({
                 "protocol_version": 1,
@@ -2177,6 +2489,15 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
         // created the process the answer is about.
         if let Some(obj) = response.as_object_mut() {
             obj.insert("executor_instance_id".into(), json!(shared.instance_id));
+            let mut facts = shared.ledger_facts();
+            if let Some(mark) = parsed.payload.get("ledger_mark") {
+                let ledger = shared.ledger.lock().expect("ledger mutex poisoned");
+                facts["continues"] = json!(ledger.continues(
+                    mark["entries"].as_u64().unwrap_or(0),
+                    mark["head"].as_str().unwrap_or(""),
+                ));
+            }
+            obj.insert("ledger".into(), facts);
         }
         if write_frame(&mut stream, &response).await.is_err() {
             return;
@@ -2252,6 +2573,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ledger: std::sync::Mutex::new(ledger),
         sessions: std::sync::Mutex::new(HashMap::new()),
         spawn_count: std::sync::Mutex::new(initial_count),
+        in_progress: std::sync::Mutex::new(HashSet::new()),
     });
     // R4: before the first execution, so that no orphan is ever missed.
     agent_hq_backend::containment::start_sweeper()?;
@@ -2289,5 +2611,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F2 + N1: a spawn that begins or ends during a query. Its records can only change under the
+    /// ledger lock, so the lock must be held over both reads.
+    #[test]
+    fn a_spawn_during_a_query_is_never_reported_as_never_spawned() {
+        let ledger = std::sync::Mutex::new(RecordState::Prepared);
+        let free = || ledger.try_lock().is_ok();
+        let (free_at_first, free_at_second) = observe(&ledger, |_| free(), free);
+        assert!(!free_at_first && !free_at_second);
+        // The same with a real second thread that spawns over and over.
+        let marked = std::sync::atomic::AtomicBool::new(false);
+        let set = |v| marked.store(v, std::sync::atomic::Ordering::SeqCst);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for _ in 0..20_000 {
+                    set(true);
+                    *ledger.lock().unwrap() = RecordState::Prepared;
+                    *ledger.lock().unwrap() = RecordState::Executing;
+                    set(false);
+                }
+            });
+            *ledger.lock().unwrap() = RecordState::Executing;
+            for _ in 0..20_000 {
+                let (state, working) = observe(
+                    &ledger,
+                    |r| r.clone(),
+                    || marked.load(std::sync::atomic::Ordering::SeqCst),
+                );
+                assert!(!never_spawned(state, None, working));
+            }
+        });
+    }
+
+    #[test]
+    fn what_proves_that_nothing_was_started() {
+        assert!(never_spawned(RecordState::Prepared, None, false));
+        assert!(!never_spawned(RecordState::Prepared, None, true));
+        assert!(never_spawned(RecordState::Voided, None, true));
+        assert!(!never_spawned(RecordState::Executing, None, false));
+        assert!(!never_spawned(RecordState::DispatchAttempted, None, false));
     }
 }

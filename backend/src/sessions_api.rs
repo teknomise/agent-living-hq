@@ -1,8 +1,9 @@
 //! E03 session API (browser-mediated native OpenCode sessions).
 //!
 //! Included from `agent-hq-server.rs` (`#[path]` module) so it shares AppState and the auth /
-//! IPC helpers. There is exactly one route to the Executor: `spawn_execution` (the same
-//! idempotent intent -> authenticated IPC path used by POST /executions).
+//! IPC helpers. There is exactly one route to the Executor: `send_once` (the same
+//! idempotent intent -> authenticated IPC path used by POST /executions). Since E04.06 every
+//! command (instruction, permission reply, stop) goes through the command ledger: `commands_api`.
 //!
 //! Rules enforced here (AHQ-E03 T1-T6):
 //! * the browser sends only {workspace_id, prompt, client_request_id}; the server resolves the
@@ -15,9 +16,16 @@
 //! * follow-up = a new Executor spawn carrying the verified native id (`--session`); recovery
 //!   only ever QUERIES the Executor, it never re-dispatches.
 
+use super::commands_api::{
+    command_problem, command_view, detached, joined, send_once, settle, settle_by_effect, Sent,
+};
 use super::{
     auth_error, authenticate_request, ipc_call, is_revoked, mirror_new_events, random_hex,
-    require_csrf, spawn_execution, AppState, SpawnRequest,
+    require_csrf, send_spawn, spawn_payload, AppState, SpawnRequest,
+};
+use agent_hq_backend::command_ledger::{
+    absence_is_proof, command_digest, ledger_mark, permission_decision, permission_digest,
+    CommandKind, CommandOut, CommandState, NewCommand, Opened, PERMISSION_DECISIONS, STILL_PENDING,
 };
 use agent_hq_backend::db::DbError;
 use agent_hq_backend::request_identity::{clip, task_text, RequestPayload};
@@ -68,13 +76,13 @@ pub struct MessageRequest {
     client_request_id: String,
 }
 
-type ApiResult = (StatusCode, Json<Value>);
+pub(super) type ApiResult = (StatusCode, Json<Value>);
 
-fn err(status: StatusCode, code: &str, message: &str) -> ApiResult {
+pub(super) fn err(status: StatusCode, code: &str, message: &str) -> ApiResult {
     (status, Json(json!({"error": message, "error_code": code})))
 }
 
-fn valid_request_id(id: &str) -> bool {
+pub(super) fn valid_request_id(id: &str) -> bool {
     (8..=64).contains(&id.len())
         && id
             .chars()
@@ -181,7 +189,7 @@ fn reporter_of<'a>(resp: &'a Value, executor_sid: &'a str) -> Reporter<'a> {
 
 /// `registry_rev` / identity violations are logged by callers; an invalid transition must never
 /// be swallowed into a "success" answer.
-fn registry_failure(e: &RegistryError) -> ApiResult {
+pub(super) fn registry_failure(e: &RegistryError) -> ApiResult {
     match e {
         RegistryError::InvalidTransition { .. } => err(
             StatusCode::CONFLICT,
@@ -220,7 +228,7 @@ fn registry_failure(e: &RegistryError) -> ApiResult {
 }
 
 /// The same mapping for a read or single write that failed in the database.
-fn journal_failure(e: DbError) -> ApiResult {
+pub(super) fn journal_failure(e: DbError) -> ApiResult {
     registry_failure(&e.into())
 }
 
@@ -645,35 +653,6 @@ fn watchers() -> &'static Mutex<HashSet<String>> {
     W.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Attempts whose dispatch (or "never dispatched" verdict) is being decided right now in this
-/// Control Plane. Without it a reconciliation could end an attempt as "never ran" in the instant
-/// before a slow dispatch reaches the Executor, releasing the claim of a process about to start.
-fn dispatching() -> &'static Mutex<HashSet<String>> {
-    static D: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    D.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-struct DispatchLock(String);
-
-impl DispatchLock {
-    fn try_acquire(attempt_id: &str) -> Option<Self> {
-        dispatching()
-            .lock()
-            .expect("dispatching poisoned")
-            .insert(attempt_id.to_string())
-            .then(|| Self(attempt_id.to_string()))
-    }
-}
-
-impl Drop for DispatchLock {
-    fn drop(&mut self) {
-        dispatching()
-            .lock()
-            .expect("dispatching poisoned")
-            .remove(&self.0);
-    }
-}
-
 /// Outcome of one reconciliation pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Recon {
@@ -720,16 +699,20 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
     //    the Executor ledger by the command id. NEVER spawn from here.
     let mut executor_sid = attempt.executor_session_id.clone();
     if executor_sid.is_empty() {
-        let never_spawned;
-        let q = json!({
+        let (never_spawned, in_progress);
+        let mut q = json!({
             "protocol_version": 1,
             "type": "QueryState",
             "payload": {"idempotency_key": attempt.command_id},
         });
+        if let Some(c) = journal.command(&attempt.command_id).await? {
+            q["payload"]["ledger_mark"] = ledger_mark(&c);
+        }
         match ipc_call(state, q.clone()).await {
             Ok(resp) if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) => {
                 executor_sid = str_of(&resp, "session_id").to_string();
-                never_spawned = resp.get("never_spawned").and_then(|v| v.as_bool()) == Some(true);
+                never_spawned = resp["never_spawned"] == true;
+                in_progress = resp["in_progress"] == true;
                 if !executor_sid.is_empty() {
                     journal
                         .attempt_mark_dispatched(
@@ -749,7 +732,7 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
                 }
             }
             Ok(resp) if str_of(&resp, "error_code") == "NOT_FOUND" => {
-                return resolve_never_dispatched(state, &journal, &attempt, q).await;
+                return resolve_never_dispatched(state, &journal, &attempt, q, &resp).await;
             }
             _ => return Ok(Recon::Live),
         }
@@ -766,7 +749,11 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
             return Ok(Recon::Terminal);
         }
         if executor_sid.is_empty() {
-            return Ok(Recon::Live);
+            if in_progress {
+                return Ok(Recon::Live);
+            }
+            // The Executor stopped between "attempted" and "started": a process may exist.
+            return mark_unknown(&journal, &attempt).await;
         }
     }
     // 2) Ask the Executor for the authoritative state of the running/finished process.
@@ -974,6 +961,13 @@ async fn distrust(
     journal: &agent_hq_backend::journal::Journal,
     attempt: &AttemptOut,
 ) -> Result<Recon, String> {
+    mark_unknown(journal, attempt).await
+}
+
+async fn mark_unknown(
+    journal: &agent_hq_backend::journal::Journal,
+    attempt: &AttemptOut,
+) -> Result<Recon, String> {
     if attempt.attempt_phase() != AttemptPhase::Unknown {
         journal
             .attempt_update(
@@ -992,25 +986,48 @@ async fn distrust(
     Ok(Recon::Unresolved)
 }
 
-/// The Executor ledger has no record of this command: it was never dispatched. An in-flight
-/// dispatch gets a window; afterwards the attempt is FAILED (no redispatch). The verdict excludes a
-/// dispatch of the same attempt by this Control Plane and is taken from a second look at the ledger.
+/// The Executor ledger has no record of this command. That ends the attempt as "never ran" (FAILED,
+/// no redispatch) only when it is certain that it cannot run later either:
+///
+/// * never sent: the right to send it is withdrawn in the database first, so nobody can send it;
+/// * sent, or perhaps sent: the ledger must be the very one the command was bound to, and its id is
+///   closed there first, so a delivery that is still on its way is refused.
+///
+/// Neither depends on what this process remembers (E04.06). Otherwise the outcome stays unknown and
+/// the claim is kept. An in-flight dispatch gets a window before any of this.
 async fn resolve_never_dispatched(
     state: &AppState,
     journal: &agent_hq_backend::journal::Journal,
     attempt: &AttemptOut,
-    query: Value,
+    mut query: Value,
+    absent: &Value,
 ) -> Result<Recon, String> {
+    let Some(command) = journal.command(&attempt.command_id).await? else {
+        return mark_unknown(journal, attempt).await;
+    };
+    let state_now = command.command_state();
+    let unsent = matches!(state_now, CommandState::Accepted | CommandState::Rejected);
+    if !unsent && !absence_is_proof(&command, &absent["ledger"]) {
+        return mark_unknown(journal, attempt).await;
+    }
     let age = (agent_hq_backend::events::now_ms() as i64) - attempt.started_ms;
     if age <= LEDGER_ABSENT_GRACE_MS {
         return Ok(Recon::Live);
     }
-    let Some(_lock) = DispatchLock::try_acquire(&attempt.attempt_id) else {
-        return Ok(Recon::Live);
-    };
-    let again = ipc_call(state, query).await?;
-    if str_of(&again, "error_code") != "NOT_FOUND" {
-        return Ok(Recon::Live);
+    let mut by = str_of(absent, "executor_instance_id").to_string();
+    if state_now == CommandState::Accepted {
+        let withdrawn = journal.command_withdraw(&command.command_id).await?;
+        if !withdrawn {
+            return Ok(Recon::Live);
+        }
+    } else if !unsent {
+        query["payload"]["void_if_absent"] = json!(true);
+        let closed = ipc_call(state, query).await?;
+        // Another answer means that it did arrive in the meantime, or that the ledger changed.
+        if closed["never_spawned"] != true || !absence_is_proof(&command, &closed["ledger"]) {
+            return Ok(Recon::Live);
+        }
+        by = str_of(&closed, "executor_instance_id").to_string();
     }
     let exit = json!({"error": "dispatch was never recorded by the Executor"}).to_string();
     // Authoritative ledger absence (NOT_FOUND by command id) after the grace window, with no
@@ -1019,7 +1036,7 @@ async fn resolve_never_dispatched(
         source: EvidenceSource::LedgerAbsent,
         command_id: attempt.command_id.clone(),
         executor_session_id: String::new(),
-        executor_instance_id: str_of(&again, "executor_instance_id").to_string(),
+        executor_instance_id: by,
         reason: "NOT_FOUND".to_string(),
         exit: None,
         report: None,
@@ -1084,6 +1101,81 @@ fn spawn_watcher(state: AppState, sid: String, attempt_no: i64) {
     });
 }
 
+/// A stop command ended without proof while nobody was there to record it for the attempt.
+pub(super) async fn note_unverified_stop(
+    journal: &agent_hq_backend::journal::Journal,
+    c: &CommandOut,
+) {
+    let _ = journal
+        .attempt_update(
+            &c.attempt_id,
+            AttemptPhase::CancelUnverified,
+            "",
+            0,
+            "",
+            false,
+            "",
+            "",
+            None,
+        )
+        .await;
+}
+
+/// What the runtime itself says about a permission reply whose outcome was lost. Its own event
+/// names the decision that was applied. A request it still lists a while after the reply ended has
+/// not been answered; a list from before that says nothing.
+pub(super) async fn find_native_reply(
+    state: &AppState,
+    journal: &agent_hq_backend::journal::Journal,
+    c: &CommandOut,
+) -> Option<(CommandState, &'static str)> {
+    let attempt = journal.get_attempt(&c.attempt_id).await.ok()??;
+    let decided = || async {
+        let (events, _) = assemble_output(state, &attempt.executor_session_id).await?;
+        let event = events
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|e| {
+                e["type"] == "permission.replied" && e["data"]["requestID"] == c.target.as_str()
+            })?;
+        Some(
+            if event["data"]["reply"].as_str() == permission_decision(c) {
+                (CommandState::Completed, "CONFIRMED_BY_RUNTIME")
+            } else {
+                (CommandState::Rejected, "OTHER_DECISION_APPLIED")
+            },
+        )
+    };
+    if let Some(found) = decided().await {
+        return Some(found);
+    }
+    tokio::time::sleep(STILL_PENDING_AFTER).await;
+    let live = ipc_call(
+        state,
+        json!({
+            "protocol_version": 1,
+            "type": "QueryState",
+            "session_id": attempt.executor_session_id,
+            "payload": {"fresh_permissions": true},
+        }),
+    )
+    .await
+    .ok();
+    // Read after the list: a reply applied in between is seen here.
+    if let Some(found) = decided().await {
+        return Some(found);
+    }
+    let waiting = live?;
+    let waiting = waiting.pointer("/driver/pending_permissions")?.as_array()?;
+    waiting
+        .iter()
+        .any(|p| p["id"] == c.target.as_str())
+        .then_some((CommandState::Uncertain, STILL_PENDING))
+}
+
+/// A reply that ended without an answer has this long to show up in the runtime's own list.
+const STILL_PENDING_AFTER: std::time::Duration = std::time::Duration::from_millis(1_500);
+
 /// CP restart: every non-terminal attempt is reconciled by QUERYING the Executor. Nothing is
 /// ever re-dispatched here.
 pub async fn reconcile_open_attempts_on_start(state: &AppState) {
@@ -1104,8 +1196,8 @@ pub async fn reconcile_open_attempts_on_start(state: &AppState) {
     }
 }
 
-/// Dispatch one attempt through the shared spawn path. Replays with the same command id are
-/// deduplicated by the intent journal and the Executor ledger.
+/// Dispatch one attempt through the shared spawn path. Several requests may try at the same time,
+/// also in different processes: the command ledger lets one of them send, once.
 ///
 /// The spawn is an external effect between two registry writes, never inside one. Whatever happens
 /// after the request may have reached the Executor — an error answer, a lost ACK, or a failure to
@@ -1119,11 +1211,7 @@ async fn dispatch_attempt(
     workdir_name: &str,
 ) -> Result<(), ApiResult> {
     let journal = journal_of(state)?.clone();
-    let Some(_lock) = DispatchLock::try_acquire(&attempt.attempt_id) else {
-        // The same attempt is being dispatched (or settled) by another request right now.
-        return Ok(());
-    };
-    // Re-read under the lock: it may have been settled or acknowledged since the caller looked.
+    // It may have been settled or acknowledged since the caller looked.
     match journal.get_attempt(&attempt.attempt_id).await {
         Ok(Some(now)) if is_terminal(&now) || !now.executor_session_id.is_empty() => return Ok(()),
         Ok(Some(_)) => {}
@@ -1155,11 +1243,25 @@ async fn dispatch_attempt(
         },
         workdir: Some(workdir_name.to_string()),
     };
-    let (status, Json(body)) = spawn_execution(state, principal, req).await;
+    let payload = spawn_payload(&req);
+    let (status, Json(body)) = send_spawn(state, principal, &attempt.command_id, payload).await;
     let watch = || spawn_watcher(state.clone(), session.sid.clone(), attempt.attempt_no);
     let accepted = status == StatusCode::CREATED || status == StatusCode::OK;
     let executor_sid = str_of(&body, "session_id");
     let code = str_of(&body, "error_code");
+    // Nothing was sent by this request. The watcher settles the attempt: from the Executor ledger if
+    // somebody else sent it, or as never ran when nobody does within the window.
+    match code {
+        "EXECUTOR_UNREACHABLE" | "COMMAND_ALREADY_SENT" => {
+            watch();
+            return Ok(());
+        }
+        "NOT_SENT" => {
+            watch();
+            return Err((status, Json(body["cause"].clone())));
+        }
+        _ => {}
+    }
     if accepted && !executor_sid.is_empty() {
         let bound = journal
             .attempt_mark_dispatched(
@@ -1181,7 +1283,7 @@ async fn dispatch_attempt(
                 "[agent-hq-server] {} is running but its acknowledgement was not stored: {m}",
                 attempt.attempt_id
             );
-            registry_failure(&m)
+            unstored(&m)
         });
     }
     if !accepted && NEVER_SPAWNED_CODES.contains(&code) {
@@ -1213,10 +1315,17 @@ async fn dispatch_attempt(
         )
         .await;
     watch();
-    if accepted || code.is_empty() || code == "ACK_LOST" {
-        return stored.map_err(|m| registry_failure(&m));
+    if accepted || code == "COMMAND_UNCERTAIN" || code == "ACK_LOST" {
+        return stored.map_err(|m| unstored(&m));
     }
     Err((status, Json(body)))
+}
+
+/// The command was sent and what came of it could not be stored. Never a 4xx: those say that nothing
+/// happened, and the browser would give the next try a new id (E04.06 N2).
+fn unstored(e: &RegistryError) -> ApiResult {
+    let m = format!("the instruction was sent, but its result could not be stored: {e}");
+    err(StatusCode::BAD_GATEWAY, "COMMAND_UNCERTAIN", &m)
 }
 
 /// End an attempt for which no process was ever created, with the refusal that proves it.
@@ -1329,12 +1438,16 @@ async fn earlier_answer(state: &AppState, earlier: RegisterOutcome) -> ApiResult
                 "session_id": sid,
             })),
         ),
-        RegisterOutcome::RequestIdReused | RegisterOutcome::Created => err(
-            StatusCode::CONFLICT,
-            "REQUEST_ID_REUSED",
-            "client_request_id already used for a different request",
-        ),
+        RegisterOutcome::RequestIdReused | RegisterOutcome::Created => request_id_reused(),
     }
+}
+
+fn request_id_reused() -> ApiResult {
+    err(
+        StatusCode::CONFLICT,
+        "REQUEST_ID_REUSED",
+        "client_request_id already used for a different request",
+    )
 }
 
 /// The Control Plane may have died between registering a session and dispatching it. The replay
@@ -1369,6 +1482,14 @@ pub async fn create_session(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<CreateSessionRequest>,
+) -> ApiResult {
+    detached(create_session_now(state, headers, req)).await
+}
+
+async fn create_session_now(
+    state: AppState,
+    headers: HeaderMap,
+    req: CreateSessionRequest,
 ) -> ApiResult {
     let principal = match authenticate(&state, &headers, true).await {
         Ok(p) => p,
@@ -1506,7 +1627,6 @@ async fn replay_followup(
     session: &AgentSessionOut,
     client_request_id: &str,
     prompt: &str,
-    dir: &str,
 ) -> Option<ApiResult> {
     let journal = match journal_of(state) {
         Ok(j) => j,
@@ -1516,20 +1636,45 @@ async fn replay_followup(
         .find_attempt_by_request(&session.sid, client_request_id)
         .await
     {
-        Ok(found) => found?,
+        Ok(Some(found)) => found,
+        // A stop of this session may have used the id.
+        Ok(None) => match journal.session_commands(&session.sid).await {
+            Ok(all) if all.iter().any(|c| c.request_id == client_request_id) => {
+                return Some(request_id_reused())
+            }
+            Ok(_) => return None,
+            Err(m) => return Some(journal_failure(m)),
+        },
         Err(m) => return Some(journal_failure(m)),
     };
     if existing.prompt != prompt {
-        return Some(err(
-            StatusCode::CONFLICT,
-            "REQUEST_ID_REUSED",
-            "client_request_id already used for a different request",
-        ));
+        return Some(request_id_reused());
     }
     if existing.executor_session_id.is_empty() && !is_terminal(&existing) {
-        let _ = dispatch_attempt(state, principal, session, &existing, dir).await;
+        match followup_dir(state, session).await {
+            Ok(dir) => {
+                let _ = dispatch_attempt(state, principal, session, &existing, &dir).await;
+            }
+            // Not sent from here; what became of it is looked up all the same.
+            Err(_) => spawn_watcher(state.clone(), session.sid.clone(), existing.attempt_no),
+        }
     }
     Some(replayed_view(state, &session.sid).await)
+}
+
+async fn followup_dir(state: &AppState, session: &AgentSessionOut) -> Result<String, ApiResult> {
+    match journal_of(state)?
+        .get_workspace(&session.workspace_id)
+        .await
+    {
+        Ok(Some(w)) => resolve_workspace_dir(state, &w.canonical_path),
+        Err(m) => Err(journal_failure(m)),
+        Ok(None) => Err(err(
+            StatusCode::CONFLICT,
+            "WORKSPACE_GONE",
+            "workspace registration no longer exists",
+        )),
+    }
 }
 
 pub async fn post_message(
@@ -1537,6 +1682,15 @@ pub async fn post_message(
     headers: HeaderMap,
     Path(sid): Path<String>,
     Json(req): Json<MessageRequest>,
+) -> ApiResult {
+    detached(post_message_now(state, headers, sid, req)).await
+}
+
+async fn post_message_now(
+    state: AppState,
+    headers: HeaderMap,
+    sid: String,
+    req: MessageRequest,
 ) -> ApiResult {
     let principal = match authenticate(&state, &headers, true).await {
         Ok(p) => p,
@@ -1561,34 +1715,17 @@ pub async fn post_message(
         Ok(s) => s,
         Err(e) => return e,
     };
-    let workspace = match journal.get_workspace(&session.workspace_id).await {
-        Ok(Some(w)) => w,
-        Err(m) => return journal_failure(m),
-        Ok(None) => {
-            return err(
-                StatusCode::CONFLICT,
-                "WORKSPACE_GONE",
-                "workspace registration no longer exists",
-            )
-        }
-    };
-    let dir = match resolve_workspace_dir(&state, &workspace.canonical_path) {
-        Ok(d) => d,
-        Err(e) => return e,
-    };
-    let replay = || {
-        replay_followup(
-            &state,
-            &principal,
-            &session,
-            &req.client_request_id,
-            &prompt,
-            &dir,
-        )
-    };
+    let id = &req.client_request_id;
+    let replay = || replay_followup(&state, &principal, &session, id, &prompt);
+    // Before any check that may have changed since: an instruction that was carried out is reported
+    // as such, also when its workspace has gone in the meantime (N3).
     if let Some(answer) = replay().await {
         return answer;
     }
+    let dir = match followup_dir(&state, &session).await {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
     let attempts = match journal.list_attempts(&sid).await {
         Ok(a) => a,
         Err(m) => return journal_failure(m),
@@ -1746,18 +1883,76 @@ pub async fn get_session(
             }
         }
     }
-    match full_view(&state, &sid).await {
-        Ok(mut v) => {
-            v["pending_permissions"] = Value::Array(pending_of(&sid));
-            (StatusCode::OK, Json(v))
-        }
+    match view_with_pending(&state, &sid).await {
+        Ok(v) => (StatusCode::OK, Json(v)),
         Err(e) => e,
+    }
+}
+
+/// The session with the permission requests that wait for a human. Each names the attempt it
+/// belongs to, so an answer can say what it is an answer to.
+async fn view_with_pending(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
+    let mut v = full_view(state, sid).await?;
+    let attempt = v["identity"]["active_attempt_id"].clone();
+    let mut pending = pending_of(sid);
+    for p in &mut pending {
+        if p.is_object() {
+            p["attempt_id"] = attempt.clone();
+        }
+    }
+    v["pending_permissions"] = Value::Array(pending);
+    Ok(v)
+}
+
+/// E04.06: what was asked of this session, whether it was sent, and what came of it.
+pub async fn list_commands(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(sid): Path<String>,
+) -> ApiResult {
+    let principal = match authenticate(&state, &headers, false).await {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    if let Err(e) = load_owned_session(&state, &principal, &sid).await {
+        return e;
+    }
+    let journal = match journal_of(&state) {
+        Ok(j) => j,
+        Err(e) => return e,
+    };
+    match journal.session_commands(&sid).await {
+        Ok(all) => {
+            let all: Vec<Value> = all.iter().map(command_view).collect();
+            (StatusCode::OK, Json(json!({"commands": all})))
+        }
+        Err(m) => journal_failure(m),
     }
 }
 
 #[derive(Deserialize)]
 pub struct PermissionReply {
     decision: String,
+    /// The attempt the user saw the request in. Stated: the answer is refused for any other.
+    #[serde(default)]
+    attempt_id: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct StopRequest {
+    /// Identifies this stop: the same id never stops twice and always gets the same result.
+    #[serde(default)]
+    client_request_id: Option<String>,
+    #[serde(default)]
+    attempt_id: Option<String>,
+}
+
+fn stale_command() -> ApiResult {
+    err(
+        StatusCode::CONFLICT,
+        "STALE_COMMAND",
+        "this is about an earlier instruction of the session; it is not applied to another one",
+    )
 }
 
 /// E03.05: balasan manusia atas permintaan izin native. Hanya `once` / `reject`;
@@ -1769,18 +1964,40 @@ pub async fn reply_permission(
     Path((sid, rid)): Path<(String, String)>,
     Json(req): Json<PermissionReply>,
 ) -> ApiResult {
+    detached(reply_permission_now(state, headers, sid, rid, req)).await
+}
+
+/// One permission request gets one decision. Repeating it returns its result; another decision is
+/// refused, unless it is certain that the first one had no effect. Nothing is repeated by itself: a
+/// decision without effect is reported, and the user makes it again (E04.06).
+async fn reply_permission_now(
+    state: AppState,
+    headers: HeaderMap,
+    sid: String,
+    rid: String,
+    req: PermissionReply,
+) -> ApiResult {
     let principal = match authenticate(&state, &headers, true).await {
         Ok(p) => p,
         Err(e) => return e,
     };
-    if let Err(e) = load_owned_session(&state, &principal, &sid).await {
-        return e;
-    }
-    if !["once", "reject"].contains(&req.decision.as_str()) {
+    let session = match load_owned_session(&state, &principal, &sid).await {
+        Ok(s) => s,
+        Err(e) => return e,
+    };
+    if !PERMISSION_DECISIONS.contains(&req.decision.as_str()) {
         return err(
             StatusCode::BAD_REQUEST,
             "INVALID_DECISION",
             "decision must be once or reject",
+        );
+    }
+    let well_formed = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if rid.is_empty() || rid.len() > 128 || !rid.chars().all(well_formed) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST",
+            "permission request id has invalid characters",
         );
     }
     let journal = match journal_of(&state) {
@@ -1791,55 +2008,161 @@ pub async fn reply_permission(
         Ok(a) => a,
         Err(m) => return journal_failure(m),
     };
-    let Some(last) = attempts
-        .last()
-        .cloned()
-        .filter(|a| !is_terminal(a) && !a.executor_session_id.is_empty())
-    else {
-        return err(
+    let not_running = || {
+        err(
             StatusCode::CONFLICT,
             "NOT_RUNNING",
             "no running instruction is waiting for a decision",
-        );
+        )
     };
-    let data = json!({"kind": "permission_reply", "request_id": rid, "decision": req.decision})
-        .to_string();
-    let request = json!({
-        "protocol_version": 1,
-        "type": "InputRequest",
-        "session_id": last.executor_session_id,
-        "payload": {"data": data},
-    });
-    let response = match ipc_call(&state, request).await {
-        Ok(r) => r,
-        Err(m) => return err(StatusCode::BAD_GATEWAY, "EXECUTOR_UNREACHABLE", &m),
+    let Some(last) = attempts.last().cloned() else {
+        return not_running();
     };
-    if response.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-        let code = response
-            .get("error_code")
-            .and_then(|v| v.as_str())
-            .unwrap_or("INPUT_FAILED");
-        let status = if code == "NOT_FOUND" {
-            StatusCode::NOT_FOUND
-        } else {
-            StatusCode::BAD_GATEWAY
-        };
-        return (status, Json(response));
+    if req
+        .attempt_id
+        .as_ref()
+        .is_some_and(|a| *a != last.attempt_id)
+    {
+        return stale_command();
     }
+    let digest = permission_digest(&rid, &req.decision);
+    let command = NewCommand {
+        command_id: &format!("hq-{}-perm-{rid}", last.attempt_id),
+        kind: CommandKind::SessionPermission,
+        principal: &principal,
+        request_id: "",
+        hq_session_id: &sid,
+        attempt_id: &last.attempt_id,
+        workspace_id: &session.workspace_id,
+        target: &rid,
+        seq: 1,
+        digest: &digest,
+    };
+    let running = !is_terminal(&last) && !last.executor_session_id.is_empty();
+    let mut opened = journal.open_command(&command, running).await;
+    if let Ok(Opened::Conflict(earlier)) = &opened {
+        // The earlier decision stands in the way only if it may have been applied.
+        if !earlier.command_state().is_final() {
+            if let Err(e) = joined(&state, &earlier.command_id).await {
+                return e;
+            }
+            opened = journal.open_command(&command, running).await;
+        }
+    }
+    let c = match opened {
+        Ok(Opened::New(c) | Opened::Existing(c)) => c,
+        Ok(Opened::Absent) => return not_running(),
+        Ok(Opened::OtherAttempt) => return stale_command(),
+        Ok(Opened::RequestIdReused) => return request_id_reused(),
+        Ok(Opened::Conflict(c)) => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "another decision was already made about this permission request",
+                    "error_code": "PERMISSION_ALREADY_DECIDED",
+                    "command": command_view(&c),
+                })),
+            )
+        }
+        Err(e) => return registry_failure(&e),
+    };
+    if c.command_state() == CommandState::Accepted && running {
+        let data = json!({"kind": "permission_reply", "request_id": rid, "decision": req.decision})
+            .to_string();
+        let message = json!({
+            "type": "InputRequest",
+            "session_id": last.executor_session_id,
+            "payload": {"data": data},
+        });
+        match send_once(&state, &c.command_id, message).await {
+            Sent::Answered(answer) => {
+                let to = settle_by_effect(&state, &c.command_id, &Value::Null, &answer).await;
+                if to == CommandState::Completed {
+                    return permission_applied(&state, &sid, &rid, last.attempt_no, false).await;
+                }
+                if to == CommandState::Rejected {
+                    let status = if answer["error_code"] == "NOT_FOUND" {
+                        StatusCode::NOT_FOUND
+                    } else {
+                        StatusCode::BAD_GATEWAY
+                    };
+                    return (status, Json(answer));
+                }
+            }
+            Sent::NoAnswer(m) => {
+                settle(
+                    &state,
+                    &c.command_id,
+                    CommandState::Uncertain,
+                    "NO_ANSWER",
+                    &Value::Null,
+                    &json!({"error": m}),
+                )
+                .await;
+                super::commands_api::spawn_resolver(state.clone(), c.command_id.clone());
+            }
+            Sent::Unreachable(m) => {
+                if let Some(e) = never_sent(&state, &c, &m).await {
+                    return e;
+                }
+            }
+            Sent::NotRecorded(e) => {
+                // Not sent, whatever the database made of it: found out in the background.
+                super::commands_api::spawn_resolver(state.clone(), c.command_id.clone());
+                return e;
+            }
+            Sent::NotMine => {}
+        }
+    }
+    let c = match joined(&state, &c.command_id).await {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+    match c.command_state() {
+        CommandState::Completed => {
+            permission_applied(&state, &sid, &rid, last.attempt_no, true).await
+        }
+        _ => command_problem(&c),
+    }
+}
+
+async fn permission_applied(
+    state: &AppState,
+    sid: &str,
+    rid: &str,
+    attempt_no: i64,
+    replayed: bool,
+) -> ApiResult {
     // The Executor consumed this request: drop it from the cached list right away so the browser
     // never shows (or re-answers) a card that was already decided.
-    let remaining: Vec<Value> = pending_of(&sid)
+    let remaining: Vec<Value> = pending_of(sid)
         .into_iter()
-        .filter(|p| p.get("id").and_then(|v| v.as_str()) != Some(rid.as_str()))
+        .filter(|p| p.get("id").and_then(|v| v.as_str()) != Some(rid))
         .collect();
-    set_pending(&sid, remaining);
-    let _ = reconcile_attempt(&state, &sid, last.attempt_no).await;
-    match full_view(&state, &sid).await {
+    set_pending(sid, remaining);
+    let _ = reconcile_attempt(state, sid, attempt_no).await;
+    match view_with_pending(state, sid).await {
         Ok(mut v) => {
-            v["pending_permissions"] = Value::Array(pending_of(&sid));
+            if replayed {
+                v["replayed"] = json!(true);
+            }
             (StatusCode::OK, Json(v))
         }
         Err(e) => e,
+    }
+}
+
+/// The Executor could not be reached before this request sent anything: the user may simply try
+/// again. `None`: another request for the same command did send it.
+async fn never_sent(state: &AppState, c: &CommandOut, why: &str) -> Option<ApiResult> {
+    let journal = state.journal.as_ref()?;
+    match journal.command_withdraw(&c.command_id).await {
+        Ok(true) => Some(err(StatusCode::BAD_GATEWAY, "EXECUTOR_UNREACHABLE", why)),
+        Ok(false) => None,
+        Err(e) => {
+            super::commands_api::spawn_resolver(state.clone(), c.command_id.clone());
+            Some(registry_failure(&e))
+        }
     }
 }
 
@@ -1847,6 +2170,33 @@ pub async fn cancel_session(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(sid): Path<String>,
+    body: axum::body::Bytes,
+) -> ApiResult {
+    // The body is optional, also when the client announces JSON.
+    let req = if body.is_empty() {
+        StopRequest::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(r) => r,
+            Err(_) => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_REQUEST",
+                    "invalid JSON body",
+                )
+            }
+        }
+    };
+    detached(cancel_session_now(state, headers, sid, req)).await
+}
+
+/// Stop the running instruction. Stops that arrive while one is under way share its result
+/// (E04.06). A stop whose result is unverified can be repeated; that is a new command.
+async fn cancel_session_now(
+    state: AppState,
+    headers: HeaderMap,
+    sid: String,
+    req: StopRequest,
 ) -> ApiResult {
     let principal = match authenticate(&state, &headers, true).await {
         Ok(p) => p,
@@ -1856,8 +2206,17 @@ pub async fn cancel_session(
         Ok(j) => j.clone(),
         Err(e) => return e,
     };
-    if let Err(e) = load_owned_session(&state, &principal, &sid).await {
-        return e;
+    let session = match load_owned_session(&state, &principal, &sid).await {
+        Ok(s) => s,
+        Err(e) => return e,
+    };
+    let request_id = req.client_request_id.unwrap_or_default();
+    if !request_id.is_empty() && !valid_request_id(&request_id) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST_ID",
+            "client_request_id must be 8-64 chars [A-Za-z0-9_-]",
+        );
     }
     let attempts = match journal.list_attempts(&sid).await {
         Ok(a) => a,
@@ -1866,19 +2225,45 @@ pub async fn cancel_session(
     let Some(last) = attempts.last().cloned() else {
         return err(StatusCode::CONFLICT, "NO_ATTEMPT", "session has no attempt");
     };
+    // A repeated request is about the attempt it was made for, even if that has ended.
+    if !request_id.is_empty() {
+        let known = match journal.session_commands(&sid).await {
+            Ok(all) => all.into_iter().find(|c| c.request_id == request_id),
+            Err(m) => return journal_failure(m),
+        };
+        if let Some(c) = known {
+            let other = req.attempt_id.as_ref().is_some_and(|a| *a != c.attempt_id);
+            if c.command_type != CommandKind::SessionStop.as_str() || other {
+                return request_id_reused();
+            }
+            if c.command_state() != CommandState::Accepted {
+                return stop_result(&state, &sid, &c.command_id).await;
+            }
+        }
+    }
+    if req
+        .attempt_id
+        .as_ref()
+        .is_some_and(|a| *a != last.attempt_id)
+    {
+        return stale_command();
+    }
     if !is_terminal(&last) {
         let _ = reconcile_attempt(&state, &sid, last.attempt_no).await;
     }
-    let last = match journal.list_attempts(&sid).await {
-        Ok(a) => a.last().cloned().unwrap_or(last),
-        Err(_) => last,
+    let last = match journal.get_attempt(&last.attempt_id).await {
+        Ok(Some(a)) => a,
+        _ => last,
     };
-    if is_terminal(&last) {
-        return err(
+    let not_running = || {
+        err(
             StatusCode::CONFLICT,
             "NOT_RUNNING",
             "no running instruction to cancel",
-        );
+        )
+    };
+    if is_terminal(&last) {
+        return not_running();
     }
     if last.executor_session_id.is_empty() {
         return err(
@@ -1887,18 +2272,78 @@ pub async fn cancel_session(
             "dispatch outcome unknown; nothing to cancel yet",
         );
     }
-    let request = json!({
-        "protocol_version": 1,
+    let digest = command_digest(CommandKind::SessionStop, &[&last.attempt_id]);
+    let command = NewCommand {
+        command_id: &format!("hq-{}-stop", last.attempt_id),
+        kind: CommandKind::SessionStop,
+        principal: &principal,
+        request_id: &request_id,
+        hq_session_id: &sid,
+        attempt_id: &last.attempt_id,
+        workspace_id: &session.workspace_id,
+        target: "",
+        seq: 1,
+        digest: &digest,
+    };
+    let c = match journal.open_command(&command, true).await {
+        Ok(Opened::New(c) | Opened::Existing(c) | Opened::Conflict(c)) => c,
+        Ok(Opened::Absent) => return not_running(),
+        Ok(Opened::OtherAttempt) => return stale_command(),
+        Ok(Opened::RequestIdReused) => return request_id_reused(),
+        Err(e) => return registry_failure(&e),
+    };
+    if c.command_state() != CommandState::Accepted {
+        return stop_result(&state, &sid, &c.command_id).await;
+    }
+    let message = json!({
         "type": "CancelRequest",
         "session_id": last.executor_session_id,
         "payload": {"grace_ms": 2000},
     });
-    let response = match ipc_call(&state, request).await {
-        Ok(r) => r,
-        Err(m) => return err(StatusCode::BAD_GATEWAY, "EXECUTOR_UNREACHABLE", &m),
+    let response = match send_once(&state, &c.command_id, message).await {
+        Sent::Answered(r) => r,
+        Sent::NoAnswer(m) => {
+            settle(
+                &state,
+                &c.command_id,
+                CommandState::Uncertain,
+                "NO_ANSWER",
+                &Value::Null,
+                &Value::Null,
+            )
+            .await;
+            super::commands_api::spawn_resolver(state.clone(), c.command_id.clone());
+            return err(StatusCode::BAD_GATEWAY, "COMMAND_UNCERTAIN", &m);
+        }
+        Sent::Unreachable(m) => {
+            return match never_sent(&state, &c, &m).await {
+                Some(e) => e,
+                None => stop_result(&state, &sid, &c.command_id).await,
+            }
+        }
+        Sent::NotRecorded(e) => {
+            super::commands_api::spawn_resolver(state.clone(), c.command_id.clone());
+            return e;
+        }
+        Sent::NotMine => return stop_result(&state, &sid, &c.command_id).await,
     };
     if response.get("error_code").is_some() {
+        settle_by_effect(&state, &c.command_id, &Value::Null, &response).await;
         return (StatusCode::BAD_GATEWAY, Json(response));
+    }
+    if response["already_ended"] == true {
+        // It ended, proven, on its own before the stop reached it: that outcome stands.
+        settle(
+            &state,
+            &c.command_id,
+            CommandState::Rejected,
+            "ALREADY_ENDED",
+            &Value::Null,
+            &response,
+        )
+        .await;
+        let _ = reconcile_attempt(&state, &sid, last.attempt_no).await;
+        return ended_before_stop();
     }
     mirror_new_events(&state, &last.executor_session_id).await;
     // The Executor claims a clean cancellation only for a verified-clean report; HQ still
@@ -2009,22 +2454,89 @@ pub async fn cancel_session(
         // The attempt may have ended on its own while the stop was under way: that outcome stands.
         if let Ok(Some(now)) = journal.get_attempt(&last.attempt_id).await {
             if is_terminal(&now) {
-                return err(
-                    StatusCode::CONFLICT,
-                    "NOT_RUNNING",
-                    "the instruction ended before the stop took effect",
-                );
+                let done = CommandState::Completed;
+                settle(
+                    &state,
+                    &c.command_id,
+                    done,
+                    "ENDED_MEANWHILE",
+                    &Value::Null,
+                    &response,
+                )
+                .await;
+                return ended_before_stop();
             }
         }
+        // The stop itself was carried out; its result is still in the Executor ledger.
+        super::commands_api::spawn_resolver(state.clone(), c.command_id.clone());
         return registry_failure(&m);
     }
-    match full_view(&state, &sid).await {
+    let stopped = written == AttemptPhase::Cancelled;
+    let (to, why) = if stopped {
+        (CommandState::Completed, "")
+    } else {
+        (CommandState::Uncertain, "STOP_NOT_VERIFIED")
+    };
+    let result = json!({"stop_verified": stopped});
+    settle(&state, &c.command_id, to, why, &result, &response).await;
+    stop_view(&state, &sid, stopped, false).await
+}
+
+fn ended_before_stop() -> ApiResult {
+    err(
+        StatusCode::CONFLICT,
+        "NOT_RUNNING",
+        "the instruction ended before the stop took effect",
+    )
+}
+
+/// The result of a stop another request sent (or sends right now): read from the attempt it was for.
+async fn stop_result(state: &AppState, sid: &str, command_id: &str) -> ApiResult {
+    let c = match joined(state, command_id).await {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+    let journal = match journal_of(state) {
+        Ok(j) => j,
+        Err(e) => return e,
+    };
+    let read = || async {
+        match journal.get_attempt(&c.attempt_id).await {
+            Ok(Some(a)) => Ok(a),
+            Ok(None) => Err(vanished("attempt")),
+            Err(m) => Err(journal_failure(m)),
+        }
+    };
+    let mut attempt = match read().await {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    if !is_terminal(&attempt) && attempt.attempt_phase() != AttemptPhase::CancelUnverified {
+        let _ = reconcile_attempt(state, sid, attempt.attempt_no).await;
+        attempt = match read().await {
+            Ok(a) => a,
+            Err(e) => return e,
+        };
+    }
+    match attempt.attempt_phase() {
+        AttemptPhase::Cancelled => stop_view(state, sid, true, true).await,
+        AttemptPhase::CancelUnverified => stop_view(state, sid, false, true).await,
+        p if p.is_ended() => ended_before_stop(),
+        _ => command_problem(&c),
+    }
+}
+
+async fn stop_view(state: &AppState, sid: &str, verified: bool, replayed: bool) -> ApiResult {
+    match full_view(state, sid).await {
         Ok(mut v) => {
             v["cancellation"] = json!({
                 "stop_requested": true,
-                "stop_verified": written == AttemptPhase::Cancelled,
-                "new_execution_blocked": written != AttemptPhase::Cancelled,
+                "stop_verified": verified,
+                "new_execution_blocked": !verified,
             });
+            if replayed {
+                v["replayed"] = json!(true);
+            }
             (StatusCode::OK, Json(v))
         }
         Err(e) => e,

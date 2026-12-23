@@ -41,8 +41,20 @@ use std::time::{Duration, Instant};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
+#[path = "../commands_api.rs"]
+mod commands_api;
 #[path = "../sessions_api.rs"]
 mod sessions_api;
+
+use agent_hq_backend::command_ledger::{
+    command_digest, input_comparable, input_digest, CommandKind, CommandOut, CommandState,
+    NewCommand,
+};
+use agent_hq_backend::session_state::NEVER_SPAWNED_CODES;
+use commands_api::{
+    command_problem, command_view, detached, find_execution, joined, send_once, settle,
+    settle_by_effect, spawn_resolver, Sent,
+};
 
 const PRINCIPAL: &str = "agent-hq-cp";
 
@@ -58,6 +70,10 @@ struct AppState {
     tokens: Arc<HashMap<String, (String, Option<u64>)>>, // principal -> (token, expiry_ms)
     journal: Option<Arc<Journal>>,
     queue_cap: usize,
+    query_timeout: Duration,
+    command_timeout: Duration,
+    /// May revoke accounts. (There are no roles yet.)
+    operator: String,
     drop_spawn_ack: bool,
     subscribers: Arc<AtomicUsize>,
     dropped_total: Arc<AtomicU64>,
@@ -80,6 +96,9 @@ struct SpawnRequest {
 #[derive(Deserialize)]
 struct InputRequest {
     data: String,
+    /// Identifies this input: the same id is never written twice (E04.06).
+    #[serde(default)]
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -101,6 +120,8 @@ struct SelectWorkspaceRequest {
 #[derive(Deserialize, Default)]
 struct CancelRequest {
     grace_ms: Option<u64>,
+    #[serde(default)]
+    idempotency_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -359,7 +380,7 @@ async fn resolve_owner(state: &AppState, session_id: &str) -> Option<String> {
         return Some(owner);
     }
     if let Some(journal) = &state.journal {
-        if let Ok(Some(intent)) = journal.get_intent_by_session(session_id).await {
+        if let Ok(Some(intent)) = journal.command_of_execution(session_id).await {
             state
                 .owners
                 .lock()
@@ -398,7 +419,25 @@ fn check_permission_header(
     Ok(())
 }
 
-async fn ipc_call(state: &AppState, mut value: Value) -> Result<Value, String> {
+/// One request to the Executor, with a deadline: an Executor that is there and does not answer must
+/// not hold anybody up. For a command, running out of time says nothing about its effect; the caller
+/// records it as uncertain and looks it up, and never sends it again.
+async fn ipc_call(state: &AppState, value: Value) -> Result<Value, String> {
+    let effectful = matches!(
+        value["type"].as_str(),
+        Some("SpawnRequest" | "CancelRequest" | "InputRequest")
+    );
+    let limit = if effectful {
+        state.command_timeout
+    } else {
+        state.query_timeout
+    };
+    tokio::time::timeout(limit, ipc_exchange(state, value))
+        .await
+        .unwrap_or_else(|_| Err(format!("executor did not answer within {limit:?}")))
+}
+
+async fn ipc_exchange(state: &AppState, mut value: Value) -> Result<Value, String> {
     if value.get("request_id").is_none() {
         value.as_object_mut().expect("ipc request object").insert(
             "request_id".to_string(),
@@ -425,7 +464,7 @@ fn ipc_error_status(response: &Value) -> (StatusCode, Json<Value>) {
         .unwrap_or("EXECUTOR_ERROR");
     let status = match code {
         "NOT_FOUND" => StatusCode::NOT_FOUND,
-        "IDEMPOTENCY_CONFLICT" => StatusCode::CONFLICT,
+        "IDEMPOTENCY_CONFLICT" | "COMMAND_VOID" | "LEDGER_CHANGED" => StatusCode::CONFLICT,
         "INVALID_REQUEST" => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_GATEWAY,
     };
@@ -518,6 +557,27 @@ async fn create_execution(
             Json(json!({"error": "idempotency_key is required"})),
         );
     }
+    // Ids of this shape are given out by the Control Plane itself.
+    if req.idempotency_key.starts_with("hq-") || req.idempotency_key.contains(':') {
+        return sessions_api::err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST_ID",
+            "idempotency_key may not start with hq- or contain a colon",
+        );
+    }
+    // Native work belongs to a session: only there are the owner of the workspace, the single
+    // active instruction and the native session checked. No caller gets around that (E04.06 N7).
+    if req.fixture_mode == "opencode"
+        || req.model.is_some()
+        || req.native_session_id.is_some()
+        || req.workdir.is_some()
+    {
+        return sessions_api::err(
+            StatusCode::FORBIDDEN,
+            "USE_SESSIONS_API",
+            "native sessions are started through POST /sessions only",
+        );
+    }
     if ![
         "echo",
         "hold",
@@ -526,7 +586,6 @@ async fn create_execution(
         "ticker",
         "ticker-fast",
         "silent",
-        "opencode",
     ]
     .contains(&req.fixture_mode.as_str())
     {
@@ -535,214 +594,250 @@ async fn create_execution(
             Json(json!({"error": "fixture_mode not allowed"})),
         );
     }
-    if via_cookie
-        && (req.fixture_mode == "opencode"
-            || req.model.is_some()
-            || req.native_session_id.is_some()
-            || req.workdir.is_some())
-    {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(
-                json!({"error": "browser callers start native sessions through POST /sessions only", "error_code": "USE_SESSIONS_API"}),
-            ),
-        );
-    }
-    if req.fixture_mode == "opencode" {
-        let prompt_ok = req
-            .prompt
-            .as_deref()
-            .map(|p| !p.trim().is_empty())
-            .unwrap_or(false);
-        if !prompt_ok {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"error": "opencode mode requires a non-empty prompt"})),
-            );
-        }
-    }
 
-    spawn_execution(&state, &principal, req).await
+    detached(start_execution(state, principal, req)).await
 }
 
-/// Shared spawn path (idempotent intent -> Executor IPC). Used by POST /executions and by the
-/// E03 session API; there is no second route to the Executor.
-async fn spawn_execution(
-    state: &AppState,
-    principal: &str,
+fn no_journal() -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({"error": "journal unavailable", "error_code": "JOURNAL_UNAVAILABLE"})),
+    )
+}
+
+/// POST /executions: store the command, send it once, answer. A repeated request gets the recorded
+/// execution; it is never dispatched again.
+async fn start_execution(
+    state: AppState,
+    principal: String,
     req: SpawnRequest,
 ) -> (StatusCode, Json<Value>) {
-    let principal = principal.to_string();
-    let seq = request_id(&state.counter);
-    // Random, not pid + counter: both repeat when the Control Plane restarts in a container, and a
-    // repeated id would let one attempt's process answer for another attempt (R2B F3).
-    let session_id = format!("exec-{}", random_hex(12));
-    let mut payload = Map::new();
-    payload.insert(
-        "fixture_mode".to_string(),
-        Value::String(req.fixture_mode.clone()),
-    );
-    if let Some(prompt) = &req.prompt {
-        payload.insert("prompt".to_string(), json!(prompt));
-    }
-    if let Some(model) = &req.model {
-        payload.insert("model".to_string(), json!(model));
-    }
-    if let Some(native_session_id) = &req.native_session_id {
-        payload.insert("native_session_id".to_string(), json!(native_session_id));
-    }
-    if let Some(workdir) = &req.workdir {
-        payload.insert("workdir".to_string(), json!(workdir));
-    }
-    let payload_value = Value::Object(payload.clone());
-    let hash = payload_hash(&serde_json::to_string(&payload_value).unwrap_or_default());
-    let current_rev = 1i64;
-
-    // Durable intent BEFORE dispatch (mandate §5.1). Replay with the
-    // same key+hash returns the recorded session without dispatching;
-    // same key with a different hash is a conflict. The Executor
-    // ledger independently enforces the same rule at dispatch.
-    if let Some(journal) = &state.journal {
-        match journal.get_intent(&req.idempotency_key).await {
-            Ok(Some(existing)) => {
-                if existing.principal != principal {
-                    return (
-                        StatusCode::FORBIDDEN,
-                        Json(
-                            json!({"error": "command owned by another principal", "error_code": "FORBIDDEN"}),
-                        ),
-                    );
-                }
-                if existing.payload_hash != hash {
-                    return (
-                        StatusCode::CONFLICT,
-                        Json(
-                            json!({"error": "idempotency key already used with a different payload", "error_code": "IDEMPOTENCY_CONFLICT"}),
-                        ),
-                    );
-                }
-                if !existing.session_id.is_empty() {
-                    // Reconcile by query; never redispatch.
-                    let query = json!({
-                        "protocol_version": 1,
-                        "type": "QueryState",
-                        "session_id": existing.session_id,
-                        "payload": {},
-                    });
-                    return match ipc_call(&state, query).await {
-                        Ok(response) => {
-                            let mut out = response.clone();
-                            if let Some(obj) = out.as_object_mut() {
-                                obj.insert("replayed".to_string(), json!(true));
-                                obj.insert("command_id".to_string(), json!(req.idempotency_key));
-                                obj.insert(
-                                    "permission_revision".to_string(),
-                                    json!(existing.permission_revision),
-                                );
-                            }
-                            (StatusCode::OK, Json(out))
-                        }
-                        Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
-                    };
-                }
-                // Intent exists but no session recorded yet (crash window):
-                // fall through to dispatch; Executor ledger dedupes.
+    let Some(journal) = state.journal.clone() else {
+        return no_journal();
+    };
+    let payload = spawn_payload(&req);
+    let hash = payload_hash(&payload.to_string());
+    let command = NewCommand {
+        command_id: &req.idempotency_key,
+        kind: CommandKind::ExecutionStart,
+        principal: &principal,
+        request_id: "",
+        hq_session_id: "",
+        attempt_id: "",
+        workspace_id: "",
+        target: "",
+        seq: 1,
+        digest: &hash,
+    };
+    let c = match journal.put_command(&command).await {
+        Ok(Ok(new)) => new,
+        Ok(Err(earlier)) => {
+            if let Err(e) = same_command(&earlier, &command) {
+                return e;
             }
-            Ok(None) => {
-                if let Err(message) = journal
-                    .put_intent(
-                        &req.idempotency_key,
-                        &principal,
-                        "",
-                        &hash,
-                        "REQUESTED",
-                        current_rev,
-                    )
-                    .await
-                {
-                    eprintln!("[agent-hq-server] journal put_intent failed: {message}");
-                    return (
-                        StatusCode::BAD_GATEWAY,
-                        Json(json!({"error": format!("journal unavailable: {message}")})),
-                    );
-                }
-            }
-            Err(message) => {
-                return (
-                    StatusCode::BAD_GATEWAY,
-                    Json(json!({"error": format!("journal unavailable: {message}")})),
-                );
-            }
+            earlier
+        }
+        Err(e) => return sessions_api::registry_failure(&e),
+    };
+    if c.command_state() == CommandState::Accepted {
+        let (status, Json(body)) = send_spawn(&state, &principal, &c.command_id, payload).await;
+        match body["error_code"].as_str() {
+            Some("COMMAND_ALREADY_SENT") => {}
+            Some("NOT_SENT") => return (status, Json(body["cause"].clone())),
+            _ => return (status, Json(body)),
         }
     }
-
-    let request = json!({
+    let c = match find_execution(&state, &c.command_id).await {
+        Ok(c) => c,
+        Err(e) => return e,
+    };
+    if c.session_id.is_empty() {
+        return command_problem(&c);
+    }
+    remember_execution(&state, &c.session_id, &c.command_id, &principal);
+    let query = json!({
         "protocol_version": 1,
-        "type": "SpawnRequest",
-        "request_id": seq,
-        "idempotency_key": req.idempotency_key,
-        "session_id": session_id,
-        "workspace_id": "poc01-workspace",
-        "execution_generation": 1,
-        "deadline_ms": 0,
-        "payload": payload_value,
+        "type": "QueryState",
+        "session_id": c.session_id,
+        "payload": {"idempotency_key": c.command_id},
     });
-    match ipc_call(&state, request).await {
-        Ok(response) => {
-            if response.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                let recorded_session = response
-                    .get("session_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(&session_id)
-                    .to_string();
-                state
-                    .registry
-                    .lock()
-                    .expect("registry mutex poisoned")
-                    .insert(recorded_session.clone(), req.idempotency_key.clone());
-                state
-                    .owners
-                    .lock()
-                    .expect("owners mutex poisoned")
-                    .insert(recorded_session.clone(), principal.clone());
-                state
-                    .revisions
-                    .lock()
-                    .expect("revisions mutex poisoned")
-                    .entry(recorded_session.clone())
-                    .or_insert(current_rev);
-                if let Some(journal) = &state.journal {
-                    let _ = journal
-                        .update_intent(&req.idempotency_key, "EXECUTING", &recorded_session)
-                        .await;
-                }
-                mirror_new_events(&state, &recorded_session).await;
-                if state.drop_spawn_ack {
-                    // Deterministic lost-ACK injection (T09): the
-                    // dispatch already happened durably; the client
-                    // must reconcile by command_id, never resend.
-                    return (
-                        StatusCode::BAD_GATEWAY,
-                        Json(
-                            json!({"error": "simulated lost acknowledgement", "error_code": "ACK_LOST"}),
-                        ),
-                    );
-                }
-                let mut out = response.clone();
-                if let Some(obj) = out.as_object_mut() {
-                    obj.insert(
-                        "permission_revision".to_string(),
-                        json!(current_revision(&state, &recorded_session)),
-                    );
-                    obj.insert("command_id".to_string(), json!(req.idempotency_key));
-                }
-                (StatusCode::CREATED, Json(out))
-            } else {
-                ipc_error_status(&response)
-            }
+    match ipc_call(&state, query).await {
+        Ok(mut out) => {
+            out["replayed"] = json!(true);
+            out["command_id"] = json!(c.command_id);
+            out["permission_revision"] = json!(c.permission_revision);
+            (StatusCode::OK, Json(out))
         }
         Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
     }
+}
+
+/// An id stands for one command of one owner with one content.
+fn same_command(
+    earlier: &CommandOut,
+    now: &NewCommand<'_>,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    if earlier.principal != now.principal {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({"error": "command owned by another principal", "error_code": "FORBIDDEN"})),
+        ));
+    }
+    let input = now.kind == CommandKind::ExecutionInput;
+    if input
+        && earlier.command_type == now.kind.as_str()
+        && !input_comparable(&earlier.payload_hash)
+    {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "this input was given before the server restarted; it is not repeated, and whether it is the same cannot be checked any more",
+                "error_code": "INPUT_NOT_COMPARABLE",
+                "command": command_view(earlier),
+            })),
+        ));
+    }
+    if earlier.payload_hash != now.digest || earlier.command_type != now.kind.as_str() {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(
+                json!({"error": "idempotency key already used with a different payload", "error_code": "IDEMPOTENCY_CONFLICT"}),
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn spawn_payload(req: &SpawnRequest) -> Value {
+    let mut payload = Map::new();
+    payload.insert("fixture_mode".to_string(), json!(req.fixture_mode));
+    for (name, value) in [
+        ("prompt", &req.prompt),
+        ("model", &req.model),
+        ("native_session_id", &req.native_session_id),
+        ("workdir", &req.workdir),
+    ] {
+        if let Some(value) = value {
+            payload.insert(name.to_string(), json!(value));
+        }
+    }
+    Value::Object(payload)
+}
+
+fn remember_execution(state: &AppState, execution: &str, command_id: &str, principal: &str) {
+    let put = |map: &Mutex<HashMap<String, String>>, value: &str| {
+        map.lock()
+            .expect("execution map mutex poisoned")
+            .insert(execution.to_string(), value.to_string());
+    };
+    put(&state.registry, command_id);
+    put(&state.owners, principal);
+    state
+        .revisions
+        .lock()
+        .expect("revisions mutex poisoned")
+        .entry(execution.to_string())
+        .or_insert(1);
+}
+
+/// Send the stored command that starts an execution. Used by POST /executions and by the session
+/// API; there is no second route to the Executor.
+///
+/// `EXECUTOR_UNREACHABLE` / `NOT_SENT`: certainly not sent by this call. `COMMAND_ALREADY_SENT`:
+/// another call has it. `COMMAND_UNCERTAIN`: sent, no usable answer.
+async fn send_spawn(
+    state: &AppState,
+    principal: &str,
+    command_id: &str,
+    payload: Value,
+) -> (StatusCode, Json<Value>) {
+    let refuse = |status: StatusCode, code: &str, message: &str| {
+        (
+            status,
+            Json(json!({"error": message, "error_code": code, "command_id": command_id})),
+        )
+    };
+    let Some(journal) = state.journal.clone() else {
+        return no_journal();
+    };
+    let message = json!({
+        "type": "SpawnRequest",
+        // Random, not pid + counter: both repeat when the Control Plane restarts in a container,
+        // and a repeated id would let one attempt's process answer for another attempt (R2B F3).
+        "session_id": format!("exec-{}", random_hex(12)),
+        "workspace_id": "poc01-workspace",
+        "execution_generation": 1,
+        "deadline_ms": 0,
+        "payload": payload,
+    });
+    let response = match send_once(state, command_id, message).await {
+        Sent::Answered(r) => r,
+        Sent::NoAnswer(m) => {
+            let (to, why) = (CommandState::Uncertain, "NO_ANSWER");
+            settle(state, command_id, to, why, &Value::Null, &Value::Null).await;
+            return refuse(StatusCode::BAD_GATEWAY, "COMMAND_UNCERTAIN", &m);
+        }
+        Sent::NotMine => {
+            return refuse(
+                StatusCode::CONFLICT,
+                "COMMAND_ALREADY_SENT",
+                "this command was already sent",
+            )
+        }
+        Sent::Unreachable(m) => return refuse(StatusCode::BAD_GATEWAY, "EXECUTOR_UNREACHABLE", &m),
+        Sent::NotRecorded((status, Json(cause))) => {
+            return (
+                status,
+                Json(json!({"error_code": "NOT_SENT", "cause": cause})),
+            )
+        }
+    };
+    let code = response["error_code"].as_str().unwrap_or("");
+    if response["ok"] != true {
+        let to = if NEVER_SPAWNED_CODES.contains(&code) {
+            CommandState::Rejected
+        } else {
+            CommandState::Uncertain
+        };
+        settle(state, command_id, to, code, &Value::Null, &response).await;
+        return ipc_error_status(&response);
+    }
+    let execution = response["session_id"].as_str().unwrap_or("").to_string();
+    if execution.is_empty() {
+        let (to, why) = (CommandState::Uncertain, "NO_EXECUTION_NAMED");
+        settle(state, command_id, to, why, &Value::Null, &response).await;
+        return (StatusCode::CREATED, Json(response));
+    }
+    remember_execution(state, &execution, command_id, principal);
+    let instance = response["executor_instance_id"].as_str().unwrap_or("");
+    if let Err(e) = journal
+        .command_settle(
+            command_id,
+            CommandState::Applied,
+            "",
+            &Value::Null,
+            instance,
+            &execution,
+        )
+        .await
+    {
+        // The process runs and the Executor ledger names it: it is found again by the command id.
+        eprintln!("[agent-hq-server] acknowledgement of {command_id} not stored: {e}");
+    }
+    mirror_new_events(state, &execution).await;
+    if state.drop_spawn_ack {
+        // Deterministic lost-ACK injection (T09): the dispatch already happened durably; the
+        // client must reconcile by command_id, never resend.
+        return refuse(
+            StatusCode::BAD_GATEWAY,
+            "ACK_LOST",
+            "simulated lost acknowledgement",
+        );
+    }
+    let mut out = response;
+    out["permission_revision"] = json!(current_revision(state, &execution));
+    out["command_id"] = json!(command_id);
+    (StatusCode::CREATED, Json(out))
 }
 
 async fn authorize_session(
@@ -766,7 +861,8 @@ async fn authorize_session(
     match owner {
         Some(owner) if owner == principal => Ok(principal),
         Some(_) => {
-            if can_read(state, &principal, session_id) {
+            // A grant is for reading: it never lets anybody command somebody else's execution.
+            if !mutating && can_read(state, &principal, session_id) {
                 Ok(principal)
             } else {
                 Err((
@@ -779,6 +875,25 @@ async fn authorize_session(
             StatusCode::NOT_FOUND,
             json!({"error": "unknown session", "error_code": "NOT_FOUND"}),
         )),
+    }
+}
+
+/// The command that started a plain execution ends with it. (That of a session attempt is settled
+/// with the attempt.)
+async fn follow_execution(state: &AppState, session_id: &str, response: &Value) {
+    let Some(journal) = &state.journal else {
+        return;
+    };
+    let phase = response["phase"].as_str().unwrap_or("");
+    let to = match phase {
+        "COMPLETED" | "CANCELLED" => CommandState::Completed,
+        "FAILED" => CommandState::Failed,
+        _ => return,
+    };
+    if let Ok(Some(c)) = journal.command_of_execution(session_id).await {
+        if !c.is_session_command() && !c.command_state().is_final() {
+            settle(state, &c.command_id, to, phase, &Value::Null, response).await;
+        }
     }
 }
 
@@ -802,22 +917,7 @@ async fn query_execution(
                 ipc_error_status(&response)
             } else {
                 mirror_new_events(&state, &session_id).await;
-                if let Some(journal) = &state.journal {
-                    if let Ok(Some(intent)) = journal.get_intent_by_session(&session_id).await {
-                        let phase = response
-                            .get("phase")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("EXECUTING")
-                            .to_string();
-                        if ["COMPLETED", "FAILED", "CANCELLED"].contains(&phase.as_str())
-                            && intent.state != phase
-                        {
-                            let _ = journal
-                                .update_intent(&intent.command_id, &phase, &session_id)
-                                .await;
-                        }
-                    }
-                }
+                follow_execution(&state, &session_id, &response).await;
                 let mut out = response.clone();
                 if let Some(obj) = out.as_object_mut() {
                     obj.insert(
@@ -853,7 +953,7 @@ async fn query_by_command(
             Json(json!({"error": "journal unavailable", "error_code": "JOURNAL_UNAVAILABLE"})),
         );
     };
-    let intent = match journal.get_intent(&command_id).await {
+    let intent = match journal.command(&command_id).await {
         Ok(Some(intent)) => intent,
         Ok(None) => {
             return (
@@ -861,7 +961,7 @@ async fn query_by_command(
                 Json(json!({"error": "unknown command_id", "error_code": "NOT_FOUND"})),
             )
         }
-        Err(message) => return (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
+        Err(e) => return sessions_api::journal_failure(e),
     };
     if intent.principal != principal {
         return (
@@ -877,6 +977,7 @@ async fn query_by_command(
                 "command_id": command_id,
                 "state": "UNKNOWN",
                 "journal_state": intent.state,
+                "command": command_view(&intent),
                 "permission_revision": intent.permission_revision,
             })),
         );
@@ -898,12 +999,14 @@ async fn query_by_command(
                         "state": "UNKNOWN",
                         "session_id": intent.session_id,
                         "executor_error": response.get("error_code"),
+                        "command": command_view(&intent),
                     })),
                 )
             } else {
                 let mut out = response.clone();
                 if let Some(obj) = out.as_object_mut() {
                     obj.insert("command_id".to_string(), json!(command_id));
+                    obj.insert("command".to_string(), command_view(&intent));
                 }
                 (StatusCode::OK, Json(out))
             }
@@ -918,34 +1021,18 @@ async fn cancel_execution(
     Path(session_id): Path<String>,
     body: Option<Json<CancelRequest>>,
 ) -> (StatusCode, Json<Value>) {
-    if let Err(e) = authorize_session(&state, &headers, &session_id, true).await {
-        return auth_error(e);
-    }
-    let grace_ms = body.and_then(|Json(b)| b.grace_ms).unwrap_or(2000);
-    let request = json!({
-        "protocol_version": 1,
-        "type": "CancelRequest",
-        "session_id": session_id,
-        "payload": {"grace_ms": grace_ms},
-    });
-    match ipc_call(&state, request).await {
-        Ok(response) => {
-            if response.get("error_code").is_some() {
-                ipc_error_status(&response)
-            } else {
-                mirror_new_events(&state, &session_id).await;
-                if let Some(journal) = &state.journal {
-                    if let Ok(Some(intent)) = journal.get_intent_by_session(&session_id).await {
-                        let _ = journal
-                            .update_intent(&intent.command_id, "CANCELLED", &session_id)
-                            .await;
-                    }
-                }
-                (StatusCode::OK, Json(response))
-            }
-        }
-        Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
-    }
+    let principal = match authorize_session(&state, &headers, &session_id, true).await {
+        Ok(p) => p,
+        Err(e) => return auth_error(e),
+    };
+    let req = body.map(|Json(b)| b).unwrap_or_default();
+    let payload = json!({"grace_ms": req.grace_ms.unwrap_or(2000)});
+    let kind = CommandKind::ExecutionStop;
+    let key = req.idempotency_key;
+    detached(execution_command(
+        state, principal, session_id, kind, payload, key,
+    ))
+    .await
 }
 
 async fn input_execution(
@@ -954,30 +1041,132 @@ async fn input_execution(
     Path(session_id): Path<String>,
     Json(req): Json<InputRequest>,
 ) -> (StatusCode, Json<Value>) {
-    if let Err(e) = authorize_session(&state, &headers, &session_id, true).await {
-        return auth_error(e);
-    }
+    let principal = match authorize_session(&state, &headers, &session_id, true).await {
+        Ok(p) => p,
+        Err(e) => return auth_error(e),
+    };
     if req.data.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": "data is required"})),
         );
     }
-    let request = json!({
-        "protocol_version": 1,
-        "type": "InputRequest",
-        "session_id": session_id,
-        "payload": {"data": req.data},
-    });
-    match ipc_call(&state, request).await {
-        Ok(response) => {
-            if response.get("error_code").is_some() {
-                ipc_error_status(&response)
-            } else {
-                (StatusCode::OK, Json(response))
-            }
+    let payload = json!({"data": req.data});
+    let kind = CommandKind::ExecutionInput;
+    let key = req.idempotency_key;
+    detached(execution_command(
+        state, principal, session_id, kind, payload, key,
+    ))
+    .await
+}
+
+/// Input to, or stop of, an execution of the E02 routes, through the command ledger.
+async fn execution_command(
+    state: AppState,
+    principal: String,
+    execution: String,
+    kind: CommandKind,
+    payload: Value,
+    key: Option<String>,
+) -> (StatusCode, Json<Value>) {
+    let Some(journal) = state.journal.clone() else {
+        return no_journal();
+    };
+    match journal.command_of_execution(&execution).await {
+        // Otherwise this would be a way around the session's own rules for decisions and stops.
+        Ok(Some(c)) if c.is_session_command() => {
+            return sessions_api::err(
+                StatusCode::CONFLICT,
+                "USE_SESSIONS_API",
+                "this execution belongs to a session; use /sessions/{id}",
+            )
         }
-        Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
+        Ok(_) => {}
+        Err(e) => return sessions_api::journal_failure(e),
+    }
+    // Without a stated key every request is a command of its own.
+    let key = key.unwrap_or_else(|| random_hex(12));
+    if !sessions_api::valid_request_id(&key) {
+        return sessions_api::err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST_ID",
+            "idempotency_key must be 8-64 chars [A-Za-z0-9_-]",
+        );
+    }
+    let id = format!("{}:{execution}:{key}", kind.as_str());
+    let digest = if kind == CommandKind::ExecutionInput {
+        input_digest(&execution, payload["data"].as_str().unwrap_or(""))
+    } else {
+        command_digest(kind, &[&execution, &payload.to_string()])
+    };
+    let command = NewCommand {
+        command_id: &id,
+        kind,
+        principal: &principal,
+        request_id: &key,
+        hq_session_id: "",
+        attempt_id: "",
+        workspace_id: "",
+        target: &execution,
+        seq: 1,
+        digest: &digest,
+    };
+    let unsent = match journal.put_command(&command).await {
+        Ok(Ok(_)) => true,
+        Ok(Err(earlier)) => {
+            if let Err(e) = same_command(&earlier, &command) {
+                return e;
+            }
+            earlier.command_state() == CommandState::Accepted
+        }
+        Err(e) => return sessions_api::registry_failure(&e),
+    };
+    let message = json!({
+        "type": if kind == CommandKind::ExecutionStop { "CancelRequest" } else { "InputRequest" },
+        "session_id": execution,
+        "payload": payload,
+    });
+    let sent = if unsent {
+        send_once(&state, &id, message).await
+    } else {
+        Sent::NotMine // sent before: look it up, whether or not an Executor can be reached now
+    };
+    match sent {
+        Sent::Answered(response) => {
+            let ended = response["already_ended"] == true;
+            settle_by_effect(&state, &id, &Value::Null, &response).await;
+            if response.get("error_code").is_some() {
+                return ipc_error_status(&response);
+            }
+            if kind == CommandKind::ExecutionStop && !ended {
+                mirror_new_events(&state, &execution).await;
+            }
+            follow_execution(&state, &execution, &response).await;
+            (StatusCode::OK, Json(response))
+        }
+        Sent::NoAnswer(m) => {
+            let (to, why) = (CommandState::Uncertain, "NO_ANSWER");
+            settle(&state, &id, to, why, &Value::Null, &Value::Null).await;
+            spawn_resolver(state.clone(), id);
+            sessions_api::err(StatusCode::BAD_GATEWAY, "COMMAND_UNCERTAIN", &m)
+        }
+        Sent::Unreachable(m) => match journal.command(&id).await {
+            // The same request arrived twice at once and the other one sent it.
+            Ok(Some(c)) if c.command_state() != CommandState::Accepted => command_problem(&c),
+            _ => sessions_api::err(StatusCode::BAD_GATEWAY, "EXECUTOR_UNREACHABLE", &m),
+        },
+        Sent::NotRecorded(e) => {
+            spawn_resolver(state.clone(), id);
+            e
+        }
+        Sent::NotMine => match joined(&state, &id).await {
+            Ok(c) if c.command_state() == CommandState::Completed => (
+                StatusCode::OK,
+                Json(json!({"ok": true, "replayed": true, "command": command_view(&c)})),
+            ),
+            Ok(c) => command_problem(&c),
+            Err(e) => e,
+        },
     }
 }
 
@@ -1312,11 +1501,19 @@ async fn agent_profile_handler(
     }
 }
 
+/// Revoke an account: one's own, or as the operator.
 async fn admin_revoke(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<RevokeRequest>,
-) -> Json<Value> {
-    // POC admin endpoint (loopback disposable boundary only).
+) -> (StatusCode, Json<Value>) {
+    let caller = match authenticate_caller(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return auth_error(e),
+    };
+    if caller != req.principal && (state.operator.is_empty() || caller != state.operator) {
+        return forbidden("only the operator revokes another account");
+    }
     state
         .revoked
         .lock()
@@ -1337,10 +1534,48 @@ async fn admin_revoke(
     if let Some(journal) = &state.journal {
         let _ = journal.revoke_principal(&req.principal, 2).await;
     }
-    Json(json!({"revoked": req.principal, "sessions_bumped": bumped_sessions}))
+    (
+        StatusCode::OK,
+        Json(json!({"revoked": req.principal, "sessions_bumped": bumped_sessions})),
+    )
 }
 
-async fn admin_grant(State(state): State<AppState>, Json(req): Json<GrantRequest>) -> Json<Value> {
+/// Who is asking for a change: logged in, not revoked, and (with a cookie) from our own pages.
+async fn authenticate_caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<String, (StatusCode, Value)> {
+    let (principal, via_cookie) = authenticate_request(state, headers).await?;
+    require_csrf(headers, via_cookie)?;
+    if is_revoked(state, &principal) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            json!({"error": "principal revoked", "error_code": "REVOKED"}),
+        ));
+    }
+    Ok(principal)
+}
+
+fn forbidden(message: &str) -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({"error": message, "error_code": "FORBIDDEN"})),
+    )
+}
+
+/// Let somebody read an execution: only its owner can.
+async fn admin_grant(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<GrantRequest>,
+) -> (StatusCode, Json<Value>) {
+    let caller = match authenticate_caller(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return auth_error(e),
+    };
+    if resolve_owner(&state, &req.session_id).await != Some(caller) {
+        return forbidden("only the owner of an execution can grant access to it");
+    }
     state
         .grants
         .lock()
@@ -1348,7 +1583,10 @@ async fn admin_grant(State(state): State<AppState>, Json(req): Json<GrantRequest
         .entry(req.session_id.clone())
         .or_default()
         .insert(req.principal.clone());
-    Json(json!({"granted": req.principal, "session_id": req.session_id}))
+    (
+        StatusCode::OK,
+        Json(json!({"granted": req.principal, "session_id": req.session_id})),
+    )
 }
 
 async fn executor_query(state: &AppState, session_id: &str) -> Result<Value, String> {
@@ -1854,7 +2092,15 @@ async fn main() {
     let queue_cap: usize = env_any(&["AHQ_QUEUE_CAP", "POC07_QUEUE_CAP"])
         .and_then(|v| v.parse().ok())
         .unwrap_or(64);
+    let limit = |name: &str, fallback: u64| {
+        let ms = env_any(&[name]).and_then(|v| v.parse::<u64>().ok());
+        Duration::from_millis(ms.unwrap_or(fallback).clamp(500, 300_000))
+    };
     let state = AppState {
+        query_timeout: limit("AHQ_EXECUTOR_QUERY_TIMEOUT_MS", 15_000),
+        // A stop may take its grace period and a clean-up.
+        command_timeout: limit("AHQ_EXECUTOR_COMMAND_TIMEOUT_MS", 60_000),
+        operator: env_any(&["AHQ_INITIAL_OWNER_PRINCIPAL"]).unwrap_or_default(),
         socket_path,
         counter: Arc::new(AtomicU64::new(1)),
         registry: Arc::new(Mutex::new(HashMap::new())),
@@ -1875,6 +2121,7 @@ async fn main() {
         login_attempts: Arc::new(Mutex::new(HashMap::new())),
     };
     sessions_api::reconcile_open_attempts_on_start(&state).await;
+    commands_api::resolve_open_commands_on_start(&state).await;
     let app = Router::new()
         .route("/healthz", get(healthz))
         .route("/executions", post(create_execution))
@@ -1899,6 +2146,7 @@ async fn main() {
             get(sessions_api::list_sessions).post(sessions_api::create_session),
         )
         .route("/sessions/{id}", get(sessions_api::get_session))
+        .route("/sessions/{id}/commands", get(sessions_api::list_commands))
         .route("/sessions/{id}/messages", post(sessions_api::post_message))
         .route("/sessions/{id}/cancel", post(sessions_api::cancel_session))
         .route(

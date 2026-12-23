@@ -37,6 +37,9 @@ pub enum RecordState {
     Unknown,
     Tombstone,
     Purged,
+    /// E04.06: the Control Plane closed this id before any command used it. Nothing ran for it and
+    /// nothing ever will: a late command with this id is refused.
+    Voided,
 }
 
 impl RecordState {
@@ -50,6 +53,7 @@ impl RecordState {
             RecordState::Unknown => "UNKNOWN",
             RecordState::Tombstone => "TOMBSTONE",
             RecordState::Purged => "PURGED",
+            RecordState::Voided => "VOIDED",
         }
     }
 
@@ -63,6 +67,7 @@ impl RecordState {
             "UNKNOWN" => RecordState::Unknown,
             "TOMBSTONE" => RecordState::Tombstone,
             "PURGED" => RecordState::Purged,
+            "VOIDED" => RecordState::Voided,
             _ => return None,
         })
     }
@@ -111,11 +116,21 @@ pub enum DispatchOutcome {
 /// else fails closed.
 pub struct Ledger {
     path: PathBuf,
+    length_path: PathBuf,
     epoch: u64,
     pub rollback_detected: bool,
     records: HashMap<(String, String), LedgerRecord>,
     retention_ms: u64,
     tombstone_ms: u64,
+    /// E04.06: which ledger this is. Drawn once, kept in the file.
+    ledger_id: String,
+    /// Valid lines in the file. Only grows, so a smaller number means an older copy was put back.
+    entries: u64,
+    /// `marks[n - 1]` sums up the first `n` lines, in order. Two copies of one ledger that went
+    /// different ways have the same identity and different marks.
+    marks: Vec<String>,
+    /// Newest `created_ms` among purged records: about anything older, absence says nothing.
+    purged_until_ms: u64,
     // Held for the whole Executor lifetime. std File opens are
     // O_CLOEXEC on Unix, so spawned workloads never inherit this fd
     // (and with it a share of the lock). The kernel releases the lock
@@ -422,6 +437,46 @@ fn write_epoch_file(path: &Path, epoch: u64) {
     }
 }
 
+/// How many lines the ledger had, kept outside it: an older copy that is put back is then shorter
+/// than it was, even when nothing happened between that copy and the last command (E04.06).
+fn length_path(external_epoch_path: &Path) -> PathBuf {
+    external_epoch_path.with_extension("entries")
+}
+
+/// Fixed width, in place: a torn write cannot leave a shorter file, and no directory changes.
+fn write_length(path: &Path, entries: u64) -> Result<(), String> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(|err| format!("open ledger length: {err}"))?;
+    file.write_all(format!("{entries:020}\n").as_bytes())
+        .and_then(|()| file.sync_data())
+        .map_err(|err| format!("write ledger length: {err}"))
+}
+
+/// Store the epoch after `epoch`. Without that being certain the ledger is not opened.
+fn next_epoch(path: &Path, epoch: u64) -> Result<u64, String> {
+    write_epoch_file(path, epoch + 1);
+    if read_epoch_file(path) != Some(epoch + 1) {
+        return Err("the new ledger epoch could not be stored".into());
+    }
+    Ok(epoch + 1)
+}
+
+fn next_mark(marks: &[String], line: &str) -> String {
+    let before = marks.last().map_or("", String::as_str);
+    fnv1a_hex(format!("{before}\n{line}").as_bytes())
+}
+
+fn new_ledger_id() -> std::io::Result<String> {
+    let mut buf = [0u8; 16];
+    File::open("/dev/urandom")?.read_exact(&mut buf)?;
+    let hex: String = buf.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("led-{hex}"))
+}
+
 fn fsync_dir(path: &Path) {
     if let Some(parent) = path.parent() {
         if let Ok(dir) = File::open(parent) {
@@ -443,9 +498,13 @@ impl Ledger {
         // ledger fails startup here; there is no fallback path.
         let (lock_file, lock_ancestry, lock_dev, lock_ino) = acquire_single_writer_lock(path)?;
         let external_epoch = read_epoch_file(external_epoch_path);
+        let length_path = length_path(external_epoch_path);
+        let known_length = read_epoch_file(&length_path);
         let mut epoch: u64;
         let mut rollback_detected = false;
         let mut records: HashMap<(String, String), LedgerRecord> = HashMap::new();
+        let (mut ledger_id, mut entries, mut purged_until_ms) = (String::new(), 0u64, 0u64);
+        let mut marks: Vec<String> = Vec::new();
 
         if path.exists() {
             let mut content = String::new();
@@ -466,12 +525,27 @@ impl Ledger {
                 }
                 match verify_line(line) {
                     Ok(value) => {
-                        if index == 0 {
+                        if value["kind"] == "identity" {
+                            ledger_id = value["ledger_id"].as_str().unwrap_or("").to_string();
+                        } else if index == 0 {
                             header_epoch = value.get("epoch").and_then(|v| v.as_u64());
-                        } else {
-                            Self::apply(&mut records, &value);
+                        } else if let Some(old) = Self::apply(&mut records, &value) {
+                            purged_until_ms = purged_until_ms.max(old.created_ms);
                         }
+                        entries += 1;
+                        marks.push(next_mark(&marks, line));
                         good_bytes += raw_line.len();
+                        if is_last && !ends_with_newline {
+                            // Only the newline is missing. Without it the next record would be
+                            // written onto this line, and the ledger could not be read again.
+                            let mut file = OpenOptions::new()
+                                .append(true)
+                                .open(path)
+                                .map_err(|err| format!("open ledger tail: {err}"))?;
+                            file.write_all(b"\n")
+                                .and_then(|()| file.sync_all())
+                                .map_err(|err| format!("complete ledger tail: {err}"))?;
+                        }
                     }
                     Err(message) => {
                         if is_last && !ends_with_newline {
@@ -502,8 +576,18 @@ impl Ledger {
                 }
                 _ => {}
             }
+            if known_length.is_some_and(|known| entries < known) {
+                // An older copy. From here on it is another ledger than the one commands were sent to.
+                rollback_detected = true;
+                epoch = next_epoch(external_epoch_path, epoch)?;
+            }
         } else {
             epoch = external_epoch.unwrap_or(1);
+            if known_length.is_some() {
+                // There was a ledger and it is gone. Should a copy of it come back, it must not pass
+                // for the ledger that commands were sent to.
+                epoch = next_epoch(external_epoch_path, epoch)?;
+            }
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)
                     .map_err(|err| format!("create ledger dir: {err}"))?;
@@ -523,14 +607,21 @@ impl Ledger {
                 .map_err(|err| format!("write ledger header: {err}"))?;
             file.sync_all()
                 .map_err(|err| format!("sync ledger header: {err}"))?;
+            entries = 1;
+            marks.push(next_mark(&marks, &header));
             fsync_dir(path);
             if read_epoch_file(external_epoch_path).is_none() {
                 write_epoch_file(external_epoch_path, epoch);
             }
         }
 
-        Ok(Self {
+        let mut ledger = Self {
             path: path.to_path_buf(),
+            length_path,
+            ledger_id,
+            entries,
+            marks,
+            purged_until_ms,
             epoch,
             rollback_detected,
             records,
@@ -540,7 +631,57 @@ impl Ledger {
             lock_ancestry,
             lock_dev,
             lock_ino,
+        };
+        if ledger.ledger_id.is_empty() {
+            // A new ledger, or one from before E04.06.
+            let id = new_ledger_id().map_err(|err| format!("ledger identity: {err}"))?;
+            let mut obj = Map::new();
+            obj.insert("kind".into(), json!("identity"));
+            obj.insert("ledger_id".into(), json!(id));
+            ledger.append(obj)?;
+            ledger.ledger_id = id;
+        } else if known_length != Some(ledger.entries) {
+            write_length(&ledger.length_path, ledger.entries)?;
+        }
+        Ok(ledger)
+    }
+
+    /// Names this ledger including its rollback epoch. A command is bound to it before it is sent.
+    pub fn reference(&self) -> String {
+        format!("{}/{}", self.ledger_id, self.epoch)
+    }
+
+    /// What the Control Plane needs to judge whether "no record" is proof (E04.06).
+    pub fn facts(&self) -> Value {
+        json!({
+            "ref": self.reference(),
+            "entries": self.entries,
+            "head": self.marks.last(),
+            "purged_until_ms": self.purged_until_ms,
+            "rollback_detected": self.rollback_detected,
         })
+    }
+
+    /// Whether this ledger still starts with exactly what it held when `entries` / `head` were read.
+    /// An older copy that was put back does not, however much it has grown since.
+    pub fn continues(&self, entries: u64, head: &str) -> bool {
+        let at = usize::try_from(entries).ok().and_then(|n| n.checked_sub(1));
+        at.and_then(|i| self.marks.get(i))
+            .is_some_and(|m| m == head)
+    }
+
+    /// Close a command id if nothing has used it: afterwards it can never run. Returns the record
+    /// that holds the id now, whatever it is.
+    pub fn void_if_absent(&mut self, principal: &str, id: &str) -> Result<LedgerRecord, String> {
+        self.prune_expired();
+        let slot = (principal.to_string(), id.to_string());
+        if !self.records.contains_key(&slot) {
+            let mut line = Self::event("voided", principal, id, vec![]);
+            self.append(line.clone())?;
+            line.insert("ts_ms".into(), json!(now_ms()));
+            Self::apply(&mut self.records, &Value::Object(line));
+        }
+        Ok(self.records[&slot].clone())
     }
 
     pub fn epoch(&self) -> u64 {
@@ -569,23 +710,31 @@ impl Ledger {
         Ok(())
     }
 
-    fn apply(records: &mut HashMap<(String, String), LedgerRecord>, value: &Value) {
+    /// Replay one line. Returns the record a `purged` line removed.
+    fn apply(
+        records: &mut HashMap<(String, String), LedgerRecord>,
+        value: &Value,
+    ) -> Option<LedgerRecord> {
         let get_str = |key: &str| value.get(key).and_then(|v| v.as_str()).unwrap_or("");
         let principal = get_str("principal").to_string();
         let key = get_str("key").to_string();
         if principal.is_empty() || key.is_empty() {
-            return;
+            return None;
         }
         let map_key = (principal.clone(), key.clone());
         match get_str("kind") {
-            "prepared" => {
+            kind @ ("prepared" | "voided") => {
                 records.insert(
                     map_key,
                     LedgerRecord {
                         principal,
                         key,
                         payload_hash: get_str("payload_hash").to_string(),
-                        state: RecordState::Prepared,
+                        state: if kind == "voided" {
+                            RecordState::Voided
+                        } else {
+                            RecordState::Prepared
+                        },
                         session_id: None,
                         generation: 0,
                         pid: None,
@@ -687,11 +836,10 @@ impl Ledger {
                         .unwrap_or(record.updated_ms);
                 }
             }
-            "purged" => {
-                records.remove(&map_key);
-            }
+            "purged" => return records.remove(&map_key),
             _ => {}
         }
+        None
     }
 
     fn append(&mut self, mut obj: Map<String, Value>) -> Result<(), String> {
@@ -709,7 +857,9 @@ impl Ledger {
             .map_err(|err| format!("flush ledger record: {err}"))?;
         file.sync_all()
             .map_err(|err| format!("sync ledger record: {err}"))?;
-        Ok(())
+        self.entries += 1;
+        self.marks.push(next_mark(&self.marks, &line));
+        write_length(&self.length_path, self.entries)
     }
 
     fn event(
@@ -745,7 +895,7 @@ impl Ledger {
         self.prune_expired();
         let map_key = (principal.to_string(), key.to_string());
         if let Some(existing) = self.records.get(&map_key) {
-            if existing.payload_hash != hash {
+            if existing.payload_hash != hash && existing.state != RecordState::Voided {
                 return Ok(ClaimOutcome::Conflict);
             }
             return Ok(ClaimOutcome::Existing(existing.clone()));
@@ -983,6 +1133,7 @@ impl Ledger {
                         .is_ok()
                     {
                         self.records.remove(&map_key);
+                        self.purged_until_ms = self.purged_until_ms.max(record.created_ms);
                     }
                 }
                 _ => {}
@@ -1066,6 +1217,127 @@ mod tests {
             assert_eq!(l.epoch(), first + 1);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("e0406-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        (dir.join("ledger.jsonl"), dir.join("epoch.txt"), dir)
+    }
+
+    /// E04.06 T15: the identity survives a reopen, is added to an older ledger, differs in a new
+    /// one, and the number of entries never shrinks unless an older copy is put back.
+    #[test]
+    fn a_ledger_can_be_told_from_a_new_one_and_from_an_older_copy() {
+        let (path, epoch, dir) = temp("identity");
+        let open = || Ledger::open(&path, &epoch, 0, 0).unwrap();
+        // As written before E04.06: a header and nothing else.
+        let header = json!({"kind": "header", "epoch": 1});
+        let line = signed_line(header.as_object().unwrap().clone());
+        std::fs::write(&path, format!("{line}\n")).unwrap();
+        let first = open().facts();
+        assert!(first["ref"].as_str().unwrap().starts_with("led-"));
+        assert_eq!(open().facts(), first, "reopening changes nothing");
+        let copy = std::fs::read(&path).unwrap();
+        open().prepare("p", "k", "h").unwrap();
+        let later = open().facts();
+        assert_eq!(later["ref"], first["ref"]);
+        assert!(later["entries"].as_u64() > first["entries"].as_u64());
+        std::fs::write(&path, &copy).unwrap();
+        let back = open();
+        assert!(back.rollback_detected);
+        assert_ne!(back.facts()["ref"], first["ref"], "not the ledger it was");
+        assert_eq!(back.facts()["entries"], first["entries"], "shorter again");
+        let named = back.reference();
+        drop(back);
+        assert_eq!(
+            open().reference(),
+            named,
+            "noticed once, not at every start"
+        );
+        open().prepare("p", "k2", "h").unwrap();
+        std::fs::write(&path, &copy).unwrap();
+        assert_ne!(open().reference(), named, "a second time");
+        std::fs::remove_file(&path).unwrap();
+        let named = Ledger::open(&path, &epoch, 0, 0).unwrap().reference();
+        assert_ne!(json!(named), first["ref"], "another ledger");
+        // Lost, started anew, and then a copy of the lost one comes back, no shorter than the
+        // new one: still not the ledger commands were sent to.
+        std::fs::write(&path, &copy).unwrap();
+        open().prepare("p", "k", "h").unwrap();
+        let (bound, copy) = (open().facts(), std::fs::read(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        drop(open());
+        std::fs::write(&path, copy).unwrap();
+        assert_eq!(open().facts()["entries"], bound["entries"]);
+        assert_ne!(open().facts()["ref"], bound["ref"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// N6: the last line is whole and only its newline is missing. The next record starts a line of
+    /// its own, and the ledger can be opened again.
+    #[test]
+    fn a_missing_final_newline_does_not_spoil_the_ledger() {
+        let (path, epoch, dir) = temp("newline");
+        let open = || Ledger::open(&path, &epoch, 0, 0).unwrap();
+        open().prepare("p", "k", "h").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.trim_end()).unwrap();
+        let mut l = open();
+        assert!(!l.rollback_detected && l.get("p", "k").is_some());
+        l.prepare("p", "k2", "h").unwrap();
+        drop(l);
+        assert!(open().get("p", "k2").is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// E04.06: a voided id never runs, also after a reopen; a used id cannot be voided.
+    #[test]
+    fn a_voided_command_is_closed_for_good() {
+        let (path, epoch, dir) = temp("void");
+        {
+            let mut l = Ledger::open(&path, &epoch, 0, 0).unwrap();
+            let late = l.void_if_absent("p", "late").unwrap();
+            assert_eq!(late.state, RecordState::Voided);
+            l.prepare("p", "used", "h").unwrap();
+            let used = l.void_if_absent("p", "used").unwrap();
+            assert_eq!(used.state, RecordState::Prepared);
+        }
+        let mut l = Ledger::open(&path, &epoch, 0, 0).unwrap();
+        for hash in ["", "h"] {
+            assert!(matches!(
+                l.prepare("p", "late", hash).unwrap(),
+                ClaimOutcome::Existing(r) if r.state == RecordState::Voided
+            ));
+        }
+        assert!(matches!(
+            l.mark_dispatch_attempted("p", "late", None, None).unwrap(),
+            DispatchOutcome::Already(_)
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// E04.06: a purged record leaves a trace, so its absence is never taken for "never here".
+    #[test]
+    fn purging_is_remembered() {
+        let (path, epoch, dir) = temp("purge");
+        {
+            let mut l = Ledger::open(&path, &epoch, 1, 1).unwrap();
+            l.prepare("p", "k", "h").unwrap();
+            l.record_terminal("p", "k", true, "done").unwrap();
+            for _ in 0..2 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                l.prune_expired();
+            }
+            assert!(l.get("p", "k").is_none());
+            assert!(l.facts()["purged_until_ms"].as_u64().unwrap() > 0);
+        }
+        let l = Ledger::open(&path, &epoch, 0, 0).unwrap();
+        assert!(l.facts()["purged_until_ms"].as_u64().unwrap() > 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A ledger line written before R2B has no instance id: unknown, not invented.

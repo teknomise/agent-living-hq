@@ -1,0 +1,56 @@
+import { ApiError } from './api';
+
+/**
+ * One id per command the user gives (E04.06). When the answer was lost (network failure, timeout,
+ * server error) the command may have been carried out, so giving the same command again must use the
+ * same id: the server then returns the earlier result instead of doing it twice.
+ */
+export class RequestIds {
+  private readonly open = new Map<string, string>();
+  constructor(private readonly newId: () => string = () => crypto.randomUUID()) {}
+
+  /**
+   * `parts` say what the command is: kind, target and content. `repeatable`: doing it again is safe
+   * (a stop), so any answer from the server ends the command.
+   */
+  async run<T>(
+    parts: unknown[],
+    send: (requestId: string) => Promise<T>,
+    repeatable = false,
+  ): Promise<T> {
+    const command = JSON.stringify(parts);
+    const id = this.open.get(command) ?? this.newId();
+    this.open.set(command, id);
+    try {
+      const result = await send(id);
+      this.open.delete(command);
+      return result;
+    } catch (err) {
+      // A 4xx is a definite answer; the next try is a new command. Unless it is not about the
+      // command: an expired login or a busy server says nothing about an earlier try with this id.
+      const answered = err instanceof ApiError && err.status >= 400;
+      const definite = answered && err.status < 500 && !NOT_ABOUT_THE_COMMAND.has(err.status);
+      if (answered && (repeatable || definite || NO_EFFECT.has(err.code))) {
+        this.open.delete(command);
+      }
+      throw err;
+    }
+  }
+}
+
+const NOT_ABOUT_THE_COMMAND = new Set([401, 403, 408, 429]);
+
+/** Server errors that prove that nothing ran: the next try is a new command. */
+const NO_EFFECT = new Set(['NOT_SPAWNED', 'WORKSPACE_NOT_FOUND', 'COMMAND_VOID', 'LEDGER_CHANGED']);
+
+const TEXTS: Record<string, string> = {
+  COMMAND_UNCERTAIN: 'Belum bisa dipastikan apakah perintah ini sudah dijalankan. Perintah tidak dikirim ulang otomatis.',
+  STILL_PENDING: 'Keputusan belum sampai ke agen. Permintaan izin masih menunggu; kirim keputusan yang sama lagi.',
+  PERMISSION_ALREADY_DECIDED: 'Permintaan izin ini sudah diputuskan. Keputusan pertama yang berlaku.',
+  STALE_COMMAND: 'Perintah ini untuk instruksi sebelumnya, jadi tidak diterapkan.',
+};
+
+export function commandErrorText(err: unknown, fallback: string): string {
+  if (err instanceof ApiError && TEXTS[err.code]) return TEXTS[err.code];
+  return err instanceof Error ? err.message : fallback;
+}

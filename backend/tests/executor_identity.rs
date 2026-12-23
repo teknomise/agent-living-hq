@@ -42,7 +42,9 @@ async fn boot(dir: &Path) -> Child {
 
 impl Exec {
     async fn start() -> Self {
-        let dir = std::env::temp_dir().join(format!("r2b-exec-{}", std::process::id()));
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("r2b-exec-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("cp.identity"),
@@ -155,4 +157,93 @@ async fn r2b_t01_t03_instance_id_is_per_boot_and_independent_of_the_ledger_epoch
             unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
         }
     }
+}
+
+fn count(x: &Exec) -> String {
+    std::fs::read_to_string(x.dir.join("count.txt")).unwrap_or_default()
+}
+
+/// E04.06 T06/T07/T16, Executor half: an id that was closed because it had not arrived is refused
+/// when it arrives after all, also by the next Executor. Closing never touches an id in use.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e0406_a_closed_command_id_never_runs() {
+    let mut x = Exec::start().await;
+    let close = |id: &str| json!({"type": "QueryState", "payload": {"idempotency_key": id, "void_if_absent": true}});
+    let closed = x.ask(close("late-1")).await;
+    assert_eq!(closed["never_spawned"], json!(true), "{closed}");
+    for boot in 0..2 {
+        let v = x.spawn("late-1", "exec-late").await;
+        assert_eq!(v["error_code"], json!("COMMAND_VOID"), "{boot} {v}");
+        assert_eq!(x.query("exec-late").await["error_code"], json!("NOT_FOUND"));
+        x.restart().await;
+    }
+    assert_eq!(x.ask(close("late-2")).await["never_spawned"], json!(true));
+    let stop =
+        json!({"type": "CancelRequest", "idempotency_key": "late-2", "session_id": "exec-used"});
+    let before = count(&x);
+    let used = x.spawn("used-1", "exec-used").await;
+    assert_ne!(count(&x), before);
+    let v = x.ask(stop).await;
+    assert_eq!(
+        (&v["error_code"], &v["effect"]),
+        (&json!("COMMAND_VOID"), &json!("refused")),
+        "{v}"
+    );
+    assert_ne!(x.query("exec-used").await["phase"], json!("CANCELLED"));
+    let still = x.ask(close("used-1")).await;
+    assert_ne!(still["never_spawned"], json!(true), "{still}");
+    assert_eq!(still["session_id"], json!("exec-used"), "{still}");
+    unsafe { libc::kill(-(used["pid"].as_i64().unwrap() as i32), libc::SIGKILL) };
+}
+
+/// E04.06 T15, Executor half: a command bound to another ledger is refused, and leaves no record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e0406_a_command_bound_to_another_ledger_is_refused() {
+    let mut x = Exec::start().await;
+    let ledger = x.ask(json!({"type": "Ping"})).await["ledger"].clone();
+    let spawn = |id: &str, r: &Value| {
+        json!({"type": "SpawnRequest", "idempotency_key": id, "session_id": format!("exec-{id}"),
+               "ledger_ref": r, "payload": {"fixture_mode": "echo"}})
+    };
+    assert_eq!(x.ask(spawn("b-1", &ledger["ref"])).await["ok"], json!(true));
+    x.restart().await;
+    let same = x.ask(json!({"type": "Ping"})).await["ledger"].clone();
+    assert_eq!(same["ref"], ledger["ref"], "a restart keeps the ledger");
+    assert!(same["entries"].as_i64() > ledger["entries"].as_i64());
+    let _ = x.child.kill().await;
+    std::fs::remove_file(x.dir.join("ledger.jsonl")).unwrap();
+    x.child = boot(&x.dir).await;
+    let before = count(&x);
+    let v = x.ask(spawn("b-1", &ledger["ref"])).await;
+    assert_eq!(v["error_code"], json!("LEDGER_CHANGED"), "{v}");
+    assert_eq!(count(&x), before, "nothing ran a second time");
+    let q = json!({"type": "QueryState", "payload": {"idempotency_key": "b-1"}});
+    assert_eq!(x.ask(q).await["error_code"], json!("NOT_FOUND"));
+}
+
+/// E04.06 T09/T12, Executor half: input and stop run once per id; a repetition gets the recorded
+/// outcome, also from the next Executor; without an id they are refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e0406_input_and_stop_run_once_per_id() {
+    let mut x = Exec::start().await;
+    let spawned = x.spawn("io-1", "exec-io").await;
+    assert_eq!(spawned["ok"], json!(true), "{spawned}");
+    let stop = |id: &str| json!({"type": "CancelRequest", "idempotency_key": id, "session_id": "exec-io", "payload": {"grace_ms": 500}});
+    let mut unnamed = stop("");
+    unnamed.as_object_mut().unwrap().remove("idempotency_key");
+    let v = x.ask(unnamed).await;
+    assert_eq!(v["error_code"], json!("INVALID_REQUEST"), "{v}");
+    let (a, b) = tokio::join!(x.ask(stop("stop-1")), x.ask(stop("stop-1")));
+    let (ran, replayed): (Vec<_>, Vec<_>) = [a, b].into_iter().partition(|v| v["replayed"] != true);
+    assert_eq!((ran.len(), replayed.len()), (1, 1), "{ran:?} {replayed:?}");
+    assert_eq!(ran[0]["effect"], json!("applied"), "{ran:?}");
+    x.restart().await;
+    let again = x.ask(stop("stop-1")).await;
+    assert_eq!(again["replayed"], json!(true), "{again}");
+    assert_eq!(again["outcome"], json!("applied:CANCELLED"), "{again}");
+    let other = json!({"type": "InputRequest", "idempotency_key": "stop-1", "session_id": "exec-io", "payload": {"data": "x"}});
+    assert_eq!(
+        x.ask(other).await["error_code"],
+        json!("IDEMPOTENCY_CONFLICT")
+    );
 }

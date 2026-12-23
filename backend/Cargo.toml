@@ -26,6 +26,8 @@ surrealdb = { version = "=4.1.0", default-features = false, features = ["protoco
 # E02-T4 (H3): Argon2id password hashing + SHA-256 token hashing.
 argon2 = "0.5"
 sha2 = "0.10"
+# E04.06: keyed fingerprint of terminal input (the key lives in memory only).
+hmac = "0.12"
 
 [dev-dependencies]
 tokio = { version = "=1.54.2", features = ["macros", "rt-multi-thread", "time"] }

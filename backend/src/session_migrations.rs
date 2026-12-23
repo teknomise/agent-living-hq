@@ -71,12 +71,16 @@ impl Journal {
         self.migrate_v4().await?;
         self.migrate_v5().await?;
         self.migrate_v6().await?;
-        self.migrate_v7().await
+        self.migrate_v7().await?;
+        // E04.06: the command ledger (`command_ledger`).
+        let first_time = !self.version_recorded(8).await?;
+        self.migrate_v8(first_time).await?;
+        self.record_version(8).await
     }
 
     /// Apply schema statements that may have been applied before. Anything but "already exists"
     /// stops the start: without its constraints and unique indexes the registry is not safe.
-    async fn define(&self, version: i64, statements: &[String]) -> Result<(), String> {
+    pub(crate) async fn define(&self, version: i64, statements: &[String]) -> Result<(), String> {
         for sql in statements {
             let applied = self
                 .client

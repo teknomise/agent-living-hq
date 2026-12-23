@@ -785,12 +785,39 @@ async fn all_diagnostics(db: &Db) -> BTreeSet<String> {
     set
 }
 
+const V8_FIELDS: [&str; 18] = [
+    "command_type",
+    "request_id",
+    "hq_session_id",
+    "attempt_id",
+    "workspace_id",
+    "target",
+    "reason",
+    "result_json",
+    "ledger_ref",
+    "ledger_head",
+    "executor_instance_id",
+    "legacy_state",
+    "seq",
+    "send_count",
+    "ledger_entries",
+    "created_ms",
+    "dispatched_ms",
+    "updated_ms",
+];
+
 /// Take a fully migrated, empty database back to the schema of an older version.
 async fn downgrade(db: &Db, version: i64) {
-    let mut q = String::from(
-        "REMOVE FIELD legacy_status ON agent_session; REMOVE FIELD request_digest ON agent_session; \
-         REMOVE FIELD legacy_phase ON execution_attempt;",
-    );
+    let mut q = String::from("DEFINE FIELD OVERWRITE state ON command_intent TYPE string;");
+    q += "REMOVE INDEX command_intent_session ON command_intent;";
+    for name in V8_FIELDS {
+        q += &format!("REMOVE FIELD {name} ON command_intent;");
+    }
+    if version < 7 {
+        q += "REMOVE FIELD legacy_status ON agent_session; \
+              REMOVE FIELD request_digest ON agent_session; \
+              REMOVE FIELD legacy_phase ON execution_attempt;";
+    }
     if version < 6 {
         q += "REMOVE FIELD executor_instance_id ON execution_attempt;";
     }
@@ -812,7 +839,7 @@ async fn shapes_from(version: i64) {
         damage(&db, "old", E03_ONLY, false).await;
     } else {
         j.migrate().await.unwrap();
-        if version < 7 {
+        if version < 8 {
             downgrade(&db, version).await;
         }
     }
@@ -856,7 +883,7 @@ async fn shapes_from(version: i64) {
         .await
         .unwrap();
     let versions: Vec<i64> = r.take(0).unwrap();
-    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7], "{ctx}");
+    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8], "{ctx}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -959,4 +986,118 @@ async fn r2c_one_bad_row_does_not_stop_the_start() {
     assert_eq!((a.phase.as_str(), a.ended_ms), ("UNKNOWN", 0));
     let s = j.get_agent_session("old-unkended").await.unwrap().unwrap();
     assert_eq!(s.execution_state(), ExecutionState::Unknown);
+}
+
+/// A random workspace id without a letter is still text (1 in 1800 has none).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workspace_id_of_digits_is_found_again() {
+    let db = Db::start().await;
+    let j = db.journal().await;
+    j.migrate().await.unwrap();
+    for id in [
+        "1234567890123456",
+        "0000000000000012",
+        "1234567e90123456",
+        "55da9bef77541853",
+    ] {
+        j.create_workspace(id, "owner", id, &format!("/{id}"))
+            .await
+            .unwrap();
+        assert_eq!(
+            j.get_workspace(id).await.unwrap().map(|w| w.rid),
+            Some(id.to_string())
+        );
+    }
+}
+
+/// E04.06, schema v8: intents of older versions become commands. Nothing recorded whether they were
+/// sent, so one without an execution is uncertain, never "not sent" and never "without effect". Only
+/// an attempt that never got an intent is certainly unsent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e0406_older_intents_become_commands_that_claim_no_more_than_was_known() {
+    use agent_hq_backend::command_ledger::absence_is_proof;
+    let db = Db::start().await;
+    let j = db.journal().await;
+    j.migrate().await.unwrap();
+    downgrade(&db, 7).await;
+    let mut q = String::new();
+    // name, attempt phase, intent state, execution
+    let rows = [
+        ("done", "COMPLETED", Some("COMPLETED"), "x-done"),
+        ("stopped", "CANCELLED", Some("CANCELLED"), "x-stopped"),
+        ("broke", "FAILED", Some("FAILED"), "x-broke"),
+        ("runs", "RUNNING", Some("EXECUTING"), "x-runs"),
+        ("maybe", "REQUESTED", Some("REQUESTED"), ""),
+        ("lagging", "COMPLETED", Some("EXECUTING"), "x-lagging"),
+        ("unsent", "REQUESTED", None, ""),
+        ("odd", "UNKNOWN", None, ""),
+    ];
+    for (name, phase, intent, exec) in rows {
+        let ended = if ["COMPLETED", "CANCELLED", "FAILED"].contains(&phase) {
+            9
+        } else {
+            0
+        };
+        q += &format!(
+            "CREATE agent_session SET sid='{name}', owner_principal='owner', \
+             client_request_id='req-{name}', workspace_id='ws-1', workspace_name='proj', \
+             runtime='opencode', native_session_id='', model='', status='running', title='t', \
+             created_ms=1, last_activity_ms=1, event_cursor=0; \
+             CREATE execution_attempt SET attempt_id='{name}-a1', sid='{name}', attempt_no=1, \
+             executor_session_id='{exec}', command_id='hq-{name}-a1', \
+             client_request_id='req-{name}', prompt='old', phase='{phase}', \
+             native_session_id='', started_ms=1, ended_ms={ended}, last_seq=0, output='', \
+             output_truncated=false, exit_json='', report_json='', spawn_count=0;"
+        );
+        if let Some(state) = intent {
+            q += &format!(
+                "CREATE command_intent SET command_id='hq-{name}-a1', principal='owner', \
+                 session_id='{exec}', payload_hash='h-{name}', state='{state}', \
+                 permission_revision=1, revoked=false;"
+            );
+        }
+    }
+    q += "CREATE command_intent SET command_id='plain', principal='owner', session_id='', \
+          payload_hash='h', state='REQUESTED', permission_revision=1, revoked=false;";
+    sql(&db, &q).await;
+    j.migrate().await.unwrap();
+    let mut seen = Vec::new();
+    for (name, ..) in rows {
+        let c = j.command(&format!("hq-{name}-a1")).await.unwrap().unwrap();
+        assert_eq!(
+            (c.hq_session_id.as_str(), c.principal.as_str()),
+            (name, "owner"),
+            "{c:?}"
+        );
+        assert_eq!(c.attempt_id, format!("{name}-a1"));
+        let nothing = serde_json::json!({"ref": "", "entries": 9, "purged_until_ms": 0});
+        assert!(
+            !absence_is_proof(&c, &nothing),
+            "an old command has no binding: {c:?}"
+        );
+        seen.push((name, c.state));
+    }
+    let want = [
+        ("done", "COMPLETED"),
+        ("stopped", "COMPLETED"),
+        ("broke", "FAILED"),
+        ("runs", "APPLIED"),
+        ("maybe", "UNCERTAIN"),
+        ("lagging", "COMPLETED"),
+        ("unsent", "ACCEPTED"),
+        ("odd", "UNCERTAIN"),
+    ]
+    .map(|(n, s)| (n, s.to_string()));
+    assert_eq!(seen, want);
+    let plain = j.command("plain").await.unwrap().unwrap();
+    assert_eq!(
+        (plain.state.as_str(), plain.payload_hash.as_str()),
+        ("UNCERTAIN", "h")
+    );
+    assert_eq!(plain.command_type, "execution.start");
+    // Repeating the migration changes nothing.
+    let before = format!("{:?}", j.session_commands("runs").await.unwrap());
+    j.migrate().await.unwrap();
+    let after = format!("{:?}", j.session_commands("runs").await.unwrap());
+    assert_eq!(after, before);
 }

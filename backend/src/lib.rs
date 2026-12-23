@@ -9,6 +9,7 @@
 pub mod a09_pidfd;
 pub mod a09_procfs;
 pub mod cancellation;
+pub mod command_ledger;
 pub mod containment;
 pub mod db;
 pub mod events;

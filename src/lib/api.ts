@@ -90,6 +90,8 @@ export interface ServerAttempt {
 export interface ServerPermission {
   id: string;
   action: string;
+  /** The attempt that asks; sent back with the answer so it never reaches a later one. */
+  attempt_id?: string | null;
   resources?: string[];
   message?: string;
   metadata?: { files?: Array<{ file?: string; patch?: string }> } & Record<string, unknown>;
@@ -235,15 +237,27 @@ export const api = {
       client_request_id: clientRequestId,
     });
   },
-  replyPermission(id: string, requestId: string, decision: 'once' | 'reject'): Promise<ServerSession> {
+  replyPermission(
+    id: string,
+    requestId: string,
+    decision: 'once' | 'reject',
+    attemptId?: string | null,
+  ): Promise<ServerSession> {
     return request(
       'POST',
       `/sessions/${encodeURIComponent(id)}/permissions/${encodeURIComponent(requestId)}/reply`,
-      { decision },
+      { decision, ...(attemptId ? { attempt_id: attemptId } : {}) },
     );
   },
-  cancelSession(id: string): Promise<ServerSession> {
-    return request('POST', `/sessions/${encodeURIComponent(id)}/cancel`, {});
+  cancelSession(id: string, clientRequestId?: string, attemptId?: string | null): Promise<ServerSession> {
+    return request(
+      'POST',
+      `/sessions/${encodeURIComponent(id)}/cancel`,
+      {
+        ...(clientRequestId ? { client_request_id: clientRequestId } : {}),
+        ...(attemptId ? { attempt_id: attemptId } : {}),
+      },
+    );
   },
 };
 

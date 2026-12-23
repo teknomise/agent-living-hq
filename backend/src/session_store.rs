@@ -21,11 +21,15 @@
 //! Nothing here is invented: native id / model stay empty (=> UNVERIFIED / unknown) until the
 //! runtime reports them; phases come from the Executor, never from the browser.
 
+use crate::command_ledger::{
+    command_digest, follow_attempt, CommandKind, CommandState, NewCommand, CREATE_COMMAND,
+};
 use crate::db::{retrying, DbError, Run, Stop};
 use crate::journal::Journal;
 use crate::request_identity::{RecordedRequest, RequestMatch, RequestPayload};
 use crate::session_state::{
-    AttemptFacts, AttemptPhase, ConnectionState, ExecutionState, RegistryError, TerminalEvidence,
+    AttemptFacts, AttemptPhase, ConnectionState, EvidenceSource, ExecutionState, RegistryError,
+    TerminalEvidence,
 };
 use surrealdb::types::SurrealValue;
 
@@ -470,6 +474,22 @@ impl Journal {
         let payload = n.payload();
         let digest = payload.digest();
         let now = crate::events::now_ms() as i64;
+        let command_hash = command_digest(
+            CommandKind::SessionCreate,
+            &[n.workspace_id, n.sid, n.attempt_id, "", n.prompt],
+        );
+        let command = NewCommand {
+            command_id: n.command_id,
+            kind: CommandKind::SessionCreate,
+            principal: n.owner,
+            request_id: n.client_request_id,
+            hq_session_id: n.sid,
+            attempt_id: n.attempt_id,
+            workspace_id: n.workspace_id,
+            target: "",
+            seq: 1,
+            digest: &command_hash,
+        };
         retrying(|| async {
             // Looked up in every round: the loser of a concurrent registration finds the winner.
             if let Some(earlier) = self
@@ -483,8 +503,8 @@ impl Journal {
                 });
             }
             self.client
-                .query(
-                    "BEGIN TRANSACTION; \
+                .query(format!(
+                    "BEGIN TRANSACTION; {CREATE_COMMAND} \
                      CREATE agent_session SET sid=$sid, owner_principal=$owner, \
                        client_request_id=$crid, workspace_id=$wid, workspace_name=$wname, \
                        runtime='opencode', native_session_id='', model='', status='created', \
@@ -499,8 +519,9 @@ impl Journal {
                        prompt=$prompt, phase='REQUESTED', native_session_id='', started_ms=$now, \
                        ended_ms=0, last_seq=0, output='', output_truncated=false, exit_json='', \
                        report_json='', spawn_count=0, executor_epoch=0; \
-                     COMMIT TRANSACTION;",
-                )
+                     COMMIT TRANSACTION;"
+                ))
+                .bind(command.vars())
                 .bind(("sid", n.sid.to_string()))
                 .bind(("owner", n.owner.to_string()))
                 .bind(("crid", n.client_request_id.to_string()))
@@ -657,9 +678,32 @@ impl Journal {
                 return Ok(OpenOutcome::NumberMismatch { expected });
             }
             let vars = agg.session_vars(Some(ExecutionState::Starting), &SessionFacts::NONE);
+            let (owner, workspace) = (&agg.session.owner_principal, &agg.session.workspace_id);
+            let command_hash = command_digest(
+                CommandKind::SessionMessage,
+                &[
+                    workspace,
+                    a.sid,
+                    a.attempt_id,
+                    a.native_session_id,
+                    a.prompt,
+                ],
+            );
+            let command = NewCommand {
+                command_id: a.command_id,
+                kind: CommandKind::SessionMessage,
+                principal: owner,
+                request_id: a.client_request_id,
+                hq_session_id: a.sid,
+                attempt_id: a.attempt_id,
+                workspace_id: workspace,
+                target: "",
+                seq: a.attempt_no,
+                digest: &command_hash,
+            };
             self.client
                 .query(format!(
-                    "BEGIN TRANSACTION; {SESSION_GUARD} \
+                    "BEGIN TRANSACTION; {SESSION_GUARD} {CREATE_COMMAND} \
                      LET $open = (SELECT VALUE attempt_id FROM execution_attempt \
                        WHERE sid=$sid AND phase NOT IN [{ENDED_PHASES}]); \
                      IF array::len($open) > 0 {{ THROW 'UNRESOLVED_ATTEMPT'; }}; \
@@ -674,6 +718,7 @@ impl Journal {
                      COMMIT TRANSACTION;"
                 ))
                 .bind(vars)
+                .bind(command.vars())
                 .bind(("aid", a.attempt_id.to_string()))
                 .bind(("no", a.attempt_no))
                 .bind(("cmd", a.command_id.to_string()))
@@ -882,9 +927,14 @@ impl Journal {
                        spawn_count=$sc, executor_epoch=$epoch, \
                        executor_instance_id = IF $inst != '' THEN $inst ELSE NONE END \
                        WHERE attempt_id=$aid AND sid=$sid; \
+                     UPDATE command_intent SET session_id=$esid, updated_ms=$now, reason='', \
+                       executor_instance_id=$inst, state = IF state IN ['DISPATCHED', \
+                         'ACKNOWLEDGED', 'UNCERTAIN'] THEN 'APPLIED' ELSE state END \
+                       WHERE command_id=$c_id; \
                      COMMIT TRANSACTION;"
                 ))
                 .bind(vars)
+                .bind(("c_id", cur.command_id.clone()))
                 .bind(("esid", executor_session_id.to_string()))
                 .bind(("to", to.as_str().to_string()))
                 .bind(("sc", spawn_count))
@@ -1000,6 +1050,21 @@ impl Journal {
                 }.into());
             }
             let mut report_json = r.report_json.to_string();
+            let never_ran = r.evidence.is_some_and(|e| {
+                matches!(
+                    e.source,
+                    EvidenceSource::DispatchRejected | EvidenceSource::LedgerAbsent
+                )
+            });
+            let command = follow_attempt(CommandState::for_attempt(
+                to,
+                never_ran,
+                cur.executor_session_id.is_empty(),
+            ));
+            let command_reason = match r.evidence {
+                Some(e) => e.reason.clone(),
+                None => "NO_ANSWER".to_string(),
+            };
             if to.is_ended() {
                 let ev = r.evidence.ok_or_else(|| {
                     RegistryError::EvidenceRejected(format!(
@@ -1054,9 +1119,13 @@ impl Journal {
                        WHERE attempt_id=$aid AND sid=$sid; \
                      DELETE session_active_attempt \
                        WHERE $ended = true AND attempt_id=$aid AND sid=$sid; \
+                     {command} \
                      COMMIT TRANSACTION;"
                 ))
                 .bind(vars)
+                .bind(("c_id", cur.command_id.clone()))
+                .bind(("c_reason", command_reason))
+                .bind(("c_result", serde_json::json!({"attempt_phase": to.as_str()}).to_string()))
                 .bind(("phase", to.as_str().to_string()))
                 .bind(("native", r.native_session_id.to_string()))
                 .bind(("seq", r.last_seq))
