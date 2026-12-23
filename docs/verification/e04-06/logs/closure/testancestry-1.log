@@ -1,0 +1,15 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.75s
+     Running tests/ancestry.rs (/target/debug/build/agent-hq-backend/b1b1849dcf06f722/out/ancestry-b1b1849dcf06f722)
+
+running 3 tests
+test a_session_without_escapees_is_still_reported_clean ... ok
+test descendant_that_left_the_session_blocks_a_clean_report_until_it_is_gone ... ok
+test descendant_that_leaves_the_session_during_the_cancellation_is_not_reported_clean ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+

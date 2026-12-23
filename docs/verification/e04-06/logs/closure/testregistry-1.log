@@ -1,0 +1,21 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.82s
+     Running tests/registry.rs (/target/debug/build/agent-hq-backend/a3eac6e19e55c791/out/registry-a3eac6e19e55c791)
+
+running 9 tests
+test concurrent_followups_open_exactly_one_attempt ... ok
+test connection_state_is_separate_from_execution_state ... ok
+test concurrent_registration_of_one_request_yields_one_identity ... ok
+test e03_rows_migrate_in_place ... ok
+test executor_generation_is_recorded_once_and_ended_attempts_are_frozen ... ok
+test invalid_transitions_are_rejected_and_leave_rows_unchanged ... ok
+test unknown_keeps_the_claim_until_a_proven_end ... ok
+test racing_session_transitions_have_one_winner ... ok
+test registry_persists_across_reconnect_and_database_kill ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.75s
+

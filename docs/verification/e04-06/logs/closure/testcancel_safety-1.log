@@ -1,0 +1,24 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.86s
+     Running tests/cancel_safety.rs (/target/debug/build/agent-hq-backend/25d0de643d28a4f9/out/cancel_safety-25d0de643d28a4f9)
+
+running 12 tests
+test t01_cancel_unverified_keeps_the_claim_and_is_not_ended ... ok
+test t07_unknown_without_terminal_evidence_keeps_the_claim ... ok
+test t03_concurrent_followups_on_an_unresolved_session_are_all_refused ... ok
+test t05_protection_survives_database_kill ... ok
+test t08_unknown_to_terminal_rejects_missing_wrong_or_weak_evidence ... ok
+test t09_cancel_unverified_to_cancelled_needs_valid_cancel_evidence ... ok
+test t11_evidence_from_a_previous_attempt_cannot_finish_a_new_attempt ... ok
+test t10_valid_evidence_releases_the_claim_exactly_once ... ok
+test t17_two_sessions_are_independent ... ok
+test t15_provably_pre_spawn_failures_resolve_and_ambiguous_ones_do_not ... ok
+test t12_legacy_ambiguous_attempts_do_not_open_new_execution_after_migration ... ok
+test t13_repeated_migration_is_idempotent ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.18s
+

@@ -1,0 +1,12 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.70s
+     Running tests/containment_ambiguous.rs (/target/debug/build/agent-hq-backend/6bb7ca8cc853d9f6/out/containment_ambiguous-6bb7ca8cc853d9f6)
+
+running 1 test
+test r4_t06_an_orphan_of_unknown_origin_is_ambiguous ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.22s
+

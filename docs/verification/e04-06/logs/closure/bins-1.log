@@ -1,0 +1,26 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.84s
+     Running unittests src/bin/agent-hq-executor.rs (/target/debug/build/agent-hq-backend/560e9ebf18e9bc8d/out/agent_hq_executor-560e9ebf18e9bc8d)
+
+running 2 tests
+test tests::what_proves_that_nothing_was_started ... ok
+test tests::a_spawn_during_a_query_is_never_reported_as_never_spawned ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/bin/agent-hq-server.rs (/target/debug/build/agent-hq-backend/b0ad42f6e6aa6c12/out/agent_hq_server-b0ad42f6e6aa6c12)
+
+running 1 test
+test sessions_api::tests::watcher_never_gives_up_on_an_attempt_that_is_not_settled ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/poc-fixture.rs (/target/debug/build/agent-hq-backend/3c449b62c55d024b/out/poc_fixture-3c449b62c55d024b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

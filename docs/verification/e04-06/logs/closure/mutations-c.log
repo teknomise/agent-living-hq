@@ -1,0 +1,6 @@
+c1 | TOTAL passed=0 failed=1 | tests::a_spawn_that_ends_during_a_query_is_never_reported_as_never_spawned result: 
+c2 | TOTAL passed=0 failed=1 | t15_t16_an_older_copy_of_the_ledger_proves_nothing_after_it_has_grown result: 
+c3 | TOTAL passed=0 failed=1 | a_reader_cannot_command_take_over_or_read_the_history result: 
+c4 | TOTAL passed=0 failed=1 | a_reader_cannot_command_take_over_or_read_the_history result: 
+c5 | TOTAL passed=0 failed=1 | an_executor_that_does_not_answer_holds_nobody_and_nothing_is_resent result: 
+c6 | TOTAL passed=0 failed=1 | terminal_input_leaves_nothing_to_guess_from result: 

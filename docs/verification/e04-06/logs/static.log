@@ -1,0 +1,8 @@
+fmt --check exit 0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.58s
+build exit 0
+clippy exit 0
+warning: `agent-hq-backend` (lib test) generated 7 warnings (2 duplicates) (run `cargo clippy --fix --lib -p agent-hq-backend --tests -- ` to apply 3 suggestions)
+warning: `agent-hq-backend` (lib) generated 7 warnings (5 duplicates) (run `cargo clippy --fix --lib -p agent-hq-backend -- ` to apply 1 suggestion)
+warning: `agent-hq-backend` (test "foundation") generated 7 warnings (run `cargo clippy --fix --test "foundation" -p agent-hq-backend -- ` to apply 7 suggestions)
+warning: `agent-hq-backend` (test "streaming") generated 10 warnings (run `cargo clippy --fix --test "streaming" -p agent-hq-backend -- ` to apply 9 suggestions)

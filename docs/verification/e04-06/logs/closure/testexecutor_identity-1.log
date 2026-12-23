@@ -1,0 +1,30 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.25s
+     Running tests/executor_identity.rs (/target/debug/build/agent-hq-backend/38cde8d931408960/out/executor_identity-38cde8d931408960)
+
+running 4 tests
+[poc01-executor] listening socket=/tmp/r2b-exec-14-0/ipc/executor.sock instance=[poc01-executor] listening socket=exi-a818ca9fd0bf15026a619b20d2a8cc8a ledger_epoch=/tmp/r2b-exec-14-2/ipc/executor.sock1 instance=
+exi-00db368933326f8eb9af9b63624cc765 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-3/ipc/executor.sock instance=exi-0d1e672869fbcd3985207283180e2223 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-1/ipc/executor.sock instance=exi-0125de341824b489b8e173a6b668e13a ledger_epoch=1
+[poc01-executor] spawned session=exec-io pid=59 sid=59 spawn_count=1
+[poc01-executor] spawned session=exec-b-1 pid=60 sid=60 spawn_count=1
+[poc01-executor] spawned session=exec-1 pid=61 sid=61 spawn_count=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-1/ipc/executor.sock instance=exi-485f4617bf6402cf0c195aa0b2d651fa ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-3/ipc/executor.sock instance=exi-2760ae3394a4977ba7e7bafc87827bf8 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-2/ipc/executor.sock instance=exi-91c5c112ced3d9cd32053bb9fd441ef2 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-0/ipc/executor.sock instance=exi-844048672e2decdd61732193f05197d5 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-3/ipc/executor.sock instance=exi-043cf879f15b107e780418f621612015 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-1/ipc/executor.sock instance=exi-5b810a09880264614888faf89e017538 ledger_epoch=2
+[poc01-executor] spawned session=exec-2 pid=104 sid=104 spawn_count=2
+test r2b_t01_t03_instance_id_is_per_boot_and_independent_of_the_ledger_epoch ... ok
+test e0406_input_and_stop_run_once_per_id ... ok
+test e0406_a_command_bound_to_another_ledger_is_refused ... ok
+[poc01-executor] spawned session=exec-used pid=107 sid=107 spawn_count=1
+test e0406_a_closed_command_id_never_runs ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+

@@ -1,0 +1,22 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.51s
+== testcommands-1
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 23.36s
+== testcommands-2
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 23.45s
+== testcommands-3
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 23.31s
+== testcommands-4
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 23.37s
+== testcommands-5
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 23.41s
+TOTAL passed=55 failed=0
+sent=20 dropped=10
+outcomes: {"\"completed\" stops=0": 9, "\"completed\" stops=1": 1}
+sent=18 dropped=12
+outcomes: {"\"completed\" stops=0": 9, "\"completed\" stops=1": 1}
+sent=19 dropped=11
+outcomes: {"\"completed\" stops=0": 9, "\"completed\" stops=1": 1}
+sent=20 dropped=10
+outcomes: {"\"completed\" stops=0": 10}
+sent=20 dropped=10
+outcomes: {"\"completed\" stops=0": 9, "\"completed\" stops=1": 1}

@@ -1,0 +1,30 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.81s
+     Running tests/hardening.rs (/target/debug/build/agent-hq-backend/d0fdb1168c6ad4cb/out/hardening-d0fdb1168c6ad4cb)
+
+running 18 tests
+test a_workspace_id_of_digits_is_found_again ... ok
+test r2c_constraint_violations_are_reported_as_such ... ok
+test r2c_long_task_texts_are_compared_in_full ... ok
+test e0406_older_intents_become_commands_that_claim_no_more_than_was_known ... ok
+test r2c_older_registrations_are_compared_conservatively ... ok
+test r2c_one_bad_row_does_not_stop_the_start ... ok
+test r2c_t01_t05_a_request_id_stands_for_one_payload ... ok
+test r2c_t06_request_ids_of_other_owners_are_invisible ... ok
+test r2c_t07_concurrent_requests_with_one_id_never_mix ... ok
+test r2c_t09_a_lost_race_is_repeated_and_succeeds ... ok
+test r2c_t09_foreign_write_conflicts_are_absorbed ... ok
+test r2c_t12_t16_damaged_rows_from_e03 ... ok
+test r2c_t12_t16_damaged_rows_from_v4 ... ok
+test r2c_t12_t16_damaged_rows_from_v5 ... ok
+test r2c_t12_t16_damaged_rows_from_v6_and_v7 ... ok
+test r2c_t15_ambiguous_rows_stay_blocked_after_restarts ... ok
+test r2c_t10_unanswered_database_is_unavailable_not_a_conflict ... ok
+test r2c_t17_interrupted_migration_is_completed_by_the_next_start ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.64s
+

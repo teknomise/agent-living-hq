@@ -1,0 +1,21 @@
+PASS  workspace registered
+PASS  same decision again: same result; other decision refused - edit 200 200 409
+PASS  same decision again: same result; other decision refused - shell 200 200 409
+PASS  first instruction completed - COMPLETED
+PASS  same decision again: same result; other decision refused - shell 200 200 409
+PASS  follow-up on the same native session, real tool running
+PASS  repeated follow-up is a replay - 200 spawns=2
+PASS  two simultaneous Stops are one command - http=200 phase=CANCELLED stop=COMPLETED
+PASS  tool gone after a verified stop
+PASS  Stop after the end does nothing - 409
+PASS  old decision is not applied to the new attempt - 409 STALE_COMMAND
+PASS  same decision again: same result; other decision refused - edit 200 200 409
+PASS  same decision again: same result; other decision refused - shell 200 200 409
+PASS  work continues - COMPLETED
+HISTORY session.create=COMPLETED/sent 1, session.permission(once)=COMPLETED/sent 1, session.permission(once)=COMPLETED/sent 1, session.message=COMPLETED/sent 1, session.permission(once)=COMPLETED/sent 1, session.stop=COMPLETED/sent 1, session.message=COMPLETED/sent 1, session.permission(once)=COMPLETED/sent 1, session.permission(once)=COMPLETED/sent 1
+PASS  every command final and sent once
+PASS  one decision per request
+PASS  spawns equal instructions - 3
+PASS  no instruction text in the ledger
+PASS  no page errors
+NOT-OK 0

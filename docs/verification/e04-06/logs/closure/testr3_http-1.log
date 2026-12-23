@@ -1,0 +1,59 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.35s
+     Running tests/r3_http.rs (/target/debug/build/agent-hq-backend/0d5d85afa5b171c0/out/r3_http-0d5d85afa5b171c0)
+
+running 15 tests
+test r3_a1_two_simultaneous_followups_twelve_rounds ... ok
+test r3_g1_ack_committed_answer_lost ... ok
+test r3_f2_registration_answer_lost_no_duplicate_session ... ok
+test r3_f1_followup_commit_answer_lost_no_duplicate_dispatch ... ok
+test r3_i2_runtime_dies_same_session_tool_survives ... ok
+test r3_i3_control_cancel_with_detached_tool_is_blocked ... ok
+test r3_g2_ack_never_stored ... ok
+test r3_j1_cancel_with_orphaned_background_process ... ok
+test r3_i1_runtime_dies_detached_tool_survives ... ok
+test r3_j2_completion_with_orphaned_background_process ... ok
+test r3_i4_cli_normal_exit_leaves_process ... ok
+test r3_n1_session_view_is_one_snapshot ... FAILED
+test r3_j3_executor_hangs_past_the_grace_window ... ok
+test r3_l1_database_gone_and_back ... ok
+test r3_m1_browser_disconnects_during_dispatch ... ok
+
+failures:
+
+---- r3_n1_session_view_is_one_snapshot stdout ----
+R3 N1 reads=3200 torn=17 [
+    "status=\"completed\" attempt 2 \"REQUESTED\" rev=5",
+    "status=\"completed\" attempt 2 \"REQUESTED\" rev=5",
+    "status=\"completed\" attempt 2 \"REQUESTED\" rev=5",
+    "status=\"completed\" attempt 2 \"REQUESTED\" rev=5",
+    "status=\"completed\" attempt 2 \"REQUESTED\" rev=5",
+    "status=\"completed\" attempt 2 \"REQUESTED\" rev=5",
+    "status=\"completed\" attempt 2 \"REQUESTED\" rev=5",
+    "status=\"completed\" attempt 3 \"REQUESTED\" rev=15",
+    "status=\"completed\" attempt 3 \"REQUESTED\" rev=15",
+    "status=\"completed\" attempt 5 \"REQUESTED\" rev=32",
+    "status=\"completed\" attempt 5 \"REQUESTED\" rev=32",
+    "status=\"completed\" attempt 5 \"REQUESTED\" rev=32",
+    "status=\"completed\" attempt 5 \"REQUESTED\" rev=32",
+    "status=\"completed\" attempt 6 \"REQUESTED\" rev=45",
+    "status=\"completed\" attempt 6 \"REQUESTED\" rev=45",
+    "status=\"completed\" attempt 6 \"REQUESTED\" rev=45",
+    "status=\"completed\" attempt 6 \"REQUESTED\" rev=45",
+]
+
+thread 'r3_n1_session_view_is_one_snapshot' (1665) panicked at tests/r3_http.rs:1226:5:
+one answer mixes two registry revisions
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    r3_n1_session_view_is_one_snapshot
+
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 93.01s
+
+error: test failed, to rerun pass `--test r3_http`

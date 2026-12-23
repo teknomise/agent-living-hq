@@ -1,0 +1,15 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.44s
+     Running tests/containment.rs (/target/debug/build/agent-hq-backend/6413b1e50b55a31e/out/containment-6413b1e50b55a31e)
+
+running 3 tests
+test r4_t13_a_missing_program_is_proof_that_nothing_ran ... ok
+test r4_t02_a_finished_root_does_not_hide_its_session ... ok
+test r4_t04_t11_orphans_are_found_and_never_mixed_up ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.12s
+

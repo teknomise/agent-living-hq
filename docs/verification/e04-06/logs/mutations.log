@@ -1,0 +1,20 @@
+satu perlindungan dibuang per baris; kolom kanan = uji yang menangkapnya
+m1 | TOTAL passed=3 failed=1 | t02_eight_identical_requests_have_one_effect 
+m4 | TOTAL passed=1 failed=1 | t10_t16_a_lost_answer_to_a_decision_is_settled_by_the_runtime 
+m7 | TOTAL passed=0 failed=1 | t07_t16_a_command_lost_on_the_way_is_settled_by_the_ledger_and_never_resent 
+m10 | TOTAL passed=2 failed=1 | e0406_input_and_stop_run_once_per_id 
+m13 | TOTAL passed=0 failed=1 | t02_t03_t12_plain_executions_use_the_same_ledger 
+m5 | TOTAL passed=12 failed=3 | t10_duplicate_permission_replies_are_applied_once t10_t16_a_lost_answer_to_a_decision_is_settled_by_the_runtime t11_a_second_different_decision_is_refused 
+m11 | TOTAL passed=0 failed=1 | t13_commands_of_an_old_attempt_and_expired_replies_do_nothing 
+m14 | TOTAL passed=0 failed=1 | t04_a_browser_that_disconnects_and_repeats_gets_the_same_command 
+m3 | TOTAL passed=1 failed=1 | t15_t16_an_older_copy_of_the_ledger_proves_nothing 
+m6 | TOTAL passed=0 failed=1 | t11_a_second_different_decision_is_refused 
+m9 | TOTAL passed=2 failed=1 | e0406_a_command_bound_to_another_ledger_is_refused 
+m15 | TOTAL passed=0 failed=2 | t15_t16_a_deleted_ledger_proves_nothing t15_t16_an_older_copy_of_the_ledger_proves_nothing 
+m2 | command_ledger::tests::absence_proves_nothing_... (tingkat HTTP tetap lulus: jumlah entri juga menjaga)
+m8 | e0406_a_closed_command_id_never_runs
+m12 | t06_t07_t15_open_executions_are_looked_up_not_sent
+m16 | t06_t07_t15_open_decisions_and_stops_are_looked_up_not_sent
+m17 | TOTAL passed=0 failed=1 | t06_t11_t16_sent_and_unsent_exclude_each_other 
+m18 | TOTAL passed=0 failed=1 | t06_t11_t16_sent_and_unsent_exclude_each_other 
+m19 | TOTAL passed=0 failed=1 | t08_t11_an_unsent_decision_does_not_block_the_other_one 

@@ -1,0 +1,16 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.81s
+
+running 5 tests
+     Running tests/foundation.rs (/target/debug/build/agent-hq-backend/baa87fbad1c24fbd/out/foundation-baa87fbad1c24fbd)
+test f02_workspace_registry_security ... ok
+test f03_profile_and_restart_persistence ... ok
+test f04_password_storage_and_anon_denial ... ok
+test f05_csrf_origin_host_contract ... ok
+test f01_authentication_lifecycle ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.52s
+

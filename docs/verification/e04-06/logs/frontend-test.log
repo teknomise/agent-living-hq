@@ -1,0 +1,620 @@
+
+> react-example@0.0.0 test
+> tsx --test tests/*.test.ts
+
+TAP version 13
+# Subtest: mergeEvents dedupes by event_id and orders by stream_seq
+ok 1 - mergeEvents dedupes by event_id and orders by stream_seq
+  ---
+  duration_ms: 2.677268
+  type: 'test'
+  ...
+# Subtest: mergeEvents is idempotent for replayed batches
+ok 2 - mergeEvents is idempotent for replayed batches
+  ---
+  duration_ms: 0.354856
+  type: 'test'
+  ...
+# Subtest: error mapping helpers classify auth failures
+ok 3 - error mapping helpers classify auth failures
+  ---
+  duration_ms: 0.348022
+  type: 'test'
+  ...
+# Subtest: unresolved statuses cover pending/processing/failed/unknown
+ok 4 - unresolved statuses cover pending/processing/failed/unknown
+  ---
+  duration_ms: 2.65871
+  type: 'test'
+  ...
+# Subtest: getUnresolvedRequests filters to unresolved
+ok 5 - getUnresolvedRequests filters to unresolved
+  ---
+  duration_ms: 0.506785
+  type: 'test'
+  ...
+# Subtest: session scoping filters by sessionId
+ok 6 - session scoping filters by sessionId
+  ---
+  duration_ms: 0.462571
+  type: 'test'
+  ...
+# Subtest: getPrimaryAttention returns highest-priority type with total count
+ok 7 - getPrimaryAttention returns highest-priority type with total count
+  ---
+  duration_ms: 0.468629
+  type: 'test'
+  ...
+# Subtest: getPrimaryAttention empty session
+ok 8 - getPrimaryAttention empty session
+  ---
+  duration_ms: 0.390295
+  type: 'test'
+  ...
+# Subtest: getPrimaryAttention respects custom status set (office semantics)
+ok 9 - getPrimaryAttention respects custom status set (office semantics)
+  ---
+  duration_ms: 0.256202
+  type: 'test'
+  ...
+# Subtest: work review helpers split pending vs history
+ok 10 - work review helpers split pending vs history
+  ---
+  duration_ms: 0.536858
+  type: 'test'
+  ...
+# Subtest: proxy forwards the browser Host unchanged so Origin == Host reaches the Control Plane
+ok 11 - proxy forwards the browser Host unchanged so Origin == Host reaches the Control Plane
+  ---
+  duration_ms: 898.352267
+  type: 'test'
+  ...
+# Subtest: a foreign Origin stays foreign through the proxy (CSRF protection not weakened)
+ok 12 - a foreign Origin stays foreign through the proxy (CSRF protection not weakened)
+  ---
+  duration_ms: 96.882079
+  type: 'test'
+  ...
+# Subtest: vite.config.ts keeps the safe proxy settings
+ok 13 - vite.config.ts keeps the safe proxy settings
+  ---
+  duration_ms: 0.693672
+  type: 'test'
+  ...
+# Subtest: resolveDockTier maps breakpoints
+ok 14 - resolveDockTier maps breakpoints
+  ---
+  duration_ms: 1.585034
+  type: 'test'
+  ...
+# Subtest: formatRoomLabel title-cases words, preserves &
+ok 15 - formatRoomLabel title-cases words, preserves &
+  ---
+  duration_ms: 0.391408
+  type: 'test'
+  ...
+# Subtest: parser turns the real runtime event stream into text + tool activity, nothing invented
+ok 16 - parser turns the real runtime event stream into text + tool activity, nothing invented
+  ---
+  duration_ms: 3.999054
+  type: 'test'
+  ...
+# Subtest: parser keeps non-JSON output verbatim and waits for an unfinished last line while streaming
+ok 17 - parser keeps non-JSON output verbatim and waits for an unfinished last line while streaming
+  ---
+  duration_ms: 0.83567
+  type: 'test'
+  ...
+# Subtest: stream reducer: snapshot baseline, strictly-after events, duplicates ignored, gaps reported
+ok 18 - stream reducer: snapshot baseline, strictly-after events, duplicates ignored, gaps reported
+  ---
+  duration_ms: 0.668887
+  type: 'test'
+  ...
+# Subtest: reload mid-run: a second connection starts from the snapshot, never duplicating text
+ok 19 - reload mid-run: a second connection starts from the snapshot, never duplicating text
+  ---
+  duration_ms: 0.443828
+  type: 'test'
+  ...
+# Subtest: session mapping: LIVE only on Executor-proven running; unknown is read-only; model UNVERIFIED
+ok 20 - session mapping: LIVE only on Executor-proven running; unknown is read-only; model UNVERIFIED
+  ---
+  duration_ms: 37.186084
+  type: 'test'
+  ...
+# Subtest: live attempt text comes from the stream of THAT attempt only
+ok 21 - live attempt text comes from the stream of THAT attempt only
+  ---
+  duration_ms: 1.15008
+  type: 'test'
+  ...
+# Subtest: Communication: LIVE badge, Stop and composer reflect evidence; identity chain is shown
+ok 22 - Communication: LIVE badge, Stop and composer reflect evidence; identity chain is shown
+  ---
+  duration_ms: 39.62659
+  type: 'test'
+  ...
+# Subtest: Communication: no session => the new-session form, never a fabricated session
+ok 23 - Communication: no session => the new-session form, never a fabricated session
+  ---
+  duration_ms: 0.687593
+  type: 'test'
+  ...
+# Subtest: browser->server contract: only workspace id, prompt and request id leave the browser
+ok 24 - browser->server contract: only workspace id, prompt and request id leave the browser
+  ---
+  duration_ms: 25.741127
+  type: 'test'
+  ...
+# Subtest: parser reads official server API events: text deltas merge, tool name from input.started, no unknowns
+ok 25 - parser reads official server API events: text deltas merge, tool name from input.started, no unknowns
+  ---
+  duration_ms: 1.62598
+  type: 'test'
+  ...
+# Subtest: live stream keeps official API events as JSON lines after the snapshot head, in order, without duplicates
+ok 26 - live stream keeps official API events as JSON lines after the snapshot head, in order, without duplicates
+  ---
+  duration_ms: 0.622648
+  type: 'test'
+  ...
+# Subtest: permission card appears only for a real runtime request and offers once/reject only
+ok 27 - permission card appears only for a real runtime request and offers once/reject only
+  ---
+  duration_ms: 31.562679
+  type: 'test'
+  ...
+# Subtest: permission reply contract: only the decision leaves the browser
+ok 28 - permission reply contract: only the decision leaves the browser
+  ---
+  duration_ms: 0.78281
+  type: 'test'
+  ...
+# Subtest: work context + evidence come from the server; completion is never acceptance
+ok 29 - work context + evidence come from the server; completion is never acceptance
+  ---
+  duration_ms: 1.202045
+  type: 'test'
+  ...
+# Subtest: two concurrent sends in one session retain stable unique identities; no message dropped
+ok 30 - two concurrent sends in one session retain stable unique identities; no message dropped
+  ---
+  duration_ms: 2.82922
+  type: 'test'
+  ...
+# Subtest: duplicate message identity in same session is ignored; identical ids across sessions are independent
+ok 31 - duplicate message identity in same session is ignored; identical ids across sessions are independent
+  ---
+  duration_ms: 0.561649
+  type: 'test'
+  ...
+# Subtest: independent sends across multiple sessions never modify other sessions
+ok 32 - independent sends across multiple sessions never modify other sessions
+  ---
+  duration_ms: 0.937794
+  type: 'test'
+  ...
+# Subtest: out-of-order delivery updates target only the correct message + session; duplicates are no-ops
+ok 33 - out-of-order delivery updates target only the correct message + session; duplicates are no-ops
+  ---
+  duration_ms: 0.78917
+  type: 'test'
+  ...
+# Subtest: cannot regress delivery status on sending-only transition
+ok 34 - cannot regress delivery status on sending-only transition
+  ---
+  duration_ms: 0.722559
+  type: 'test'
+  ...
+# Subtest: stale events append transcript but cannot regress lastActivity or summary
+ok 35 - stale events append transcript but cannot regress lastActivity or summary
+  ---
+  duration_ms: 27.0161
+  type: 'test'
+  ...
+# Subtest: delayed agent messages are uniquely retained; session activity only updates for matching session
+ok 36 - delayed agent messages are uniquely retained; session activity only updates for matching session
+  ---
+  duration_ms: 0.993467
+  type: 'test'
+  ...
+# Subtest: agent message timestamps are emitted; user message timestamps preserved
+ok 37 - agent message timestamps are emitted; user message timestamps preserved
+  ---
+  duration_ms: 0.425986
+  type: 'test'
+  ...
+# Subtest: permission-related updates interleaved with conversation activity stay session-scoped + monotonic
+ok 38 - permission-related updates interleaved with conversation activity stay session-scoped + monotonic
+  ---
+  duration_ms: 1.023378
+  type: 'test'
+  ...
+# Subtest: unknown message id returns prev; unknown session id returns prev
+ok 39 - unknown message id returns prev; unknown session id returns prev
+  ---
+  duration_ms: 0.823658
+  type: 'test'
+  ...
+# Subtest: a command whose answer was lost keeps its id until there is a definite answer
+ok 40 - a command whose answer was lost keeps its id until there is a definite answer
+  ---
+  duration_ms: 1.779267
+  type: 'test'
+  ...
+# Subtest: two simultaneous clicks are one command
+ok 41 - two simultaneous clicks are one command
+  ---
+  duration_ms: 1.484802
+  type: 'test'
+  ...
+# Subtest: a stop can be repeated after any answer, and keeps its id after a lost one
+ok 42 - a stop can be repeated after any answer, and keeps its id after a lost one
+  ---
+  duration_ms: 0.675907
+  type: 'test'
+  ...
+# Subtest: an uncertain command is never described as failed or done
+ok 43 - an uncertain command is never described as failed or done
+  ---
+  duration_ms: 0.613503
+  type: 'test'
+  ...
+# Subtest: stop and permission reply name the command and the attempt they are for
+ok 44 - stop and permission reply name the command and the attempt they are for
+  ---
+  duration_ms: 44.53875
+  type: 'test'
+  ...
+# Subtest: runtime permission requests: pending/failed → processing → approved/rejected; terminal replays no-op
+ok 45 - runtime permission requests: pending/failed → processing → approved/rejected; terminal replays no-op
+  ---
+  duration_ms: 4.278239
+  type: 'test'
+  ...
+# Subtest: runtime permission requests reject mismatched type + invalid status + unknown id
+ok 46 - runtime permission requests reject mismatched type + invalid status + unknown id
+  ---
+  duration_ms: 0.867386
+  type: 'test'
+  ...
+# Subtest: runtime permission invalid starting statuses cannot be processed or resolved
+ok 47 - runtime permission invalid starting statuses cannot be processed or resolved
+  ---
+  duration_ms: 3.107792
+  type: 'test'
+  ...
+# Subtest: user input requests: unresolved → resolved once; closed statuses cannot reprocess
+ok 48 - user input requests: unresolved → resolved once; closed statuses cannot reprocess
+  ---
+  duration_ms: 3.837032
+  type: 'test'
+  ...
+# Subtest: formal work reviews: pending → approved/rejected/changes_requested once; no runtime permission leakage
+ok 49 - formal work reviews: pending → approved/rejected/changes_requested once; no runtime permission leakage
+  ---
+  duration_ms: 1.903443
+  type: 'test'
+  ...
+# Subtest: formal work review invalid state + type checks
+ok 50 - formal work review invalid state + type checks
+  ---
+  duration_ms: 0.943911
+  type: 'test'
+  ...
+# Subtest: blocked execution requests: pending/failed → resolved retry/dismiss once; type + terminal checks
+ok 51 - blocked execution requests: pending/failed → resolved retry/dismiss once; type + terminal checks
+  ---
+  duration_ms: 5.296681
+  type: 'test'
+  ...
+# Subtest: attention counters + session status synchronized for every resolution type
+ok 52 - attention counters + session status synchronized for every resolution type
+  ---
+  duration_ms: 1.171401
+  type: 'test'
+  ...
+# Subtest: formal work reviews remain distinct from runtime permission requests in rendering data + transformations
+ok 53 - formal work reviews remain distinct from runtime permission requests in rendering data + transformations
+  ---
+  duration_ms: 1.057597
+  type: 'test'
+  ...
+# Subtest: accountFromPrincipal uses only the authenticated principal
+ok 54 - accountFromPrincipal uses only the authenticated principal
+  ---
+  duration_ms: 2.240927
+  type: 'test'
+  ...
+# Subtest: createEmptyDataset has no sessions, requests, work items, evidence or tasks
+ok 55 - createEmptyDataset has no sessions, requests, work items, evidence or tasks
+  ---
+  duration_ms: 1.319063
+  type: 'test'
+  ...
+# Subtest: countConnectedSessions ignores historical and disconnected sessions
+ok 56 - countConnectedSessions ignores historical and disconnected sessions
+  ---
+  duration_ms: 0.763683
+  type: 'test'
+  ...
+# Subtest: backendStatusFrom distinguishes ok / degraded / unreachable
+ok 57 - backendStatusFrom distinguishes ok / degraded / unreachable
+  ---
+  duration_ms: 0.413155
+  type: 'test'
+  ...
+# Subtest: HUD shows NO LIVE badge when there is no actual session (backend ok)
+ok 58 - HUD shows NO LIVE badge when there is no actual session (backend ok)
+  ---
+  duration_ms: 31.867015
+  type: 'test'
+  ...
+# Subtest: HUD backend indicator never claims LIVE or an agent, in every backend state
+ok 59 - HUD backend indicator never claims LIVE or an agent, in every backend state
+  ---
+  duration_ms: 32.150067
+  type: 'test'
+  ...
+# Subtest: HUD shows LIVE only when a session is actually connected
+ok 60 - HUD shows LIVE only when a session is actually connected
+  ---
+  duration_ms: 14.88108
+  type: 'test'
+  ...
+# Subtest: Attention Center popover is not rendered by default and opens by interaction state
+ok 61 - Attention Center popover is not rendered by default and opens by interaction state
+  ---
+  duration_ms: 17.004086
+  type: 'test'
+  ...
+# Subtest: App starts with the Attention Center closed and no seeded selection (source guard)
+ok 62 - App starts with the Attention Center closed and no seeded selection (source guard)
+  ---
+  duration_ms: 1.017782
+  type: 'test'
+  ...
+# Subtest: Office with no sessions renders the standby artwork and no seeded identity
+ok 63 - Office with no sessions renders the standby artwork and no seeded identity
+  ---
+  duration_ms: 11.435989
+  type: 'test'
+  ...
+# Subtest: Office characters are data-driven: a real waiting session produces its own label
+ok 64 - Office characters are data-driven: a real waiting session produces its own label
+  ---
+  duration_ms: 8.843021
+  type: 'test'
+  ...
+# Subtest: HUD with the authenticated account renders no seeded identity
+ok 65 - HUD with the authenticated account renders no seeded identity
+  ---
+  duration_ms: 8.393764
+  type: 'test'
+  ...
+# Subtest: Organization view shows the authenticated user and no invented departments
+ok 66 - Organization view shows the authenticated user and no invented departments
+  ---
+  duration_ms: 3.286633
+  type: 'test'
+  ...
+# Subtest: no source file outside the demo fixture contains seeded identity text
+ok 67 - no source file outside the demo fixture contains seeded identity text
+  ---
+  duration_ms: 3.358309
+  type: 'test'
+  ...
+# Subtest: standby artwork is a separate derived asset; the approved original is untouched
+ok 68 - standby artwork is a separate derived asset; the approved original is untouched
+  ---
+  duration_ms: 8.559854
+  type: 'test'
+  ...
+# Subtest: standby artwork carries no baked-in selection frame around Waiting Area
+ok 69 - standby artwork carries no baked-in selection frame around Waiting Area
+  ---
+  duration_ms: 112.493524
+  type: 'test'
+  ...
+# Subtest: standby artwork has no human figures in the Development Room desk row
+ok 70 - standby artwork has no human figures in the Development Room desk row
+  ---
+  duration_ms: 75.330652
+  type: 'test'
+  ...
+# Subtest: Office renders exactly one dynamic selection frame, on the room that is selected
+ok 71 - Office renders exactly one dynamic selection frame, on the room that is selected
+  ---
+  duration_ms: 37.343358
+  type: 'test'
+  ...
+# Subtest: cloneDataset produces a deep copy
+ok 72 - cloneDataset produces a deep copy
+  ---
+  duration_ms: 3.453228
+  type: 'test'
+  ...
+# Subtest: buildInitialPanels picks active sessions up to maxCount and falls back to first sessions
+ok 73 - buildInitialPanels picks active sessions up to maxCount and falls back to first sessions
+  ---
+  duration_ms: 0.63454
+  type: 'test'
+  ...
+# Subtest: getVisiblePanelLimit maps layouts
+ok 74 - getVisiblePanelLimit maps layouts
+  ---
+  duration_ms: 0.181988
+  type: 'test'
+  ...
+# Subtest: markRequestProcessing sets processing and clears error
+ok 75 - markRequestProcessing sets processing and clears error
+  ---
+  duration_ms: 0.434624
+  type: 'test'
+  ...
+# Subtest: applyPermissionDecision approved resolves request, keeps other sessions, marks session live when nothing pending
+ok 76 - applyPermissionDecision approved resolves request, keeps other sessions, marks session live when nothing pending
+  ---
+  duration_ms: 0.895356
+  type: 'test'
+  ...
+# Subtest: applyPermissionDecision rejected uses rejection wording
+ok 77 - applyPermissionDecision rejected uses rejection wording
+  ---
+  duration_ms: 0.425174
+  type: 'test'
+  ...
+# Subtest: applyPermissionDecision unknown request returns prev
+ok 78 - applyPermissionDecision unknown request returns prev
+  ---
+  duration_ms: 0.405902
+  type: 'test'
+  ...
+# Subtest: session remains needs-you when another pending request exists
+ok 79 - session remains needs-you when another pending request exists
+  ---
+  duration_ms: 0.431584
+  type: 'test'
+  ...
+# Subtest: applyUserInputReply resolves request and updates session status/summary
+ok 80 - applyUserInputReply resolves request and updates session status/summary
+  ---
+  duration_ms: 0.972909
+  type: 'test'
+  ...
+# Subtest: applyUserInputReply returns prev when already resolved
+ok 81 - applyUserInputReply returns prev when already resolved
+  ---
+  duration_ms: 0.69099
+  type: 'test'
+  ...
+# Subtest: applyResolveBlockedRequest retry resolves, marks session, appends records
+ok 82 - applyResolveBlockedRequest retry resolves, marks session, appends records
+  ---
+  duration_ms: 0.69262
+  type: 'test'
+  ...
+# Subtest: applyResolveBlockedRequest dismiss clears working label
+ok 83 - applyResolveBlockedRequest dismiss clears working label
+  ---
+  duration_ms: 0.367861
+  type: 'test'
+  ...
+# Subtest: applyResolveBlockedRequest rejects unknown or already-resolved requests
+ok 84 - applyResolveBlockedRequest rejects unknown or already-resolved requests
+  ---
+  duration_ms: 0.31618
+  type: 'test'
+  ...
+# Subtest: canApproveWorkItem enforces safeguards
+ok 85 - canApproveWorkItem enforces safeguards
+  ---
+  duration_ms: 0.412856
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision rejects when not pending
+ok 86 - applyWorkReviewDecision rejects when not pending
+  ---
+  duration_ms: 0.382743
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision blocks approval when safeguards fail
+ok 87 - applyWorkReviewDecision blocks approval when safeguards fail
+  ---
+  duration_ms: 1.474558
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision approved happy path
+ok 88 - applyWorkReviewDecision approved happy path
+  ---
+  duration_ms: 0.526062
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision changes_requested always allowed on pending, session follows pending requests
+ok 89 - applyWorkReviewDecision changes_requested always allowed on pending, session follows pending requests
+  ---
+  duration_ms: 0.377907
+  type: 'test'
+  ...
+# Subtest: addUserMessage appends sending user message without touching permission requests
+ok 90 - addUserMessage appends sending user message without touching permission requests
+  ---
+  duration_ms: 0.451359
+  type: 'test'
+  ...
+# Subtest: markMessageDelivered flips only matching message
+ok 91 - markMessageDelivered flips only matching message
+  ---
+  duration_ms: 0.450954
+  type: 'test'
+  ...
+# Subtest: addAgentReply appends agent message quoting user text
+ok 92 - addAgentReply appends agent message quoting user text
+  ---
+  duration_ms: 22.17473
+  type: 'test'
+  ...
+# Subtest: findRoomForTask maps room labels to ids with waiting fallback
+ok 93 - findRoomForTask maps room labels to ids with waiting fallback
+  ---
+  duration_ms: 0.296243
+  type: 'test'
+  ...
+# Subtest: findRoomForTask maps every canonical room id, label, and shortLabel
+ok 94 - findRoomForTask maps every canonical room id, label, and shortLabel
+  ---
+  duration_ms: 0.350912
+  type: 'test'
+  ...
+# Subtest: getCurrentViewSummary covers workspace modes
+ok 95 - getCurrentViewSummary covers workspace modes
+  ---
+  duration_ms: 0.228377
+  type: 'test'
+  ...
+# Subtest: buildSessionTranscript names file and serializes session
+ok 96 - buildSessionTranscript names file and serializes session
+  ---
+  duration_ms: 0.461879
+  type: 'test'
+  ...
+# Subtest: request transformations reject mismatched request kinds
+ok 97 - request transformations reject mismatched request kinds
+  ---
+  duration_ms: 0.430374
+  type: 'test'
+  ...
+# Subtest: applyUserInputReply rejects closed statuses instead of reopening them
+ok 98 - applyUserInputReply rejects closed statuses instead of reopening them
+  ---
+  duration_ms: 0.879404
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision rewrites only matching pending work_ready_for_review requests
+ok 99 - applyWorkReviewDecision rewrites only matching pending work_ready_for_review requests
+  ---
+  duration_ms: 0.427022
+  type: 'test'
+  ...
+# Subtest: concurrent same-session requests keep session needs-you until all are resolved
+ok 100 - concurrent same-session requests keep session needs-you until all are resolved
+  ---
+  duration_ms: 0.415147
+  type: 'test'
+  ...
+# Subtest: timeline ids include request identity for concurrent work in one session
+ok 101 - timeline ids include request identity for concurrent work in one session
+  ---
+  duration_ms: 0.373698
+  type: 'test'
+  ...
+1..101
+# tests 101
+# suites 0
+# pass 101
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 3143.239301

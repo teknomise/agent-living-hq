@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.57s
+== testr3_http-1
+test r3_n1_session_view_is_one_snapshot ... FAILED
+thread 'r3_n1_session_view_is_one_snapshot' (1663) panicked at tests/r3_http.rs:1226:5:
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 86.65s
+error: test failed, to rerun pass `--test r3_http`
+TOTAL passed=14 failed=1

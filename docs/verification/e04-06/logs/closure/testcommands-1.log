@@ -1,0 +1,44 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.55s
+     Running tests/commands.rs (/target/debug/build/agent-hq-backend/7a53a5e5732d0d0e/out/commands-7a53a5e5732d0d0e)
+
+running 32 tests
+test a_repeated_stop_is_answered_without_an_executor ... ok
+test a_reader_cannot_command_take_over_or_read_the_history ... ok
+test a_repeated_instruction_is_answered_before_the_workspace_is_looked_at ... ok
+test plain_executions_start_no_native_work_and_take_no_reserved_id ... ok
+test t02_eight_identical_requests_have_one_effect ... ok
+test an_executor_that_does_not_answer_holds_nobody_and_nothing_is_resent ... ok
+test t01_t06_intent_is_stored_first_and_a_crash_before_sending_sends_nothing ... ok
+test t02_t03_t12_plain_executions_use_the_same_ledger ... ok
+test t03_an_id_cannot_be_used_for_something_else ... ok
+test t04_a_browser_that_disconnects_and_repeats_gets_the_same_command ... ok
+test t05_t09_t17_replays_and_history_survive_restarts_of_both_sides ... ok
+test t06_t11_t16_sent_and_unsent_exclude_each_other ... ok
+test t07_crash_between_dispatch_and_acknowledgement ... ok
+test t06_t07_t15_open_executions_are_looked_up_not_sent ... ok
+test t06_t07_t15_open_decisions_and_stops_are_looked_up_not_sent ... ok
+test t10_duplicate_permission_replies_are_applied_once ... ok
+test t08_t11_an_unsent_decision_does_not_block_the_other_one ... ok
+test t10_t16_a_lost_answer_to_a_decision_is_settled_by_the_runtime ... ok
+test t10_t16_crash_during_a_decision ... ok
+test t11_a_second_different_decision_is_refused ... ok
+test t12_duplicate_stops_are_one_stop ... ok
+test t07_t16_a_command_lost_on_the_way_is_settled_by_the_ledger_and_never_resent ... ok
+test t08_a_database_timeout_with_an_ambiguous_commit_sends_nothing ... ok
+test t12_a_stop_racing_the_normal_end_agrees_with_the_outcome ... ok
+test t12_t16_crash_during_a_stop ... ok
+test t13_commands_of_an_old_attempt_and_expired_replies_do_nothing ... ok
+test t14_commands_of_different_owners_are_separate ... ok
+test t15_an_unreachable_executor_leaves_the_command_unsent ... ok
+test terminal_input_leaves_nothing_to_guess_from ... ok
+test t15_t16_a_deleted_ledger_proves_nothing ... ok
+test t15_t16_an_older_copy_of_the_ledger_proves_nothing ... ok
+test t15_t16_an_older_copy_of_the_ledger_proves_nothing_after_it_has_grown ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 105.24s
+

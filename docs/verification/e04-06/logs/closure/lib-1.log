@@ -1,0 +1,51 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.80s
+     Running unittests src/lib.rs (/target/debug/build/agent-hq-backend/7fb09de443d3aba2/out/agent_hq_backend-7fb09de443d3aba2)
+
+running 41 tests
+test command_ledger::tests::an_attempt_settles_its_command_without_inventing_a_result ... ok
+test command_ledger::tests::nothing_leads_back_to_unsent_and_final_states_are_final ... ok
+test command_ledger::tests::absence_proves_nothing_in_another_an_older_or_a_purged_ledger ... ok
+test containment::tests::a_reused_pid_is_another_process ... ok
+test command_ledger::tests::the_digest_separates_kind_and_parts ... ok
+test containment::tests::a_process_belongs_to_the_execution_it_descends_from ... ok
+test containment::tests::an_orphan_is_attributed_by_identity_token_or_session_and_never_guessed ... ok
+test db::tests::faults_are_told_apart_and_the_cause_is_kept ... ok
+test db::tests::only_contention_is_retried_patiently_and_never_without_end ... ok
+test ledger::tests::a_missing_final_newline_does_not_spoil_the_ledger ... ok
+test ledger::tests::a_voided_command_is_closed_for_good ... ok
+test ledger::tests::executing_record_without_instance_reads_as_unknown ... ok
+test ledger::tests::a_ledger_can_be_told_from_a_new_one_and_from_an_older_copy ... ok
+test ledger::tests::t03_epoch_marks_rollback_and_instance_id_is_kept_per_spawn ... ok
+test oc_api::tests::base64_matches_reference_vectors ... ok
+test oc_api::tests::chunked_decoder_handles_split_chunks ... ok
+test oc_api::tests::request_and_sse_against_loopback_server ... ok
+test request_identity::tests::digest_separates_every_field_and_is_stable ... ok
+test request_identity::tests::new_records_compare_by_digest_only ... ok
+test request_identity::tests::older_records_match_only_when_everything_was_kept ... ok
+test session_state::tests::a_recorded_non_spawn_settles_a_lost_refusal ... ok
+test session_state::tests::an_exit_without_proof_that_everything_stopped_ends_nothing ... ok
+test session_state::tests::attempt_ended_phases_are_sinks ... ok
+test session_state::tests::attempt_requested_is_initial_only ... ok
+test session_state::tests::cancel_unverified_and_unknown_are_unresolved_not_ended ... ok
+test session_state::tests::connection_strings_round_trip ... ok
+test session_state::tests::evidence_matrix_accepts_only_matching_proof ... ok
+test session_state::tests::evidence_must_come_from_the_bound_executor_instance ... ok
+test session_state::tests::freshness_is_derived_not_stored ... ok
+test session_state::tests::never_ran_evidence_requires_no_executor_session_and_a_grace_window ... ok
+test session_state::tests::phase_to_state_mapping_matches_e03 ... ok
+test session_state::tests::running_never_goes_back_to_executing ... ok
+test session_state::tests::session_live_states_reach_every_later_state ... ok
+test session_state::tests::session_nothing_returns_to_created ... ok
+test session_state::tests::session_settled_states_only_leave_through_a_new_attempt ... ok
+test ledger::tests::purging_is_remembered ... ok
+test session_state::tests::unknown_is_not_ended_and_never_settles_a_session ... ok
+test session_store::tests::ended_phases_in_sql_are_the_ended_phases_of_the_state_machine ... ok
+test session_state::tests::strings_round_trip_and_match_e03_values ... ok
+test command_ledger::tests::terminal_input_cannot_be_guessed_from_its_fingerprint ... ok
+test db::tests::a_round_is_repeated_only_for_the_faults_that_allow_it ... ok
+
+test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+

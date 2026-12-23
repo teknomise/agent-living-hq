@@ -1,0 +1,27 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.60s
+     Running tests/integrity.rs (/target/debug/build/agent-hq-backend/ed709c2df5326301/out/integrity-ed709c2df5326301)
+
+running 16 tests
+test r2b_successor_instance_can_only_report_unknown_or_reconciled_running ... ok
+test r2b_attempt_without_instance_id_stays_unknown_and_usable ... ok
+test r2b_t04_reports_of_another_executor_instance_are_refused ... ok
+test r2b_migration_v6_resyncs_partial_updates_and_is_idempotent ... ok
+test r2b_t05_late_watcher_of_an_old_attempt_cannot_touch_the_new_one ... ok
+test r2b_t09_unconditional_writers_are_serialised_not_lost ... ok
+test r2b_t06_t07_t08_no_regression_without_a_new_attempt ... ok
+test r2b_t09_writers_with_the_same_revision_cannot_lose_an_update ... ok
+test r2b_t11_open_attempt_for_a_missing_session_is_refused ... ok
+test r2b_t10_stale_write_with_the_same_state_value_is_refused ... ok
+test r2b_t12_inconsistent_attempt_numbers_are_refused ... ok
+test r2b_t13_fault_while_opening_leaves_no_partial_state ... ok
+test r2b_t16_racing_cancel_and_terminal_reports_agree ... ok
+test r2b_t17_followups_racing_the_terminal_update_keep_the_claim_intact ... ok
+test r2b_t14_fault_in_terminal_update_or_ack_keeps_everything_consistent ... ok
+test r2b_unresolved_older_attempt_does_not_drive_the_session ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.17s
+

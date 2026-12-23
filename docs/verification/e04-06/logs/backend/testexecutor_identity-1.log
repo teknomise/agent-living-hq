@@ -1,0 +1,31 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.75s
+     Running tests/executor_identity.rs (/target/debug/build/agent-hq-backend/cae980ca89599169/out/executor_identity-cae980ca89599169)
+
+running 4 tests
+[poc01-executor] listening socket=/tmp/r2b-exec-14-0/ipc/executor.sock instance=exi-43094106bfcdc21a4b7cfc2e2824f1a2 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-1/ipc/executor.sock instance=exi-704a9473410130354424fc51516be3a9 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-2/ipc/executor.sock instance=exi-20f1c32397862861933c71d0c9b1f086 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-3/ipc/executor.sock instance=exi-297d5f2cbdb40ad4fdf6373ba48ab37e ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-0/ipc/executor.sock instance=exi-4b2e723387347ec8bc39b3ddf2651f7a ledger_epoch=1
+[poc01-executor] spawned session=exec-b-1 pid=66 sid=66 spawn_count=1
+[poc01-executor] spawned session=exec-io pid=69 sid=69 spawn_count=1
+[poc01-executor] spawned session=exec-1 pid=65 sid=65 spawn_count=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-3/ipc/executor.sock instance=exi-5df67d66a94f9b65ea4b1676d94edc4c ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-1/ipc/executor.sock instance=exi-0c7311098f1bca7b26aceda793586fa2 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-0/ipc/executor.sock instance=exi-9ad5b909313f68c84b4f358385daa0ec ledger_epoch=1
+[poc01-executor] spawned session=exec-2 pid=94 sid=94 spawn_count=2
+[poc01-executor] listening socket=/tmp/r2b-exec-14-2/ipc/executor.sock instance=exi-6071760ea592423d02a25f4372395605 ledger_epoch=1
+[poc01-executor] listening socket=/tmp/r2b-exec-14-3/ipc/executor.sock instance=exi-655dc959b258d8e8dfada3d602268151 ledger_epoch=1
+test r2b_t01_t03_instance_id_is_per_boot_and_independent_of_the_ledger_epoch ... ok
+[poc01-executor] spawned session=exec-used pid=107 sid=107 spawn_count=1
+test e0406_a_closed_command_id_never_runs ... ok
+test e0406_a_command_bound_to_another_ledger_is_refused ... ok
+test e0406_input_and_stop_run_once_per_id ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
