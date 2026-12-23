@@ -1,0 +1,159 @@
+     Running unittests src/lib.rs (/target/debug/build/agent-hq-backend/14d76b0228b909cd/out/agent_hq_backend-14d76b0228b909cd)
+test db::tests::only_contention_is_retried_patiently_and_never_without_end ... ok
+test db::tests::faults_are_told_apart_and_the_cause_is_kept ... ok
+test oc_api::tests::base64_matches_reference_vectors ... ok
+test oc_api::tests::chunked_decoder_handles_split_chunks ... ok
+test ledger::tests::executing_record_without_instance_reads_as_unknown ... ok
+test request_identity::tests::new_records_compare_by_digest_only ... ok
+test request_identity::tests::older_records_match_only_when_everything_was_kept ... ok
+test session_state::tests::attempt_ended_phases_are_sinks ... ok
+test oc_api::tests::request_and_sse_against_loopback_server ... ok
+test session_state::tests::attempt_requested_is_initial_only ... ok
+test session_state::tests::cancel_unverified_and_unknown_are_unresolved_not_ended ... ok
+test session_state::tests::connection_strings_round_trip ... ok
+test session_state::tests::freshness_is_derived_not_stored ... ok
+test request_identity::tests::digest_separates_every_field_and_is_stable ... ok
+test session_state::tests::evidence_must_come_from_the_bound_executor_instance ... ok
+test session_state::tests::never_ran_evidence_requires_no_executor_session_and_a_grace_window ... ok
+test session_state::tests::evidence_matrix_accepts_only_matching_proof ... ok
+test session_state::tests::phase_to_state_mapping_matches_e03 ... ok
+test session_state::tests::running_never_goes_back_to_executing ... ok
+test session_state::tests::session_live_states_reach_every_later_state ... ok
+test session_state::tests::session_nothing_returns_to_created ... ok
+test session_state::tests::session_settled_states_only_leave_through_a_new_attempt ... ok
+test session_state::tests::strings_round_trip_and_match_e03_values ... ok
+test session_state::tests::unknown_is_not_ended_and_never_settles_a_session ... ok
+test session_store::tests::ended_phases_in_sql_are_the_ended_phases_of_the_state_machine ... ok
+test ledger::tests::t03_epoch_marks_rollback_and_instance_id_is_kept_per_spawn ... ok
+test db::tests::a_round_is_repeated_only_for_the_faults_that_allow_it ... ok
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+     Running unittests src/bin/agent-hq-executor.rs (/target/debug/build/agent-hq-backend/c665193d94902460/out/agent_hq_executor-c665193d94902460)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/agent-hq-server.rs (/target/debug/build/agent-hq-backend/99b1ccd1958bb941/out/agent_hq_server-99b1ccd1958bb941)
+test sessions_api::tests::watcher_never_gives_up_on_an_attempt_that_is_not_settled ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/poc-fixture.rs (/target/debug/build/agent-hq-backend/ed9daec15c4c7a5e/out/poc_fixture-ed9daec15c4c7a5e)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/ancestry.rs (/target/debug/build/agent-hq-backend/e80a5a33bb1c6ee6/out/ancestry-e80a5a33bb1c6ee6)
+test descendant_that_left_the_session_blocks_a_clean_report_until_it_is_gone ... ok
+test a_session_without_escapees_is_still_reported_clean ... ok
+test descendant_that_leaves_the_session_during_the_cancellation_is_not_reported_clean ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+     Running tests/cancel_safety.rs (/target/debug/build/agent-hq-backend/d693caab96c952c7/out/cancel_safety-d693caab96c952c7)
+test t08_unknown_to_terminal_rejects_missing_wrong_or_weak_evidence ... ok
+test t01_cancel_unverified_keeps_the_claim_and_is_not_ended ... ok
+test t07_unknown_without_terminal_evidence_keeps_the_claim ... ok
+test t09_cancel_unverified_to_cancelled_needs_valid_cancel_evidence ... ok
+test t03_concurrent_followups_on_an_unresolved_session_are_all_refused ... ok
+test t05_protection_survives_database_kill ... ok
+test t11_evidence_from_a_previous_attempt_cannot_finish_a_new_attempt ... ok
+test t10_valid_evidence_releases_the_claim_exactly_once ... ok
+test t15_provably_pre_spawn_failures_resolve_and_ambiguous_ones_do_not ... ok
+test t17_two_sessions_are_independent ... ok
+test t12_legacy_ambiguous_attempts_do_not_open_new_execution_after_migration ... ok
+test t13_repeated_migration_is_idempotent ... ok
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.33s
+     Running tests/executor_identity.rs (/target/debug/build/agent-hq-backend/cae980ca89599169/out/executor_identity-cae980ca89599169)
+test r2b_t01_t03_instance_id_is_per_boot_and_independent_of_the_ledger_epoch ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests/foundation.rs (/target/debug/build/agent-hq-backend/baa87fbad1c24fbd/out/foundation-baa87fbad1c24fbd)
+test f05_csrf_origin_host_contract ... ok
+test f02_workspace_registry_security ... ok
+test f03_profile_and_restart_persistence ... ok
+test f04_password_storage_and_anon_denial ... ok
+test f01_authentication_lifecycle ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.34s
+     Running tests/hardening.rs (/target/debug/build/agent-hq-backend/d0fdb1168c6ad4cb/out/hardening-d0fdb1168c6ad4cb)
+test r2c_t06_request_ids_of_other_owners_are_invisible ... ok
+test r2c_long_task_texts_are_compared_in_full ... ok
+test r2c_constraint_violations_are_reported_as_such ... ok
+test r2c_older_registrations_are_compared_conservatively ... ok
+test r2c_one_bad_row_does_not_stop_the_start ... ok
+test r2c_t01_t05_a_request_id_stands_for_one_payload ... ok
+test r2c_t07_concurrent_requests_with_one_id_never_mix ... ok
+test r2c_t09_a_lost_race_is_repeated_and_succeeds ... ok
+test r2c_t09_foreign_write_conflicts_are_absorbed ... ok
+test r2c_t12_t16_damaged_rows_from_e03 ... ok
+test r2c_t12_t16_damaged_rows_from_v5 ... ok
+test r2c_t12_t16_damaged_rows_from_v4 ... ok
+test r2c_t12_t16_damaged_rows_from_v6_and_v7 ... ok
+test r2c_t15_ambiguous_rows_stay_blocked_after_restarts ... ok
+test r2c_t10_unanswered_database_is_unavailable_not_a_conflict ... ok
+test r2c_t17_interrupted_migration_is_completed_by_the_next_start ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.85s
+     Running tests/integrity.rs (/target/debug/build/agent-hq-backend/ed709c2df5326301/out/integrity-ed709c2df5326301)
+test r2b_successor_instance_can_only_report_unknown_or_reconciled_running ... ok
+test r2b_attempt_without_instance_id_stays_unknown_and_usable ... ok
+test r2b_t04_reports_of_another_executor_instance_are_refused ... ok
+test r2b_t06_t07_t08_no_regression_without_a_new_attempt ... ok
+test r2b_t05_late_watcher_of_an_old_attempt_cannot_touch_the_new_one ... ok
+test r2b_migration_v6_resyncs_partial_updates_and_is_idempotent ... ok
+test r2b_t11_open_attempt_for_a_missing_session_is_refused ... ok
+test r2b_t10_stale_write_with_the_same_state_value_is_refused ... ok
+test r2b_t09_unconditional_writers_are_serialised_not_lost ... ok
+test r2b_t12_inconsistent_attempt_numbers_are_refused ... ok
+test r2b_t09_writers_with_the_same_revision_cannot_lose_an_update ... ok
+test r2b_unresolved_older_attempt_does_not_drive_the_session ... ok
+test r2b_t13_fault_while_opening_leaves_no_partial_state ... ok
+test r2b_t17_followups_racing_the_terminal_update_keep_the_claim_intact ... ok
+test r2b_t16_racing_cancel_and_terminal_reports_agree ... ok
+test r2b_t14_fault_in_terminal_update_or_ack_keeps_everything_consistent ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.59s
+     Running tests/registry.rs (/target/debug/build/agent-hq-backend/495d7fd1a1b8d85d/out/registry-495d7fd1a1b8d85d)
+test concurrent_registration_of_one_request_yields_one_identity ... ok
+test executor_generation_is_recorded_once_and_ended_attempts_are_frozen ... ok
+test concurrent_followups_open_exactly_one_attempt ... ok
+test connection_state_is_separate_from_execution_state ... ok
+test invalid_transitions_are_rejected_and_leave_rows_unchanged ... ok
+test e03_rows_migrate_in_place ... ok
+test unknown_keeps_the_claim_until_a_proven_end ... ok
+test racing_session_transitions_have_one_winner ... ok
+test registry_persists_across_reconnect_and_database_kill ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+     Running tests/sessions.rs (/target/debug/build/agent-hq-backend/70b28f519385d1ef/out/sessions-70b28f519385d1ef)
+test e03_cancel_cleans_process_tree_and_refuses_resume_state_abuse ... ok
+test e03_cp_restart_with_live_executor_session_reconciles_without_duplicate_spawn ... ok
+test e03_first_session_followup_same_native_session ... ok
+test e04_concurrent_create_of_one_request_registers_one_session_and_one_spawn ... ok
+test e04_concurrent_followups_open_one_attempt_and_one_spawn ... ok
+test e03_server_transport_cancel_interrupts_natively_and_cleans_tree ... ok
+test e04_registry_identity_persists_across_control_plane_restart ... ok
+test e03_server_transport_session_followup_same_native_session_and_policy ... ok
+test e03_server_transport_permission_request_reply_and_refusals ... ok
+test e04_unknown_attempt_never_opens_a_new_attempt ... ok
+test r2a_normal_completion_with_valid_evidence_still_accepts_followup ... ok
+test r2a_unresolved_session_does_not_block_other_sessions ... ok
+test r2b_t01_t02_t03_t04_executor_identity_across_restarts ... ok
+test r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution ... ok
+test r2b_t15_unstored_acknowledgement_is_settled_by_the_same_control_plane ... ok
+test r2b_t15_unstored_acknowledgement_is_settled_after_a_control_plane_restart ... ok
+test r2b_t16_cancel_racing_completion_ends_consistently ... ok
+test r2c_t06_request_id_of_another_owner_leaks_nothing ... ok
+test r2c_t07_concurrent_requests_with_one_id_never_mix ... ok
+test r2c_t01_t05_t08_request_id_is_bound_to_its_payload ... ok
+test r2c_t09_t11_conflicts_are_absorbed_and_never_spawn_twice ... ok
+test r2b_t17_followups_during_completion_keep_the_claim ... ok
+test r2c_t13_t15_replays_of_damaged_sessions_never_dispatch ... ok
+test r2c_t10_unavailable_database_is_reported_as_unavailable ... ok
+test r2a_provably_never_dispatched_attempt_resolves_and_releases_the_claim ... ok
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 42.04s
+     Running tests/streaming.rs (/target/debug/build/agent-hq-backend/749ba51f6540a423/out/streaming-749ba51f6540a423)
+test t01_live_event_delivery ... ok
+test t03_duplicate_and_reconnect_dedupe ... ok
+test t02_multiple_subscribers ... ok
+test t04_reconnect_from_cursor ... ok
+test t06_control_plane_restart ... ok
+test t09_lost_command_ack_reconcile ... ok
+test t10_idempotency_and_conflict ... ok
+test t05_snapshot_boundary_no_gap ... ok
+test t12_stale_permission_and_expiry ... ok
+test t11_executor_restart_uncertain ... ok
+test t13_revocation_stops_delivery ... ok
+test t15_session_privacy_isolation ... ok
+test t07_slow_client_isolation ... ok
+test t14_retention_expired_resync ... ok
+test t16_snapshot_boundary_consistency ... ok
+test t08_burst_overflow_gap ... ok
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.05s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+SUITE_EXIT=0

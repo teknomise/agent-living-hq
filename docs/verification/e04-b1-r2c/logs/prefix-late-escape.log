@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.13s
+== testancestry-1
+test descendant_that_leaves_the_session_during_the_cancellation_is_not_reported_clean ... FAILED
+thread 'descendant_that_leaves_the_session_during_the_cancellation_is_not_reported_clean' (16) panicked at tests/ancestry.rs:109:5:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+error: test failed, to rerun pass `--test ancestry`
+TOTAL passed=2 failed=1

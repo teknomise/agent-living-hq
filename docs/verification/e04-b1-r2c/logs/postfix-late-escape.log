@@ -1,0 +1,20 @@
+   --> tests/streaming.rs:421:5
+    --> tests/streaming.rs:1121:23
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.96s
+== testancestry-1
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s
+== testancestry-2
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+== testancestry-3
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+== testancestry-4
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+== teststreaming-1
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.08s
+== teststreaming-2
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.20s
+== teststreaming-3
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.26s
+== teststreaming-4
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.13s
+TOTAL passed=76 failed=0

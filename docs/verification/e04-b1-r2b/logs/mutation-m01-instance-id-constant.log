@@ -1,0 +1,26 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.16s
+== bins-1
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== lib-1
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.93s
+== testexecutor_identity-1
+test r2b_t01_t03_instance_id_is_per_boot_and_independent_of_the_ledger_epoch ... FAILED
+thread 'r2b_t01_t03_instance_id_is_per_boot_and_independent_of_the_ledger_epoch' (15) panicked at tests/executor_identity.rs:133:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+error: test failed, to rerun pass `--test executor_identity`
+== testintegrity-1
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.05s
+== testsessions-1
+test r2a_normal_completion_with_valid_evidence_still_accepts_followup ... FAILED
+test r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution ... FAILED
+test r2b_t01_t02_t03_t04_executor_identity_across_restarts ... FAILED
+thread 'r2a_normal_completion_with_valid_evidence_still_accepts_followup' (578) panicked at tests/sessions.rs:493:9:
+thread 'r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution' (627) panicked at tests/sessions.rs:475:10:
+thread 'r2b_t01_t02_t03_t04_executor_identity_across_restarts' (749) panicked at tests/sessions.rs:2152:5:
+test result: FAILED. 15 passed; 3 failed; 0 ignored; 0 measured; 1 filtered out; finished in 42.17s
+error: test failed, to rerun pass `--test sessions`
+TOTAL passed=63 failed=4

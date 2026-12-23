@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.51s
+== lib-1
+test db::tests::faults_are_told_apart_and_the_cause_is_kept ... FAILED
+thread 'db::tests::faults_are_told_apart_and_the_cause_is_kept' (16) panicked at src/db.rs:269:9:
+test result: FAILED. 26 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+error: test failed, to rerun pass `--lib`
+== testhardening-1
+test r2c_t07_concurrent_requests_with_one_id_never_mix ... FAILED
+test r2c_t09_foreign_write_conflicts_are_absorbed ... FAILED
+test r2c_t09_a_lost_race_is_repeated_and_succeeds ... FAILED
+thread 'r2c_t07_concurrent_requests_with_one_id_never_mix' (208) panicked at tests/hardening.rs:242:26:
+thread 'r2c_t09_foreign_write_conflicts_are_absorbed' (278) panicked at tests/hardening.rs:369:14:
+thread 'r2c_t09_a_lost_race_is_repeated_and_succeeds' (245) panicked at tests/hardening.rs:317:11:
+test result: FAILED. 12 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.86s
+error: test failed, to rerun pass `--test hardening`
+TOTAL passed=38 failed=4

@@ -1,0 +1,18 @@
+test session_state::tests::cancel_unverified_and_unknown_are_unresolved_not_ended ... FAILED
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `--lib`
+test t05_protection_survives_database_kill ... FAILED
+test t01_cancel_unverified_keeps_the_claim_and_is_not_ended ... FAILED
+test t03_concurrent_followups_on_an_unresolved_session_are_all_refused ... FAILED
+test t09_cancel_unverified_to_cancelled_needs_valid_cancel_evidence ... FAILED
+test t12_legacy_ambiguous_attempts_do_not_open_new_execution_after_migration ... FAILED
+test t13_repeated_migration_is_idempotent ... FAILED
+test t17_two_sessions_are_independent ... FAILED
+test result: FAILED. 5 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.65s
+error: test failed, to rerun pass `--test cancel_safety`
+test r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution ... FAILED
+test r2a_unresolved_session_does_not_block_other_sessions ... FAILED
+test result: FAILED. 12 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.91s
+error: test failed, to rerun pass `--test sessions`
+error: 3 targets failed:
+MUT_DONE

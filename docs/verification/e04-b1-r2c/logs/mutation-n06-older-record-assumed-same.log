@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.31s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+== testhardening-1
+test r2c_older_registrations_are_compared_conservatively ... FAILED
+thread 'r2c_older_registrations_are_compared_conservatively' (16) panicked at tests/hardening.rs:278:5:
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.49s
+error: test failed, to rerun pass `--test hardening`
+TOTAL passed=41 failed=1

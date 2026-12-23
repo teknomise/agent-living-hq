@@ -1,0 +1,12 @@
+PASS  workspace registered
+PASS  normal flow completed with a proven end - phase=COMPLETED report={"status":"VerifiedCleanWithinSession","ended_by":"native_outcome","subtree_verified":true,"escaped":[],"unattributed":[]}
+PASS  instruction carried out
+PASS  no runtime process left
+PASS  follow-up on the same native session, real tool running - 322 sleep 47
+INFO  processes - 203      52     203 /bin2/opencode serve --hostname 127.0.0.1 --port 36515 |     320     301     301 /bin/sh -c sleep 47 |     322     320     301 sleep 47
+INFO  after Stop - phase=CANCELLED stop_verified=true tool=gone report={"status":"VerifiedCleanWithinSession","ended_by":"cancel","subtree_verified":true,"escaped":[],"unattributed":[]}
+PASS  Stop is claimed as verified only when the tool is gone
+PASS  browser says the same as the registry
+PASS  work continues after a proven stop - phase=COMPLETED report={"status":"VerifiedCleanWithinSession","ended_by":"native_outcome","subtree_verified":true,"escaped":[],"unattributed":[]}
+PASS  three instructions, three spawns - 3
+NOT-OK 0

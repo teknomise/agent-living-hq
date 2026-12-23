@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.03s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s
+== testhardening-1
+test r2c_t17_interrupted_migration_is_completed_by_the_next_start ... FAILED
+thread 'r2c_t17_interrupted_migration_is_completed_by_the_next_start' (574) panicked at tests/hardening.rs:721:9:
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.75s
+error: test failed, to rerun pass `--test hardening`
+TOTAL passed=42 failed=1

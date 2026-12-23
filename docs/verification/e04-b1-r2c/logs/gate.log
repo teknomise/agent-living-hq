@@ -1,0 +1,33 @@
+FMT_OK
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.16s
+BUILD=0
+CLIPPY=0
+      1     --> tests/streaming.rs:1013:35
+      1     --> tests/streaming.rs:1013:9
+      1     --> tests/streaming.rs:1014:16
+      1     --> tests/streaming.rs:1121:23
+      1     --> tests/streaming.rs:1368:57
+      1    --> src/bin/agent-hq-server.rs:632:43
+      1    --> src/bin/agent-hq-server.rs:690:20
+      1    --> src/bin/agent-hq-server.rs:719:35
+      1    --> src/bin/agent-hq-server.rs:735:48
+      1    --> src/io.rs:126:11
+      1    --> src/io.rs:318:28
+      1    --> src/ledger.rs:264:6
+      1    --> src/ledger.rs:976:21
+      1    --> tests/foundation.rs:383:9
+      1    --> tests/foundation.rs:439:76
+      1    --> tests/foundation.rs:459:66
+      1    --> tests/foundation.rs:498:58
+      1    --> tests/foundation.rs:530:66
+      1    --> tests/foundation.rs:534:58
+      1    --> tests/foundation.rs:734:70
+      1    --> tests/streaming.rs:421:5
+      1    --> tests/streaming.rs:435:57
+      1    --> tests/streaming.rs:462:47
+      1    --> tests/streaming.rs:909:30
+      1    --> tests/streaming.rs:910:30
+      1   --> src/cancellation.rs:54:1
+      1   --> src/io.rs:47:24
+      1   --> src/io.rs:48:24
+      1   --> src/ledger.rs:56:5

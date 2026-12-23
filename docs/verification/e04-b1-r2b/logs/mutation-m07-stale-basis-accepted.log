@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.56s
+== bins-1
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== lib-1
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.44s
+== testexecutor_identity-1
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+== testintegrity-1
+test r2b_t09_writers_with_the_same_revision_cannot_lose_an_update ... FAILED
+test r2b_t10_stale_write_with_the_same_state_value_is_refused ... FAILED
+thread 'r2b_t09_writers_with_the_same_revision_cannot_lose_an_update' (250) panicked at tests/integrity.rs:448:9:
+thread 'r2b_t10_stale_write_with_the_same_state_value_is_refused' (287) panicked at tests/integrity.rs:509:9:
+test result: FAILED. 13 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.70s
+error: test failed, to rerun pass `--test integrity`
+== testsessions-1
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 43.02s
+TOTAL passed=65 failed=2

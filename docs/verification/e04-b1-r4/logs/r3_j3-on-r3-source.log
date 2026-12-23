@@ -1,0 +1,42 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.62s
+== testr3_http-1
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 51.83s
+== testr3_http-2
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":18,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":14,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":18,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+R3 J3 queued=12 before=["REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED"] first_view=[String("REQUESTED"), String("REQUESTED"), String("RUNNING"), String("RUNNING"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("RUNNING"), String("RUNNING"), String("REQUESTED"), String("RUNNING"), String("RUNNING")] end=["RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "FAILED", "FAILED", "RUNNING", "FAILED", "RUNNING"] spawns=12
+thread 'r3_j3_executor_hangs_past_the_grace_window' (15) panicked at tests/r3_http.rs:1157:5:
+test r3_j3_executor_hangs_past_the_grace_window ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 51.79s
+error: test failed, to rerun pass `--test r3_http`
+== testr3_http-3
+ATT FAILED {"error":"dispatch was never recorded by the Executor"} {"terminal_evidence":{"command_id":"hq-ses-56455fc90e002bac6c6f-a1","executor_instance_id":"exi-fa6e9ccad5a74aa0ec6c4625256d86b9","executor_session_id":"","reason":"NOT_FOUND","source":"ledger_absent"}}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":16,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":13,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":14,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+thread 'r3_j3_executor_hangs_past_the_grace_window' (15) panicked at tests/r3_http.rs:1157:5:
+R3 J3 queued=12 before=["REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED"] first_view=[String("REQUESTED"), String("REQUESTED"), String("RUNNING"), String("REQUESTED"), String("RUNNING"), String("FAILED"), String("REQUESTED"), String("RUNNING"), String("RUNNING"), String("RUNNING"), String("REQUESTED"), String("RUNNING")] end=["RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "FAILED", "RUNNING", "RUNNING", "FAILED", "FAILED", "RUNNING", "FAILED"] spawns=12
+test r3_j3_executor_hangs_past_the_grace_window ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 51.89s
+error: test failed, to rerun pass `--test r3_http`
+== testr3_http-4
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":15,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+R3 J3 queued=12 before=["REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED"] first_view=[String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("RUNNING"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED")] end=["RUNNING", "RUNNING", "RUNNING", "RUNNING", "FAILED", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING"] spawns=12
+thread 'r3_j3_executor_hangs_past_the_grace_window' (15) panicked at tests/r3_http.rs:1157:5:
+test r3_j3_executor_hangs_past_the_grace_window ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 51.95s
+error: test failed, to rerun pass `--test r3_http`
+== testr3_http-5
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":16,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":17,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":16,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":16,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":14,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+ATT FAILED {"code":null,"signal":"Terminated","success":false} {"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":15,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+R3 J3 queued=12 before=["REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED"] first_view=[String("REQUESTED"), String("RUNNING"), String("RUNNING"), String("REQUESTED"), String("RUNNING"), String("REQUESTED"), String("REQUESTED"), String("RUNNING"), String("REQUESTED"), String("REQUESTED"), String("RUNNING"), String("RUNNING")] end=["FAILED", "RUNNING", "RUNNING", "FAILED", "FAILED", "FAILED", "RUNNING", "RUNNING", "RUNNING", "FAILED", "RUNNING", "FAILED"] spawns=12
+thread 'r3_j3_executor_hangs_past_the_grace_window' (15) panicked at tests/r3_http.rs:1157:5:
+test r3_j3_executor_hangs_past_the_grace_window ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 51.63s
+error: test failed, to rerun pass `--test r3_http`
+TOTAL passed=1 failed=4

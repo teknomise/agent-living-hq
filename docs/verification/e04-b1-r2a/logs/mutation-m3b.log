@@ -1,0 +1,7 @@
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.42s
+test r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution ... FAILED
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.33s
+error: test failed, to rerun pass `--test sessions`
+error: 1 target failed:
+MUT_DONE

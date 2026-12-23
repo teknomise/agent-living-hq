@@ -1,0 +1,35 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.33s
+== testr3_http-1
+thread 'r3_j1_cancel_with_orphaned_background_process' (251) panicked at tests/r3_http.rs:1106:5:
+test r3_j1_cancel_with_orphaned_background_process ... FAILED
+R3 after crash: tool_alive=true status="failed" phase="FAILED" terminal=true blocked=false claim=None exit={"code":null,"signal":"Killed","success":false} report={"terminal_evidence":{"command_id":"hq-ses-b51172fcc8254d2bba23-a1","executor_instance_id":"exi-1855d30728bf9aff568735dc32ed40b4","executor_session_id":"exec-8e94fc7152b564a5b2c81400","reason":"executor_phase_FAILED","source":"executor_exit"}}
+R3 after crash: tool_alive=true status="failed" phase="FAILED" terminal=true blocked=false claim=None exit={"code":null,"signal":"Killed","success":false} report={"terminal_evidence":{"command_id":"hq-ses-1f7bfec51fbe0dc7f674-a1","executor_instance_id":"exi-fdc9af0fe6b18834915c48eb41638513","executor_session_id":"exec-f1a2933df0298ec577ea9275","reason":"executor_phase_FAILED","source":"executor_exit"}}
+thread 'r3_i4_cli_normal_exit_leaves_process' (18) panicked at tests/r3_http.rs:762:5:
+test r3_i4_cli_normal_exit_leaves_process ... FAILED
+thread 'r3_j2_completion_with_orphaned_background_process' (510) panicked at tests/r3_http.rs:1106:5:
+test r3_j2_completion_with_orphaned_background_process ... FAILED
+thread 'r3_i1_runtime_dies_detached_tool_survives' (15) panicked at tests/r3_http.rs:711:5:
+test r3_i1_runtime_dies_detached_tool_survives ... FAILED
+thread 'r3_i2_runtime_dies_same_session_tool_survives' (16) panicked at tests/r3_http.rs:711:5:
+test r3_i2_runtime_dies_same_session_tool_survives ... FAILED
+test result: FAILED. 1 passed; 5 failed; 0 ignored; 0 measured; 9 filtered out; finished in 20.07s
+error: test failed, to rerun pass `--test r3_http`
+== testr4_http-1
+thread 'r4_t01_runtime_dies_and_its_session_is_cleaned_up_first' (15) panicked at tests/r4_http.rs:2839:5:
+test r4_t01_runtime_dies_and_its_session_is_cleaned_up_first ... FAILED
+thread 'r4_t03_stop_with_an_orphaned_background_process_is_not_verified' (18) panicked at tests/r4_http.rs:2868:5:
+test r4_t03_stop_with_an_orphaned_background_process_is_not_verified ... FAILED
+thread 'r4_t13_a_runtime_that_never_started_leaves_no_claim' (296) panicked at tests/r4_http.rs:2903:5:
+assertion `left == right` failed: {"error":"opencode spawn failed: stage=spawn_command err=Unable to spawn /tmp/e03-sessions-14-6/fake-oc-server.py because it doesn't exist on the filesystem (ENOENT: No such file or directory)","error_code":"SPAWN_FAILED","executor_instance_id":"exi-02ccf921aee0e8147fd7b1a4efe154ea","protocol_version":1,"request_id":"cp-337-1","type":"Error"}
+  left: (502, String("SPAWN_FAILED"))
+test r4_t13_a_runtime_that_never_started_leaves_no_claim ... FAILED
+thread 'r4_t02_normal_exit_with_a_leftover_is_not_completed' (17) panicked at tests/r4_http.rs:525:13:
+test r4_t02_normal_exit_with_a_leftover_is_not_completed ... FAILED
+thread 'r4_t01_runtime_dies_while_its_tool_still_runs' (16) panicked at tests/r4_http.rs:525:13:
+timeout waiting for status unknown; last={"acceptance":{"note":"Eksekusi selesai bukan berarti pekerjaan diterima; menunggu penilaian manusia.","status":"NOT_ASSESSED"},"attempts":[{"attempt_id":"ses-a6fc40bba34d4b23acf3-a1","attempt_no":1,"blocks_new_execution":false,"command_id":"hq-ses-a6fc40bba34d4b23acf3-a1","ended_ms":1798031423661,"evidence":{"added":[{"path":"fake-server.pid","sha256":"eb3be230bbd2844b1f5d8f2e4fab9ffba8ab22cfeeb69c4c1361993ba4f377b9","size":3},{"path":"heartbeat.log","sha256":"91cd7a0c92cbca6dfa3b83215a61ba5db6e46198882a0724ca029f00a4302376","size":40},{"path":"tool.pi
+test r4_t01_runtime_dies_while_its_tool_still_runs ... FAILED
+thread 'r4_t03_success_with_an_orphaned_background_process_is_not_completed' (232) panicked at tests/r4_http.rs:525:13:
+test r4_t03_success_with_an_orphaned_background_process_is_not_completed ... FAILED
+test result: FAILED. 0 passed; 6 failed; 0 ignored; 0 measured; 25 filtered out; finished in 25.79s
+error: test failed, to rerun pass `--test r4_http`
+TOTAL passed=1 failed=11

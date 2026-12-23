@@ -1,0 +1,40 @@
+   --> tests/streaming.rs:421:5
+    --> tests/streaming.rs:1121:23
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.55s
+== bins-1
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+== testancestry-1
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.35s
+== testexecutor_identity-1
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+== testfoundation-1
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.21s
+== testhardening-1
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 37.96s
+== testintegrity-1
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.41s
+== testregistry-1
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.35s
+== testsessions-1
+test r2a_unresolved_session_does_not_block_other_sessions ... FAILED
+thread 'r2a_unresolved_session_does_not_block_other_sessions' (730) panicked at tests/sessions.rs:1933:5:
+test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.66s
+error: test failed, to rerun pass `--test sessions`
+== teststreaming-1
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.96s
+TOTAL passed=129 failed=1
+---- r2a_unresolved_session_does_not_block_other_sessions stdout ----
+
+thread 'r2a_unresolved_session_does_not_block_other_sessions' (730) panicked at tests/sessions.rs:1933:5:
+assertion `left == right` failed: {"acceptance":{"note":"Eksekusi selesai bukan berarti pekerjaan diterima; menunggu penilaian manusia.","status":"NOT_ASSESSED"},"attempts":[{"attempt_id":"ses-d4a0fb8b14cee0e5df89-a1","attempt_no":1,"blocks_new_execution":false,"command_id":"hq-ses-d4a0fb8b14cee0e5df89-a1","ended_ms":1798011915261,"evidence":{"added":[{"path":"escape.pid","sha256":"d2f9933100f33882104764d84b7d94ea6d3ec4ae05b8e57b352a02e398682a96","size":4},{"path":"hold-sleep.pid","sha256":"c4017f9f04701d7a9837f8e521b7c98bd050740a7cccdc811201c82941172281","size":4},{"path":"hold.pid","sha256":"5fecafa3c13f9e0463a381511b375fe4cae213406e5918a45a41bde88d05ef8f","size":4}],"baseline_ms":1798011915017,"captured_ms":1798011915251,"modified":[],"removed":[],"truncated":false,"unchanged_count":0},"executor_epoch":1,"executor_instance_id":"exi-263c3e3e5366d931191cf530f48ff5a2","executor_session_id":"exec-7ba1468a3daf679577e6f094","exit":{"code":null,"signal":"Terminated","success":false},"last_seq":2,"native_session_id":"ses_fake43736654","note":null,"output":"{\"type\":\"step_start\",\"sessionID\":\"ses_fake43736654\",\"part\":{\"providerID\":\"fake\",\"modelID\":\"fake-model\"}}\r\n{\"type\":\"text\",\"sessionID\":\"ses_fake43736654\",\"part\":{\"text\":\"holding\"}}\r\n","output_truncated":false,"phase":"CANCELLED","prompt":"ESCAPE hold this run","report":{"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":14,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]},"spawn_count":1,"started_ms":1798011914989,"stop_verified":true,"terminal":true}],"cancellation":{"new_execution_blocked":false,"stop_requested":true,"stop_verified":true},"connection_state":"none","created_ms":1798011914989,"event_cursor":2,"execution_state":"cancelled","freshness":"final","id":"ses-d4a0fb8b14cee0e5df89","identity":{"active_attempt_id":null,"agent_profile":{"principal":"owner","revision":1},"executor":{"epoch":1,"instance_id":"exi-263c3e3e5366d931191cf530f48ff5a2","session_id":"exec-7ba1468a3daf679577e6f094"},"hq_session_id":"ses-d4a0fb8b14cee0e5df89","native_session_id":"ses_fake43736654","new_execution_blocked":false,"unresolved_attempt_ids":[],"workspace_id":"cdddc44cb9a2ed1a"},"last_activity_ms":1798011915261,"last_observed_ms":1798011915261,"model":"fake/fake-model","native_session_id":"ses_fake43736654","profile":{"principal":"owner","revision":1},"registry_rev":7,"runtime":"opencode","status":"cancelled","title":"ESCAPE hold this run","work_context":{"acceptance":null,"agent_profile":{"principal":"owner","revision":1},"created_ms":1798011914989,"objective":"ESCAPE hold this run","owner":"owner","scope":null,"task_revision":1,"workspace":{"id":"cdddc44cb9a2ed1a","name":"e03-ws"}},"workspace_id":"cdddc44cb9a2ed1a","workspace_name":"e03-ws"}
+  left: String("cancelled")
+ right: String("cancel_unverified")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+

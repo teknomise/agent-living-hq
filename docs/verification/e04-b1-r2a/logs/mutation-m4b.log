@@ -1,0 +1,8 @@
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test t07_unknown_without_terminal_evidence_keeps_the_claim ... FAILED
+test t09_cancel_unverified_to_cancelled_needs_valid_cancel_evidence ... FAILED
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.44s
+error: test failed, to rerun pass `--test cancel_safety`
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.15s
+error: 1 target failed:
+MUT_DONE

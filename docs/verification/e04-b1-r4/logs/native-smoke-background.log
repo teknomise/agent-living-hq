@@ -1,0 +1,8 @@
+INFO  runtime ended - phase=UNKNOWN tool=1029 sleep 47 report={"status":"EscapeDetected","ended_by":"native_outcome","subtree_verified":false,"escaped":[1029],"unattributed":[]} note=Runtime sudah berhenti, tetapi proses yang dijalankannya belum terbukti berhenti; eksekusi baru diblokir sampai proses itu selesai.
+INFO  processes - 52       7       1 /bin2/agent-hq-executor |    1029      52    1018 sleep 47
+PASS  a living background process keeps the attempt open
+PASS  follow-up refused - 409 ATTEMPT_UNRESOLVED
+PASS  browser says it is not proven
+PASS  settles by itself once the process has ended - phase=COMPLETED report={"status":"VerifiedCleanWithinSession","ended_by":"native_outcome","subtree_verified":true,"escaped":[],"unattributed":[]}
+PASS  no extra spawn - 5
+NOT-OK 0

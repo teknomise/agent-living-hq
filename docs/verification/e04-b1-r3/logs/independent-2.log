@@ -1,0 +1,11 @@
+R3 J cancel=true ppid=1 session=176 tool_alive_after=true status="cancelled" cancellation={"new_execution_blocked":false,"stop_requested":true,"stop_verified":true} blocked=false report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":17,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+thread 'r3_j1_cancel_with_orphaned_background_process' (18) panicked at tests/r3_http.rs:1107:5:
+reported clean while a process of the attempt is alive
+test r3_j1_cancel_with_orphaned_background_process ... FAILED
+R3 J cancel=false ppid=1 session=178 tool_alive_after=true status="completed" cancellation=null blocked=false report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":16,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+thread 'r3_j2_completion_with_orphaned_background_process' (19) panicked at tests/r3_http.rs:1107:5:
+reported clean while a process of the attempt is alive
+test r3_j2_completion_with_orphaned_background_process ... FAILED
+R3 J3 queued=12 before=["REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED"] first_view=[String("RUNNING"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("RUNNING"), String("RUNNING"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED")] end=["RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING"] spawns=12
+test r3_j3_executor_hangs_past_the_grace_window ... ok
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 11 filtered out; finished in 51.68s

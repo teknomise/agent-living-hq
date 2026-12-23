@@ -1,0 +1,54 @@
+R3 root=154 tool=170 tool_sid=170 root_sid=154
+R3 root=162 tool=178 tool_sid=162 root_sid=162
+R3 cancel: http=200 {"new_execution_blocked":true,"stop_requested":true,"stop_verified":false} report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":19,"escaped":[186,188],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"EscapeDetected","zombies":[]}
+test r3_i3_control_cancel_with_detached_tool_is_blocked ... ok
+R3 after crash: tool_alive=true status="failed" phase="FAILED" terminal=true blocked=false claim=None exit={"code":null,"signal":"Killed","success":false} report={"terminal_evidence":{"command_id":"hq-ses-1db138daea752373dac5-a1","executor_instance_id":"exi-d69e98b73eab1551466ba789c674b9c7","executor_session_id":"exec-c34912fabda08ab5befab7d8","reason":"executor_phase_FAILED","source":"executor_exit"}}
+R3 after crash: tool_alive=true status="failed" phase="FAILED" terminal=true blocked=false claim=None exit={"code":null,"signal":"Killed","success":false} report={"terminal_evidence":{"command_id":"hq-ses-bab0c064881cc507b4de-a1","executor_instance_id":"exi-fa16e90d99db7394a89ecbcc3f93ee14","executor_session_id":"exec-dbd6660a765bb9f923110a90","reason":"executor_phase_FAILED","source":"executor_exit"}}
+R3 follow-up: http=201 code=null spawns=2 second_status="running" old_tool_alive_and_writing=true two_executions_at_once=true
+thread 'r3_i2_runtime_dies_same_session_tool_survives' (19) panicked at tests/r3_http.rs:712:5:
+claim released while a process of the attempt is still alive
+test r3_i2_runtime_dies_same_session_tool_survives ... FAILED
+R3 follow-up: http=201 code=null spawns=2 second_status="running" old_tool_alive_and_writing=true two_executions_at_once=true
+thread 'r3_i1_runtime_dies_detached_tool_survives' (18) panicked at tests/r3_http.rs:712:5:
+claim released while a process of the attempt is still alive
+test r3_i1_runtime_dies_detached_tool_survives ... FAILED
+R3 cli: tool_alive=true status="completed" blocked=false report={"terminal_evidence":{"command_id":"hq-ses-2c081e1c957b96e325e6-a1","executor_instance_id":"exi-38a405c187d45adc73ef3afd97b7e8f3","executor_session_id":"exec-b2896e42a877b8c3f0a6d425","reason":"executor_phase_COMPLETED","source":"executor_exit"}}
+thread 'r3_i4_cli_normal_exit_leaves_process' (196) panicked at tests/r3_http.rs:763:5:
+claim released while a process of the attempt is still alive
+test r3_i4_cli_normal_exit_leaves_process ... FAILED
+R3 J cancel=true ppid=1 session=846 tool_alive_after=true status="cancelled" cancellation={"new_execution_blocked":false,"stop_requested":true,"stop_verified":true} blocked=false report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":18,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+thread 'r3_j1_cancel_with_orphaned_background_process' (720) panicked at tests/r3_http.rs:1107:5:
+reported clean while a process of the attempt is alive
+test r3_j1_cancel_with_orphaned_background_process ... FAILED
+R3 J cancel=false ppid=1 session=837 tool_alive_after=true status="completed" cancellation=null blocked=false report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":15,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+thread 'r3_j2_completion_with_orphaned_background_process' (733) panicked at tests/r3_http.rs:1107:5:
+reported clean while a process of the attempt is alive
+test r3_j2_completion_with_orphaned_background_process ... FAILED
+test result: FAILED. 1 passed; 5 failed; 0 ignored; 0 measured; 9 filtered out; finished in 36.19s
+R3 root=1088 tool=1100 tool_sid=1100 root_sid=1088
+R3 root=1092 tool=1112 tool_sid=1092 root_sid=1092
+R3 cancel: http=200 {"new_execution_blocked":true,"stop_requested":true,"stop_verified":false} report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":17,"escaped":[1126,1134],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"EscapeDetected","zombies":[]}
+test r3_i3_control_cancel_with_detached_tool_is_blocked ... ok
+R3 after crash: tool_alive=true status="failed" phase="FAILED" terminal=true blocked=false claim=None exit={"code":null,"signal":"Killed","success":false} report={"terminal_evidence":{"command_id":"hq-ses-60a1562a247c1ccbaef3-a1","executor_instance_id":"exi-2702ee502a0cb40cadaf7a06ccc14b7e","executor_session_id":"exec-2d9686b6140a6a208b578264","reason":"executor_phase_FAILED","source":"executor_exit"}}
+R3 after crash: tool_alive=true status="failed" phase="FAILED" terminal=true blocked=false claim=None exit={"code":null,"signal":"Killed","success":false} report={"terminal_evidence":{"command_id":"hq-ses-f99ecb8022be1e055a18-a1","executor_instance_id":"exi-804566b23e83e4d912d8aac7ac53a510","executor_session_id":"exec-8f225d629ab7d43193893a0f","reason":"executor_phase_FAILED","source":"executor_exit"}}
+R3 follow-up: http=201 code=null spawns=2 second_status="running" old_tool_alive_and_writing=true two_executions_at_once=true
+thread 'r3_i1_runtime_dies_detached_tool_survives' (952) panicked at tests/r3_http.rs:712:5:
+claim released while a process of the attempt is still alive
+test r3_i1_runtime_dies_detached_tool_survives ... FAILED
+R3 follow-up: http=201 code=null spawns=2 second_status="running" old_tool_alive_and_writing=true two_executions_at_once=true
+thread 'r3_i2_runtime_dies_same_session_tool_survives' (953) panicked at tests/r3_http.rs:712:5:
+claim released while a process of the attempt is still alive
+test r3_i2_runtime_dies_same_session_tool_survives ... FAILED
+R3 cli: tool_alive=true status="completed" blocked=false report={"terminal_evidence":{"command_id":"hq-ses-29b51432e350b3233416-a1","executor_instance_id":"exi-5be5474e7f562335cc2b375e9c56cb60","executor_session_id":"exec-8ae73dc1074689657a392af4","reason":"executor_phase_COMPLETED","source":"executor_exit"}}
+thread 'r3_i4_cli_normal_exit_leaves_process' (1138) panicked at tests/r3_http.rs:763:5:
+claim released while a process of the attempt is still alive
+test r3_i4_cli_normal_exit_leaves_process ... FAILED
+R3 J cancel=true ppid=1 session=1775 tool_alive_after=true status="cancelled" cancellation={"new_execution_blocked":false,"stop_requested":true,"stop_verified":true} blocked=false report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":20,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+thread 'r3_j1_cancel_with_orphaned_background_process' (1666) panicked at tests/r3_http.rs:1107:5:
+reported clean while a process of the attempt is alive
+test r3_j1_cancel_with_orphaned_background_process ... FAILED
+R3 J cancel=false ppid=1 session=1784 tool_alive_after=true status="completed" cancellation=null blocked=false report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":15,"escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","zombies":[]}
+thread 'r3_j2_completion_with_orphaned_background_process' (1701) panicked at tests/r3_http.rs:1107:5:
+reported clean while a process of the attempt is alive
+test r3_j2_completion_with_orphaned_background_process ... FAILED
+test result: FAILED. 1 passed; 5 failed; 0 ignored; 0 measured; 9 filtered out; finished in 32.12s

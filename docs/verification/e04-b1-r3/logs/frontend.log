@@ -1,0 +1,5 @@
+# tests 96
+# pass 96
+# fail 0
+# skipped 0
+tsc exit=0, build exit=0, git diff --check exit=0

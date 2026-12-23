@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.50s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+== testexecutor_identity-1
+test r2b_t01_t03_instance_id_is_per_boot_and_independent_of_the_ledger_epoch ... FAILED
+thread 'r2b_t01_t03_instance_id_is_per_boot_and_independent_of_the_ledger_epoch' (15) panicked at tests/executor_identity.rs:133:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+error: test failed, to rerun pass `--test executor_identity`
+TOTAL passed=27 failed=1

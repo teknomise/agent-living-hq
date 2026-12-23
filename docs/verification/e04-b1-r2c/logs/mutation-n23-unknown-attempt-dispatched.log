@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.11s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.85s
+== testhardening-1
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.80s
+== testsessions-1
+test r2c_t13_t15_replays_of_damaged_sessions_never_dispatch ... FAILED
+thread 'r2c_t13_t15_replays_of_damaged_sessions_never_dispatch' (1875) panicked at tests/sessions.rs:2635:5:
+test result: FAILED. 24 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.13s
+error: test failed, to rerun pass `--test sessions`
+TOTAL passed=67 failed=1

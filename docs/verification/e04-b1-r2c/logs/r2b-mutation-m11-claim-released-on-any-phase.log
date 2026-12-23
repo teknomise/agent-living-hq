@@ -1,0 +1,30 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.86s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+== testcancel_safety-1
+test t01_cancel_unverified_keeps_the_claim_and_is_not_ended ... FAILED
+test t07_unknown_without_terminal_evidence_keeps_the_claim ... FAILED
+test t03_concurrent_followups_on_an_unresolved_session_are_all_refused ... FAILED
+test t08_unknown_to_terminal_rejects_missing_wrong_or_weak_evidence ... FAILED
+test t09_cancel_unverified_to_cancelled_needs_valid_cancel_evidence ... FAILED
+thread 't01_cancel_unverified_keeps_the_claim_and_is_not_ended' (15) panicked at tests/cancel_safety.rs:336:53:
+thread 't07_unknown_without_terminal_evidence_keeps_the_claim' (18) panicked at tests/cancel_safety.rs:493:5:
+thread 't03_concurrent_followups_on_an_unresolved_session_are_all_refused' (16) panicked at tests/cancel_safety.rs:427:9:
+thread 't08_unknown_to_terminal_rejects_missing_wrong_or_weak_evidence' (151) panicked at tests/cancel_safety.rs:566:5:
+thread 't09_cancel_unverified_to_cancelled_needs_valid_cancel_evidence' (163) panicked at tests/cancel_safety.rs:654:5:
+test result: FAILED. 7 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.83s
+error: test failed, to rerun pass `--test cancel_safety`
+== testintegrity-1
+test r2b_successor_instance_can_only_report_unknown_or_reconciled_running ... FAILED
+test r2b_t05_late_watcher_of_an_old_attempt_cannot_touch_the_new_one ... FAILED
+test r2b_t09_writers_with_the_same_revision_cannot_lose_an_update ... FAILED
+test r2b_t14_fault_in_terminal_update_or_ack_keeps_everything_consistent ... FAILED
+test r2b_unresolved_older_attempt_does_not_drive_the_session ... FAILED
+thread 'r2b_successor_instance_can_only_report_unknown_or_reconciled_running' (17) panicked at tests/integrity.rs:184:5:
+thread 'r2b_t05_late_watcher_of_an_old_attempt_cannot_touch_the_new_one' (147) panicked at tests/integrity.rs:184:5:
+thread 'r2b_t09_writers_with_the_same_revision_cannot_lose_an_update' (250) panicked at tests/integrity.rs:184:5:
+thread 'r2b_t14_fault_in_terminal_update_or_ack_keeps_everything_consistent' (419) panicked at tests/integrity.rs:184:5:
+thread 'r2b_unresolved_older_attempt_does_not_drive_the_session' (526) panicked at tests/integrity.rs:377:57:
+test result: FAILED. 11 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.92s
+error: test failed, to rerun pass `--test integrity`
+TOTAL passed=45 failed=10

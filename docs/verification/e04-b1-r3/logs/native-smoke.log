@@ -1,0 +1,15 @@
+PASS  workspace registered
+PASS  session created from the browser
+PASS  HQ id and native id registered, distinct - hq=ses-3ff11e812876e1939989 native=ses_d5d19198dffejnBYfo5DBl1gO9 exec=exec-9a56d10778f8105b2dd69fff instance=exi-8fe59ede0aacb439ba7bfae2ee4cff1b
+PASS  model stated by the runtime - model=<dilaporkan runtime, disamarkan>
+PASS  execution status - status=completed seen=running,completed permissions=1
+PASS  instruction carried out
+PASS  events streamed over the WebSocket - frames=15 events=14 types=opencode.session,opencode.prompt_accepted,session.execution.started,session.tool.called,permission.asked,permission.replied,session.tool.success,session.step.ended,session.usage.updated,session.text.delta,session.execution.succeeded,execution.completed
+PASS  evidence stored - [{"path":"R3_ONE.txt","sha256":"8f565a88cdf0e2c1ac708ed2a35c7fe18830ff7cb2964f7ffe391c3b85c2896a","size":9}]
+PASS  after reload: same session, same native id, shown in the UI
+PASS  follow-up on the same native session - status=completed attempts=2 native2=ses_d5d19198dffejnBYfo5DBl1gO9
+cat: /work/ws/r3-ws/R3_TWO.txt: No such file or directory
+FAIL  script - Error: Command failed: docker exec ahq-r3-smoke cat /work/ws/r3-ws/R3_TWO.txt
+cat: /work/ws/r3-ws/R3_TWO.txt: No such file or directory
+
+FAILED 1

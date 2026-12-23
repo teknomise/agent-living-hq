@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.83s
+== testsessions-1
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 42.65s
+== testsessions-2
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 43.22s
+== testsessions-3
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 42.87s
+== testsessions-4
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 43.00s
+TOTAL passed=76 failed=0

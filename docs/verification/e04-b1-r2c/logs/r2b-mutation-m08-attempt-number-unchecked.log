@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.26s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.89s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.39s
+== testintegrity-1
+test r2b_t12_inconsistent_attempt_numbers_are_refused ... FAILED
+thread 'r2b_t12_inconsistent_attempt_numbers_are_refused' (353) panicked at tests/integrity.rs:588:9:
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.98s
+error: test failed, to rerun pass `--test integrity`
+TOTAL passed=54 failed=1

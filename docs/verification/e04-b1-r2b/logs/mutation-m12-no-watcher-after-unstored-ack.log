@@ -1,0 +1,19 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.62s
+== bins-1
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== lib-1
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.32s
+== testexecutor_identity-1
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+== testintegrity-1
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.84s
+== testsessions-1
+test r2b_t15_unstored_acknowledgement_is_settled_by_the_same_control_plane ... FAILED
+thread 'r2b_t15_unstored_acknowledgement_is_settled_by_the_same_control_plane' (905) panicked at tests/sessions.rs:2226:9:
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 52.51s
+error: test failed, to rerun pass `--test sessions`
+TOTAL passed=66 failed=1

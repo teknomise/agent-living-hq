@@ -1,0 +1,11 @@
+warning: unused variable: `digest`
+   --> src/session_store.rs:471:13
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.90s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+== testhardening-1
+test r2c_long_task_texts_are_compared_in_full ... FAILED
+thread 'r2c_long_task_texts_are_compared_in_full' (16) panicked at tests/hardening.rs:185:5:
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.04s
+error: test failed, to rerun pass `--test hardening`
+TOTAL passed=42 failed=1

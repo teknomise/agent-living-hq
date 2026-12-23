@@ -1,0 +1,23 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.55s
+== bins-1
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== lib-1
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.14s
+== testexecutor_identity-1
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+== testintegrity-1
+test r2b_attempt_without_instance_id_stays_unknown_and_usable ... FAILED
+test r2b_t04_reports_of_another_executor_instance_are_refused ... FAILED
+test r2b_t06_t07_t08_no_regression_without_a_new_attempt ... FAILED
+thread 'r2b_attempt_without_instance_id_stays_unknown_and_usable' (15) panicked at tests/integrity.rs:291:5:
+thread 'r2b_t04_reports_of_another_executor_instance_are_refused' (18) panicked at tests/integrity.rs:223:14:
+thread 'r2b_t06_t07_t08_no_regression_without_a_new_attempt' (153) panicked at tests/integrity.rs:385:5:
+test result: FAILED. 12 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.41s
+error: test failed, to rerun pass `--test integrity`
+== testsessions-1
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 42.99s
+TOTAL passed=64 failed=3

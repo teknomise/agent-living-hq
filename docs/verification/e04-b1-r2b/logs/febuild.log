@@ -1,0 +1,15 @@
+
+> react-example@0.0.0 build
+> vite build --outDir <scratch>/fe-dist --emptyOutDir
+
+vite v8.4.2 building client environment for production...
+transforming...
+✓ 1690 modules transformed.
+rendering chunks...
+computing gzip size...
+../../../../..<scratch>/fe-dist/index.html                   1.49 kB │ gzip:   0.68 kB
+../../../../..<scratch>/fe-dist/assets/index-Clp8oWTf.css   71.58 kB │ gzip:  11.51 kB
+../../../../..<scratch>/fe-dist/assets/index-BCq5NQkq.js   448.61 kB │ gzip: 117.70 kB
+
+✓ built in 2.64s
+febuild=0

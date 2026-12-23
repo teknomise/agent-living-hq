@@ -1,0 +1,120 @@
+running 15 tests
+test r1_attempt_number_gap_is_accepted ... FAILED
+test r1_cancel_unverified_releases_claim_and_resolves_without_evidence ... FAILED
+test r1_crash_between_terminal_attempt_and_session_update ... FAILED
+test r1_concurrent_terminal_writers ... ok
+test r1_late_event_from_old_attempt_must_not_overwrite_new_attempt ... FAILED
+test r1_migrate_interrupted_midway_converges ... ok
+test r1_migrate_legacy_cancel_unverified_gets_no_claim ... FAILED
+test r1_migrate_legacy_terminal_phase_with_zero_ended ... FAILED
+test r1_migrate_legacy_two_open_attempts ... FAILED
+test r1_open_attempt_for_nonexistent_session ... FAILED
+test r1_migrate_legacy_unexpected_status_value ... FAILED
+test r1_register_same_request_id_different_payload ... ok
+test r1_running_regresses_to_starting_and_executing ... FAILED
+test r1_settled_to_starting_without_a_new_attempt ... FAILED
+test r1_unknown_to_completed_needs_no_evidence ... FAILED
+
+failures:
+
+---- r1_attempt_number_gap_is_accepted stdout ----
+R9 attempt_no=7 after 1 -> Opened
+
+thread 'r1_attempt_number_gap_is_accepted' (208) panicked at tests/review_registry.rs:380:5:
+assertion `left != right` failed: attempt 7 opened right after attempt 1
+  left: Opened
+ right: Opened
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- r1_cancel_unverified_releases_claim_and_resolves_without_evidence stdout ----
+R12 after CANCEL_UNVERIFIED: claim_present=false follow-up=Opened
+
+thread 'r1_cancel_unverified_releases_claim_and_resolves_without_evidence' (209) panicked at tests/review_registry.rs:484:5:
+claim released while process stop is unproven
+
+---- r1_crash_between_terminal_attempt_and_session_update stdout ----
+R5 session.status=running claim_present=false open_attempts=0
+
+thread 'r1_crash_between_terminal_attempt_and_session_update' (311) panicked at tests/review_registry.rs:326:5:
+assertion `left == right` failed: session still says 'running' although its only attempt ended
+  left: "running"
+ right: "completed"
+
+---- r1_late_event_from_old_attempt_must_not_overwrite_new_attempt stdout ----
+R1 late write result=Ok(()) status=completed claim=Some("ses-reg0001-a2")
+
+thread 'r1_late_event_from_old_attempt_must_not_overwrite_new_attempt' (344) panicked at tests/review_registry.rs:255:5:
+session of an ACTIVE new attempt was overwritten by a late event of the old attempt: status=completed
+
+---- r1_migrate_legacy_cancel_unverified_gets_no_claim stdout ----
+R10c follow-up after legacy CANCEL_UNVERIFIED -> Opened
+
+thread 'r1_migrate_legacy_cancel_unverified_gets_no_claim' (410) panicked at tests/review_registry.rs:414:5:
+assertion `left == right` failed: unverified cancellation granted a new attempt
+  left: Opened
+ right: ActiveAttempt
+
+---- r1_migrate_legacy_terminal_phase_with_zero_ended stdout ----
+R10a claim for COMPLETED/ended_ms=0 attempt: true
+
+thread 'r1_migrate_legacy_terminal_phase_with_zero_ended' (443) panicked at tests/review_registry.rs:391:5:
+migration created a claim for an attempt whose phase is COMPLETED
+
+---- r1_migrate_legacy_two_open_attempts stdout ----
+R10b open attempts=2 claim_holder=Some("ses-l2-a1")
+
+thread 'r1_migrate_legacy_two_open_attempts' (476) panicked at tests/review_registry.rs:403:5:
+assertion `left == right` failed: two attempts of one session are open (E03 data inconsistent); migration neither repaired nor flagged it
+  left: 2
+ right: 1
+
+---- r1_open_attempt_for_nonexistent_session stdout ----
+R8 open_attempt(ghost)=Opened claim=true
+
+thread 'r1_open_attempt_for_nonexistent_session' (542) panicked at tests/review_registry.rs:367:5:
+assertion `left != right` failed: orphan attempt + claim created for a session that does not exist
+  left: Opened
+ right: Opened
+
+---- r1_migrate_legacy_unexpected_status_value stdout ----
+R10d migrate with status='weird' -> Err("schema v4 backfill (registry): Found 'weird' for field `status`, with record `agent_session:s75irty8x5clhlzklryr`, but field must conform to: $value INSIDE ['created', 'starting', 'running', 'completed', 'failed', 'cancelled', 'cancel_unverified', 'unknown']")
+
+thread 'r1_migrate_legacy_unexpected_status_value' (509) panicked at tests/review_registry.rs:424:5:
+startup migration aborts on one unexpected legacy value: Err("schema v4 backfill (registry): Found 'weird' for field `status`, with record `agent_session:s75irty8x5clhlzklryr`, but field must conform to: $value INSIDE ['created', 'starting', 'running', 'completed', 'failed', 'cancelled', 'cancel_unverified', 'unknown']")
+
+---- r1_running_regresses_to_starting_and_executing stdout ----
+R3 session running->starting=Ok(()) attempt running->executing=Ok(())
+
+thread 'r1_running_regresses_to_starting_and_executing' (608) panicked at tests/review_registry.rs:292:5:
+RUNNING regressed without a new attempt
+
+---- r1_settled_to_starting_without_a_new_attempt stdout ----
+R2 result=Ok(()) claim_present=false
+
+thread 'r1_settled_to_starting_without_a_new_attempt' (641) panicked at tests/review_registry.rs:276:5:
+session says 'starting' but no attempt holds the active claim
+
+---- r1_unknown_to_completed_needs_no_evidence stdout ----
+R4 unknown->completed with empty evidence=Ok(()) claim_released=true
+
+thread 'r1_unknown_to_completed_needs_no_evidence' (674) panicked at tests/review_registry.rs:307:5:
+UNKNOWN settled as COMPLETED with no exit/report/evidence; claim released
+
+
+failures:
+    r1_attempt_number_gap_is_accepted
+    r1_cancel_unverified_releases_claim_and_resolves_without_evidence
+    r1_crash_between_terminal_attempt_and_session_update
+    r1_late_event_from_old_attempt_must_not_overwrite_new_attempt
+    r1_migrate_legacy_cancel_unverified_gets_no_claim
+    r1_migrate_legacy_terminal_phase_with_zero_ended
+    r1_migrate_legacy_two_open_attempts
+    r1_migrate_legacy_unexpected_status_value
+    r1_open_attempt_for_nonexistent_session
+    r1_running_regresses_to_starting_and_executing
+    r1_settled_to_starting_without_a_new_attempt
+    r1_unknown_to_completed_needs_no_evidence
+
+test result: FAILED. 3 passed; 12 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.28s
+
+error: test failed, to rerun pass `--test review_registry`

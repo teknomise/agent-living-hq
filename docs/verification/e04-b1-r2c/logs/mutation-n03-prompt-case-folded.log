@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.40s
+== lib-1
+test request_identity::tests::digest_separates_every_field_and_is_stable ... FAILED
+test request_identity::tests::new_records_compare_by_digest_only ... FAILED
+thread 'request_identity::tests::digest_separates_every_field_and_is_stable' (23) panicked at src/request_identity.rs:166:9:
+thread 'request_identity::tests::new_records_compare_by_digest_only' (24) panicked at src/request_identity.rs:198:13:
+test result: FAILED. 25 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.77s
+error: test failed, to rerun pass `--lib`
+== testhardening-1
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.26s
+TOTAL passed=41 failed=2

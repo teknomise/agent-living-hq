@@ -1,0 +1,13 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.89s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.87s
+== testintegrity-1
+test r2b_t13_fault_while_opening_leaves_no_partial_state ... FAILED
+test r2b_t17_followups_racing_the_terminal_update_keep_the_claim_intact ... FAILED
+thread 'r2b_t13_fault_while_opening_leaves_no_partial_state' (386) panicked at tests/integrity.rs:626:56:
+thread 'r2b_t17_followups_racing_the_terminal_update_keep_the_claim_intact' (489) panicked at tests/integrity.rs:784:26:
+test result: FAILED. 14 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.91s
+error: test failed, to rerun pass `--test integrity`
+TOTAL passed=53 failed=2

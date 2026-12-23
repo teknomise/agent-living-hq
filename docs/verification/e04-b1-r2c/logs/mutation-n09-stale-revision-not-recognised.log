@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.22s
+== lib-1
+test db::tests::faults_are_told_apart_and_the_cause_is_kept ... FAILED
+thread 'db::tests::faults_are_told_apart_and_the_cause_is_kept' (16) panicked at src/db.rs:277:9:
+test result: FAILED. 26 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+error: test failed, to rerun pass `--lib`
+== testhardening-1
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.74s
+TOTAL passed=41 failed=1

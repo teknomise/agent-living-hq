@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.44s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+== testhardening-1
+test r2c_long_task_texts_are_compared_in_full ... FAILED
+test r2c_older_registrations_are_compared_conservatively ... FAILED
+test r2c_t01_t05_a_request_id_stands_for_one_payload ... FAILED
+test r2c_t07_concurrent_requests_with_one_id_never_mix ... FAILED
+test r2c_t17_interrupted_migration_is_completed_by_the_next_start ... FAILED
+thread 'r2c_long_task_texts_are_compared_in_full' (16) panicked at tests/hardening.rs:190:5:
+thread 'r2c_older_registrations_are_compared_conservatively' (17) panicked at tests/hardening.rs:299:9:
+thread 'r2c_t01_t05_a_request_id_stands_for_one_payload' (147) panicked at tests/hardening.rs:158:13:
+thread 'r2c_t07_concurrent_requests_with_one_id_never_mix' (213) panicked at tests/hardening.rs:263:21:
+thread 'r2c_t17_interrupted_migration_is_completed_by_the_next_start' (546) panicked at tests/hardening.rs:919:27:
+test result: FAILED. 11 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.63s
+error: test failed, to rerun pass `--test hardening`
+TOTAL passed=38 failed=5

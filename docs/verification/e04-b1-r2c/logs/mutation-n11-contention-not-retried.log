@@ -1,0 +1,31 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.95s
+== lib-1
+test db::tests::only_contention_is_retried_patiently_and_never_without_end ... FAILED
+test db::tests::a_round_is_repeated_only_for_the_faults_that_allow_it ... FAILED
+thread 'db::tests::only_contention_is_retried_patiently_and_never_without_end' (17) panicked at src/db.rs:325:13:
+thread 'db::tests::a_round_is_repeated_only_for_the_faults_that_allow_it' (15) panicked at src/db.rs:360:13:
+test result: FAILED. 25 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+error: test failed, to rerun pass `--lib`
+== testhardening-1
+test r2c_t07_concurrent_requests_with_one_id_never_mix ... FAILED
+test r2c_t09_foreign_write_conflicts_are_absorbed ... FAILED
+test r2c_t09_a_lost_race_is_repeated_and_succeeds ... FAILED
+thread 'r2c_t07_concurrent_requests_with_one_id_never_mix' (187) panicked at tests/hardening.rs:242:26:
+thread 'r2c_t09_foreign_write_conflicts_are_absorbed' (250) panicked at tests/hardening.rs:369:14:
+thread 'r2c_t09_a_lost_race_is_repeated_and_succeeds' (245) panicked at tests/hardening.rs:317:11:
+test result: FAILED. 12 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.23s
+error: test failed, to rerun pass `--test hardening`
+== testsessions-1
+test e04_concurrent_create_of_one_request_registers_one_session_and_one_spawn ... FAILED
+test e04_concurrent_followups_open_one_attempt_and_one_spawn ... FAILED
+test r2a_unresolved_session_does_not_block_other_sessions ... FAILED
+test r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution ... FAILED
+test r2c_t07_concurrent_requests_with_one_id_never_mix ... FAILED
+thread 'e04_concurrent_create_of_one_request_registers_one_session_and_one_spawn' (315) panicked at tests/sessions.rs:1441:13:
+thread 'e04_concurrent_followups_open_one_attempt_and_one_spawn' (373) panicked at tests/sessions.rs:1381:9:
+thread 'r2a_unresolved_session_does_not_block_other_sessions' (740) panicked at tests/sessions.rs:1933:5:
+thread 'r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution' (703) panicked at tests/sessions.rs:1736:5:
+thread 'r2c_t07_concurrent_requests_with_one_id_never_mix' (1515) panicked at tests/sessions.rs:2461:21:
+test result: FAILED. 20 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 42.62s
+error: test failed, to rerun pass `--test sessions`
+TOTAL passed=57 failed=10

@@ -1,0 +1,17 @@
+   --> tests/r1_registry.rs:315:5
+warning: unused variable: `sid`
+   --> tests/r1_registry.rs:306:9
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 03s
+== testr1_http-1
+test r1_http_same_request_id_other_workspace ... FAILED
+thread 'r1_http_same_request_id_other_workspace' (15) panicked at tests/r1_http.rs:2313:5:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 19 filtered out; finished in 10.14s
+error: test failed, to rerun pass `--test r1_http`
+== testr1_registry-1
+test r1_register_same_request_id_different_payload ... FAILED
+test r1_migrate_legacy_unexpected_status_value ... FAILED
+thread 'r1_register_same_request_id_different_payload' (153) panicked at tests/r1_registry.rs:312:48:
+thread 'r1_migrate_legacy_unexpected_status_value' (147) panicked at tests/r1_registry.rs:272:5:
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.25s
+error: test failed, to rerun pass `--test r1_registry`
+TOTAL passed=4 failed=3

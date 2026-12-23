@@ -1,0 +1,11 @@
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test t01_cancel_unverified_keeps_the_claim_and_is_not_ended ... FAILED
+test t03_concurrent_followups_on_an_unresolved_session_are_all_refused ... FAILED
+test t09_cancel_unverified_to_cancelled_needs_valid_cancel_evidence ... FAILED
+test result: FAILED. 9 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.35s
+error: test failed, to rerun pass `--test cancel_safety`
+test r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution ... FAILED
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.82s
+error: test failed, to rerun pass `--test sessions`
+error: 2 targets failed:
+MUT_DONE

@@ -1,0 +1,39 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.23s
+== bins-1
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== lib-1
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+== testcancel_safety-1
+test t07_unknown_without_terminal_evidence_keeps_the_claim ... FAILED
+test t01_cancel_unverified_keeps_the_claim_and_is_not_ended ... FAILED
+test t03_concurrent_followups_on_an_unresolved_session_are_all_refused ... FAILED
+test t08_unknown_to_terminal_rejects_missing_wrong_or_weak_evidence ... FAILED
+test t09_cancel_unverified_to_cancelled_needs_valid_cancel_evidence ... FAILED
+thread 't07_unknown_without_terminal_evidence_keeps_the_claim' (18) panicked at tests/cancel_safety.rs:491:5:
+thread 't01_cancel_unverified_keeps_the_claim_and_is_not_ended' (15) panicked at tests/cancel_safety.rs:334:53:
+thread 't03_concurrent_followups_on_an_unresolved_session_are_all_refused' (16) panicked at tests/cancel_safety.rs:425:9:
+thread 't08_unknown_to_terminal_rejects_missing_wrong_or_weak_evidence' (179) panicked at tests/cancel_safety.rs:564:5:
+thread 't09_cancel_unverified_to_cancelled_needs_valid_cancel_evidence' (189) panicked at tests/cancel_safety.rs:652:5:
+test result: FAILED. 7 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.60s
+error: test failed, to rerun pass `--test cancel_safety`
+== testexecutor_identity-1
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+== testintegrity-1
+test r2b_successor_instance_can_only_report_unknown_or_reconciled_running ... FAILED
+test r2b_t05_late_watcher_of_an_old_attempt_cannot_touch_the_new_one ... FAILED
+test r2b_t09_writers_with_the_same_revision_cannot_lose_an_update ... FAILED
+test r2b_t14_fault_in_terminal_update_or_ack_keeps_everything_consistent ... FAILED
+thread 'r2b_successor_instance_can_only_report_unknown_or_reconciled_running' (17) panicked at tests/integrity.rs:182:5:
+thread 'r2b_t05_late_watcher_of_an_old_attempt_cannot_touch_the_new_one' (147) panicked at tests/integrity.rs:182:5:
+thread 'r2b_t09_writers_with_the_same_revision_cannot_lose_an_update' (250) panicked at tests/integrity.rs:182:5:
+thread 'r2b_t14_fault_in_terminal_update_or_ack_keeps_everything_consistent' (419) panicked at tests/integrity.rs:182:5:
+test result: FAILED. 11 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.34s
+error: test failed, to rerun pass `--test integrity`
+== testsessions-1
+test r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution ... FAILED
+thread 'r2a_surviving_descendant_is_cancel_unverified_and_blocks_new_execution' (634) panicked at tests/sessions.rs:1769:53:
+test result: FAILED. 17 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 41.01s
+error: test failed, to rerun pass `--test sessions`
+TOTAL passed=57 failed=10

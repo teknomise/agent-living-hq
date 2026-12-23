@@ -1,0 +1,38 @@
+FMT=0
+   Compiling agent-hq-backend v0.1.0 (/work)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 23.91s
+BUILD=0
+CLIPPY=0
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/streaming.rs:909:30
+--
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/streaming.rs:910:30
+--
+warning: length comparison to one
+    --> tests/streaming.rs:1013:9
+--
+warning: unnecessary use of `clone` to create a slice from a reference
+    --> tests/streaming.rs:1013:35
+--
+warning: equality checks against false can be replaced by a negation
+    --> tests/streaming.rs:1014:16
+--
+warning: unnecessary use of `to_string`
+    --> tests/streaming.rs:1368:57
+--
+warning: `agent-hq-backend` (test "streaming") generated 10 warnings (run `cargo clippy --fix --test "streaming" -p agent-hq-backend -- ` to apply 9 suggestions)
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+   --> src/bin/agent-hq-server.rs:632:43
+--
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+   --> src/bin/agent-hq-server.rs:690:20
+--
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+   --> src/bin/agent-hq-server.rs:719:35
+--
+warning: this expression creates a reference which is immediately dereferenced by the compiler
+   --> src/bin/agent-hq-server.rs:735:48
+--
+warning: `agent-hq-backend` (bin "agent-hq-server" test) generated 4 warnings (run `cargo clippy --fix --bin "agent-hq-server" -p agent-hq-backend --tests -- ` to apply 4 suggestions)
+warning: `agent-hq-backend` (bin "agent-hq-server") generated 4 warnings (4 duplicates)

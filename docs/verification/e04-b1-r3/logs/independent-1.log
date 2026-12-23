@@ -1,0 +1,52 @@
+R3 A1 rounds=12 spawns=13
+test r3_a1_two_simultaneous_followups_twelve_rounds ... ok
+R3 F2 lost: http=503 code="JOURNAL_UNAVAILABLE" hits=1 spawns=0
+R3 G lost: http=503 code="JOURNAL_UNAVAILABLE" hits=1 spawns=1
+R3 F1 lost: http=503 code="JOURNAL_UNAVAILABLE" hits=1 attempts=2 phase=REQUESTED spawns=1
+R3 G follow-up: http=409 code="ATTEMPT_RUNNING" bound="exi-318748c9043b8461c0df57312543ed37"
+test r3_g1_ack_committed_answer_lost ... ok
+test r3_f2_registration_answer_lost_no_duplicate_session ... ok
+R3 F1 retry: ["200:null", "200:null", "200:null", "200:null", "200:null", "200:null", "200:null", "200:null", "409:\"ATTEMPT_RUNNING\"", "409:\"ATTEMPT_RUNNING\"", "409:\"ATTEMPT_RUNNING\"", "409:\"ATTEMPT_RUNNING\""]
+test r3_f1_followup_commit_answer_lost_no_duplicate_dispatch ... ok
+R3 root=563 tool=571 tool_sid=571 root_sid=563
+R3 root=575 tool=589 tool_sid=575 root_sid=575
+R3 cancel: http=200 {"new_execution_blocked":true,"stop_requested":true,"stop_verified":false} report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":15,"escaped":[599,607],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"EscapeDetected","zombies":[]}
+test r3_i3_control_cancel_with_detached_tool_is_blocked ... ok
+R3 G lost: http=503 code="JOURNAL_UNAVAILABLE" hits=1 spawns=1
+R3 G follow-up: http=409 code="ATTEMPT_RUNNING" bound="exi-9a5b14086a3c760e0b120879ccf4eccd"
+test r3_g2_ack_never_stored ... ok
+R3 after crash: tool_alive=true status="failed" phase="FAILED" terminal=true blocked=false claim=None exit={"code":null,"signal":"Killed","success":false} report={"terminal_evidence":{"command_id":"hq-ses-c6d633dace32ac8635b7-a1","executor_instance_id":"exi-147ddcb62c124f4c3d4ac97f61539d7e","executor_session_id":"exec-fff7b7c0a4daff477c45f5ab","reason":"executor_phase_FAILED","source":"executor_exit"}}
+R3 after crash: tool_alive=true status="failed" phase="FAILED" terminal=true blocked=false claim=None exit={"code":null,"signal":"Killed","success":false} report={"terminal_evidence":{"command_id":"hq-ses-c62884f550e7cf58617f-a1","executor_instance_id":"exi-80d5d5631ced63d79fc8379444480d90","executor_session_id":"exec-dc1aa2457473b13b359311a8","reason":"executor_phase_FAILED","source":"executor_exit"}}
+R3 cli: tool_alive=true status="completed" blocked=false report={"terminal_evidence":{"command_id":"hq-ses-c5cff48de58b9b43378b-a1","executor_instance_id":"exi-ed4d1dd54aab7678321f874eaaeebcf5","executor_session_id":"exec-920f2747b67e61df52a8da7f","reason":"executor_phase_COMPLETED","source":"executor_exit"}}
+thread 'r3_i4_cli_normal_exit_leaves_process' (611) panicked at tests/r3_http.rs:755:5:
+claim released while a process of the attempt is still alive
+test r3_i4_cli_normal_exit_leaves_process ... FAILED
+R3 follow-up: http=201 code=null spawns=2 second_status="running" old_tool_alive_and_writing=true two_executions_at_once=true
+thread 'r3_i1_runtime_dies_detached_tool_survives' (417) panicked at tests/r3_http.rs:704:5:
+claim released while a process of the attempt is still alive
+test r3_i1_runtime_dies_detached_tool_survives ... FAILED
+R3 follow-up: http=201 code=null spawns=2 second_status="running" old_tool_alive_and_writing=true two_executions_at_once=true
+thread 'r3_i2_runtime_dies_same_session_tool_survives' (467) panicked at tests/r3_http.rs:704:5:
+claim released while a process of the attempt is still alive
+test r3_i2_runtime_dies_same_session_tool_survives ... FAILED
+R3 L gone: login=503 {"error":"journal unavailable","error_code":"JOURNAL_UNAVAILABLE"} list=503 {"error":"session store unavailable","error_code":"JOURNAL_UNAVAILABLE"} get=503 {"error":"session store unavailable","error_code":"JOURNAL_UNAVAILABLE"} followup=503 {"error":"session store unavailable","error_code":"JOURNAL_UNAVAILABLE"} me=503 {"error":"session store unavailable","error_code":"JOURNAL_UNAVAILABLE"}
+R3 L back after 1.139328666s: http=200 status="running" attempts=2 spawns=2 body=null
+test r3_l1_database_gone_and_back ... ok
+R3 M1 [
+    "0ms: list=not registered spawned=0",
+    "5ms: list=not registered spawned=0",
+    "15ms: list=created/REQUESTED spawned=0",
+    "30ms: list=created/REQUESTED spawned=0",
+    "45ms: list=created/REQUESTED spawned=1",
+    "60ms: list=starting/EXECUTING spawned=1",
+    "80ms: list=completed/COMPLETED spawned=1",
+    "120ms: list=completed/COMPLETED spawned=1",
+test r3_m1_browser_disconnects_during_dispatch ... ok
+test result: FAILED. 8 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 87.62s
+R3 H1 columns changed by the upgrade: [
+    "\"ses-b7466bd1e2c0eedafc6b-a1\".phase: \"RUNNING\" -> \"UNKNOWN\"",
+R3 H1 live round 0: status="unknown" instance=null follow-up=409 "ATTEMPT_UNRESOLVED"
+R3 H1 live round 1: status="unknown" instance=null follow-up=409 "ATTEMPT_UNRESOLVED"
+R3 H1 sessions=3 attempts=3 old states kept
+test r3_h1_real_e03_database_is_upgraded ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.78s

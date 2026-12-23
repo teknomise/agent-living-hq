@@ -1,0 +1,55 @@
+info: downloading 2 components
+FMT_EXIT=0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 17s
+BUILD_EXIT=0
+CLIPPY_EXIT=0
+35
+      1     --> tests/streaming.rs:1013:35
+      1     --> tests/streaming.rs:1013:9
+      1     --> tests/streaming.rs:1014:16
+      1     --> tests/streaming.rs:1121:23
+      1     --> tests/streaming.rs:1368:57
+      1    --> src/bin/agent-hq-server.rs:632:43
+      1    --> src/bin/agent-hq-server.rs:690:20
+      1    --> src/bin/agent-hq-server.rs:719:35
+      1    --> src/bin/agent-hq-server.rs:735:48
+      1    --> src/io.rs:126:11
+      1    --> src/io.rs:318:28
+      1    --> src/ledger.rs:264:6
+      1    --> src/ledger.rs:976:21
+      1    --> tests/foundation.rs:383:9
+      1    --> tests/foundation.rs:439:76
+      1    --> tests/foundation.rs:459:66
+      1    --> tests/foundation.rs:498:58
+      1    --> tests/foundation.rs:530:66
+      1    --> tests/foundation.rs:534:58
+      1    --> tests/foundation.rs:734:70
+      1    --> tests/streaming.rs:421:5
+      1    --> tests/streaming.rs:435:57
+      1    --> tests/streaming.rs:462:47
+      1    --> tests/streaming.rs:909:30
+      1    --> tests/streaming.rs:910:30
+      1   --> src/cancellation.rs:54:1
+      1   --> src/io.rs:47:24
+      1   --> src/io.rs:48:24
+      1   --> src/ledger.rs:56:5
+1128 | |             .unwrap_or(0);
+     | |_________________________- `dropped` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 36.62s
+  Executable unittests src/lib.rs (/target/debug/build/agent-hq-backend/14d76b0228b909cd/out/agent_hq_backend-14d76b0228b909cd)
+  Executable unittests src/bin/agent-hq-executor.rs (/target/debug/build/agent-hq-backend/c665193d94902460/out/agent_hq_executor-c665193d94902460)
+  Executable unittests src/bin/agent-hq-server.rs (/target/debug/build/agent-hq-backend/99b1ccd1958bb941/out/agent_hq_server-99b1ccd1958bb941)
+  Executable unittests src/bin/poc-fixture.rs (/target/debug/build/agent-hq-backend/ed9daec15c4c7a5e/out/poc_fixture-ed9daec15c4c7a5e)
+  Executable tests/ancestry.rs (/target/debug/build/agent-hq-backend/e80a5a33bb1c6ee6/out/ancestry-e80a5a33bb1c6ee6)
+  Executable tests/cancel_safety.rs (/target/debug/build/agent-hq-backend/d693caab96c952c7/out/cancel_safety-d693caab96c952c7)
+  Executable tests/executor_identity.rs (/target/debug/build/agent-hq-backend/cae980ca89599169/out/executor_identity-cae980ca89599169)
+  Executable tests/foundation.rs (/target/debug/build/agent-hq-backend/baa87fbad1c24fbd/out/foundation-baa87fbad1c24fbd)
+  Executable tests/hardening.rs (/target/debug/build/agent-hq-backend/d0fdb1168c6ad4cb/out/hardening-d0fdb1168c6ad4cb)
+  Executable tests/integrity.rs (/target/debug/build/agent-hq-backend/ed709c2df5326301/out/integrity-ed709c2df5326301)
+  Executable tests/registry.rs (/target/debug/build/agent-hq-backend/495d7fd1a1b8d85d/out/registry-495d7fd1a1b8d85d)
+  Executable tests/sessions.rs (/target/debug/build/agent-hq-backend/70b28f519385d1ef/out/sessions-70b28f519385d1ef)
+  Executable tests/streaming.rs (/target/debug/build/agent-hq-backend/749ba51f6540a423/out/streaming-749ba51f6540a423)
+TESTBUILD_EXIT=0

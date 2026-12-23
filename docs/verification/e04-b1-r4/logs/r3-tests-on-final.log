@@ -1,0 +1,41 @@
+R3 A1 rounds=12 spawns=13
+test r3_a1_two_simultaneous_followups_twelve_rounds ... ok
+R3 F2 lost: http=503 code="JOURNAL_UNAVAILABLE" hits=1 spawns=0
+R3 G lost: http=503 code="JOURNAL_UNAVAILABLE" hits=1 spawns=1
+R3 F1 lost: http=503 code="JOURNAL_UNAVAILABLE" hits=1 attempts=2 phase=REQUESTED spawns=1
+R3 G follow-up: http=409 code="ATTEMPT_RUNNING" bound="exi-cd1be3a14a950b547bcd9b515063c8ca"
+test r3_g1_ack_committed_answer_lost ... ok
+test r3_f2_registration_answer_lost_no_duplicate_session ... ok
+R3 F1 retry: ["200:null", "200:null", "200:null", "200:null", "200:null", "200:null", "200:null", "200:null", "409:\"ATTEMPT_RUNNING\"", "409:\"ATTEMPT_RUNNING\"", "409:\"ATTEMPT_RUNNING\"", "409:\"ATTEMPT_RUNNING\""]
+test r3_f1_followup_commit_answer_lost_no_duplicate_dispatch ... ok
+R3 root=553 tool=565 tool_sid=565 root_sid=553
+R3 root=557 tool=573 tool_sid=557 root_sid=557
+R3 cancel: http=200 {"new_execution_blocked":true,"stop_requested":true,"stop_verified":false} report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":1019,"ended_by":"cancel","escaped":[589,616],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"EscapeDetected","subtree_verified":false,"tracking":"child_subreaper","unattributed":[],"zombies":[]}
+test r3_i3_control_cancel_with_detached_tool_is_blocked ... ok
+R3 G lost: http=503 code="JOURNAL_UNAVAILABLE" hits=1 spawns=1
+R3 G follow-up: http=409 code="ATTEMPT_RUNNING" bound="exi-fde822ff8980e887c63be36affe43431"
+test r3_g2_ack_never_stored ... ok
+R3 J cancel=true ppid=800 session=835 tool_alive_after=true status="cancel_unverified" cancellation={"new_execution_blocked":true,"stop_requested":true,"stop_verified":false} blocked=true report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":1035,"ended_by":"cancel","escaped":[836,960],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"EscapeDetected","subtree_verified":false,"tracking":"child_subreaper","unattributed":[],"zombies":[]}
+R3 after crash: tool_alive=true status="unknown" phase="UNKNOWN" terminal=false blocked=true claim=Some("ses-592071be0a9a45740c5a-a1") exit=null report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":1028,"ended_by":"runtime_exit","escaped":[565,602],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"EscapeDetected","subtree_verified":false,"tracking":"child_subreaper","unattributed":[],"zombies":[]}
+test r3_j1_cancel_with_orphaned_background_process ... ok
+R3 after crash: tool_alive=false status="failed" phase="FAILED" terminal=true blocked=false claim=None exit={"code":null,"signal":"Killed","success":false} report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":55,"ended_by":"runtime_exit","escaped":[],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"VerifiedCleanWithinSession","subtree_verified":true,"terminal_evidence":{"command_id":"hq-ses-015458476883afd13be1-a1","executor_instance_id":"exi-ed46452a297cb3a9774f492b2c242ffa","executor_session_id":"exec-51cc8886157340
+R3 follow-up: http=409 code="ATTEMPT_UNRESOLVED" spawns=1 second_status="unknown" old_tool_alive_and_writing=true two_executions_at_once=false
+test r3_i1_runtime_dies_detached_tool_survives ... ok
+thread 'r3_i2_runtime_dies_same_session_tool_survives' (449) panicked at tests/r3_http.rs:715:5:
+R3 follow-up: http=201 code=null spawns=2 second_status="running" old_tool_alive_and_writing=false two_executions_at_once=false
+test r3_i2_runtime_dies_same_session_tool_survives ... FAILED
+R3 cli: tool_alive=true status="unknown" blocked=true report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":1036,"ended_by":"runtime_exit","escaped":[692,723],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"EscapeDetected","subtree_verified":false,"tracking":"child_subreaper","unattributed":[],"zombies":[]}
+test r3_i4_cli_normal_exit_leaves_process ... ok
+R3 J cancel=false ppid=1044 session=1080 tool_alive_after=true status="unknown" cancellation=null blocked=true report={"boundary":"session+ancestry","direct_child_reaped":true,"elapsed_ms":1032,"ended_by":"native_outcome","escaped":[1081,1278],"failure_detail":null,"io_end_observed":true,"io_workers_joined":true,"session_empty":true,"status":"EscapeDetected","subtree_verified":false,"tracking":"child_subreaper","unattributed":[],"zombies":[]}
+test r3_j2_completion_with_orphaned_background_process ... ok
+thread 'r3_n1_session_view_is_one_snapshot' (1334) panicked at tests/r3_http.rs:1199:5:
+R3 N1 reads=3200 torn=6 [
+test r3_n1_session_view_is_one_snapshot ... FAILED
+R3 J3 queued=12 before=["REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED", "REQUESTED"] first_view=[String("RUNNING"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("REQUESTED"), String("RUNNING"), String("RUNNING"), String("RUNNING"), String("REQUESTED"), String("RUNNING"), String("RUNNING")] end=["RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING", "RUNNING"] spawns=12
+test r3_j3_executor_hangs_past_the_grace_window ... ok
+R3 L gone: login=503 {"error":"journal unavailable","error_code":"JOURNAL_UNAVAILABLE"} list=503 {"error":"session store unavailable","error_code":"JOURNAL_UNAVAILABLE"} get=503 {"error":"session store unavailable","error_code":"JOURNAL_UNAVAILABLE"} followup=503 {"error":"session store unavailable","error_code":"JOURNAL_UNAVAILABLE"} me=503 {"error":"session store unavailable","error_code":"JOURNAL_UNAVAILABLE"}
+R3 L back after 1.18875059s: http=200 status="running" attempts=2 spawns=2 body=null
+test r3_l1_database_gone_and_back ... ok
+R3 M1 [
+test r3_m1_browser_disconnects_during_dispatch ... ok
+test result: FAILED. 13 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 89.70s

@@ -1,0 +1,23 @@
+   --> src/bin/../sessions_api.rs:722:29
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.01s
+== testr3_http-1
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 26.89s
+== testr3_http-2
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 26.90s
+== testr3_http-3
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 27.03s
+== testr3_http-4
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 26.67s
+== testr3_http-5
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 26.90s
+== testsessions-1
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 19.65s
+== testsessions-2
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 19.41s
+== testsessions-3
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 19.41s
+== testsessions-4
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 18.92s
+== testsessions-5
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 25 filtered out; finished in 18.86s
+TOTAL passed=50 failed=0

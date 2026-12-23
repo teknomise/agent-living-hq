@@ -1,0 +1,11 @@
+R3 N1 reads=3200 torn=6 [
+    "status=\"completed\" attempt 2 \"REQUESTED\" rev=7",
+    "status=\"completed\" attempt 3 \"REQUESTED\" rev=12",
+    "status=\"completed\" attempt 3 \"REQUESTED\" rev=12",
+    "status=\"completed\" attempt 3 \"REQUESTED\" rev=12",
+    "status=\"completed\" attempt 7 \"REQUESTED\" rev=61",
+    "status=\"completed\" attempt 9 \"REQUESTED\" rev=74",
+thread 'r3_n1_session_view_is_one_snapshot' (18) panicked at tests/r3_http.rs:1196:5:
+one answer mixes two registry revisions
+test r3_n1_session_view_is_one_snapshot ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 41.45s

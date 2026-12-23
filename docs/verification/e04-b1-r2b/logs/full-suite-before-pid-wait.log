@@ -1,0 +1,29 @@
+   --> tests/streaming.rs:421:5
+    --> tests/streaming.rs:1121:23
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 24.10s
+== bins-1
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== lib-1
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== testancestry-1
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.52s
+== testexecutor_identity-1
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+== testfoundation-1
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.00s
+== testintegrity-1
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.31s
+== testregistry-1
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.60s
+== testsessions-1
+test e03_cp_restart_with_live_executor_session_reconciles_without_duplicate_spawn ... FAILED
+thread 'e03_cp_restart_with_live_executor_session_reconciles_without_duplicate_spawn' (16) panicked at tests/sessions.rs:919:10:
+test result: FAILED. 18 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.94s
+error: test failed, to rerun pass `--test sessions`
+== teststreaming-1
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.51s
+TOTAL passed=100 failed=1

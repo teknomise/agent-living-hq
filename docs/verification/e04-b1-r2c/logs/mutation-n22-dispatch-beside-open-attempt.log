@@ -1,0 +1,13 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 29.06s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.79s
+== testhardening-1
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.78s
+== testsessions-1
+test e04_concurrent_followups_open_one_attempt_and_one_spawn ... FAILED
+test r2c_t13_t15_replays_of_damaged_sessions_never_dispatch ... FAILED
+thread 'e04_concurrent_followups_open_one_attempt_and_one_spawn' (403) panicked at tests/sessions.rs:1381:9:
+thread 'r2c_t13_t15_replays_of_damaged_sessions_never_dispatch' (1931) panicked at tests/sessions.rs:2635:5:
+test result: FAILED. 23 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 45.59s
+error: test failed, to rerun pass `--test sessions`
+TOTAL passed=66 failed=2

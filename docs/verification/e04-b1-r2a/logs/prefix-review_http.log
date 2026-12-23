@@ -1,0 +1,150 @@
+   Compiling tower-service v0.3.3
+   Compiling path-clean v1.0.1
+   Compiling thiserror v1.0.69
+   Compiling surrealdb-cnf v4.1.0
+   Compiling nix v0.28.0
+   Compiling surrealdb-iam v4.1.0
+   Compiling webpki-roots v0.26.11
+   Compiling thiserror-impl v1.0.69
+   Compiling tower-layer v0.3.3
+   Compiling ipnet v2.12.3
+   Compiling web-time v1.1.0
+   Compiling httpdate v1.0.4
+   Compiling humantime v2.4.0
+   Compiling atomic-waker v1.1.2
+   Compiling sync_wrapper v1.0.3
+   Compiling hyper v1.13.1
+   Compiling surrealdb-rpc v4.1.0
+   Compiling http-body-util v0.1.5
+   Compiling hybrid-array v0.4.16
+   Compiling mime v0.3.18
+   Compiling ryu v1.0.23
+   Compiling surrealdb v4.1.0
+   Compiling serde_urlencoded v0.7.1
+   Compiling axum-core v0.5.6
+   Compiling filedescriptor v0.8.3
+   Compiling surrealdb-engine-api v4.1.0
+   Compiling hyper-util v0.1.22
+   Compiling tower v0.5.3
+   Compiling indexmap v2.15.0
+   Compiling tokio-util v0.7.20
+   Compiling serde_path_to_error v0.1.20
+   Compiling serial2 v0.2.40
+   Compiling boxcar v0.2.14
+   Compiling downcast-rs v1.2.1
+   Compiling shell-words v1.1.1
+   Compiling matchit v0.8.4
+   Compiling portable-pty v0.9.0
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.2
+   Compiling const-oid v0.10.3
+   Compiling digest v0.11.3
+   Compiling sha1 v0.11.0
+   Compiling tungstenite v0.30.0
+   Compiling tokio-tungstenite v0.30.0
+   Compiling rustls-webpki v0.103.17
+   Compiling tungstenite v0.29.0
+   Compiling tokio-rustls v0.26.6
+   Compiling tokio-tungstenite v0.29.0
+   Compiling axum v0.8.9
+   Compiling agent-hq-backend v0.1.0 (/work)
+warning: unused import: `RegistryError`
+ --> tests/review_registry.rs:5:69
+  |
+5 | use agent_hq_backend::session_state::{AttemptPhase, ExecutionState, RegistryError};
+  |                                                                     ^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `kill_and_restart` is never used
+   --> tests/review_registry.rs:102:14
+    |
+ 51 | impl Db {
+    | ------- method in this implementation
+...
+102 |     async fn kill_and_restart(&mut self) {
+    |              ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `cancelled`
+    --> tests/review_http.rs:1673:9
+     |
+1673 |     let cancelled = json!({"status": "cancel_unverified"});
+     |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_cancelled`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `agent-hq-backend` (test "review_registry") generated 2 warnings (run `cargo fix --test "review_registry" -p agent-hq-backend` to apply 1 suggestion)
+warning: `agent-hq-backend` (test "review_http") generated 1 warning (run `cargo fix --test "review_http" -p agent-hq-backend` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 23s
+     Running tests/review_http.rs (/target/debug/build/agent-hq-backend/bbc5fdfc890df4e9/out/review_http-bbc5fdfc890df4e9)
+
+running 18 tests
+test e04_concurrent_create_of_one_request_registers_one_session_and_one_spawn ... ok
+test e04_concurrent_followups_open_one_attempt_and_one_spawn ... ok
+test e04_unknown_attempt_never_opens_a_new_attempt ... ok
+test e04_registry_identity_persists_across_control_plane_restart ... ok
+test r1_http_cancel_reports_clean_although_descendant_escaped ... FAILED
+test r1_http_cancel_unverified_then_followups ... FAILED
+test r1_http_executor_epoch_across_executor_restart ... FAILED
+test r1_http_crash_between_register_and_dispatch ... ok
+test r1_http_followups_during_completion_keep_invariants ... ok
+test r1_http_same_request_id_other_workspace ... FAILED
+test r1_http_followups_racing_cancel_keep_invariants ... ok
+test r1base_cancel_cleans_process_tree_and_refuses_resume_state_abuse ... ok
+test r1base_cp_restart_with_live_executor_session_reconciles_without_duplicate_spawn ... ok
+test r1base_first_session_followup_same_native_session ... ok
+test r1base_server_transport_cancel_interrupts_natively_and_cleans_tree ... ok
+test r1base_server_transport_permission_request_reply_and_refusals ... ok
+test r1base_server_transport_session_followup_same_native_session_and_policy ... ok
+test r1_http_undispatched_attempt_is_failed_by_recovery_and_claim_released ... ok
+
+failures:
+
+---- r1_http_cancel_reports_clean_although_descendant_escaped stdout ----
+R-ESC cancel status="cancelled" report.status="VerifiedCleanWithinSession" escaped_list=[] descendant alive=true
+
+thread 'r1_http_cancel_reports_clean_although_descendant_escaped' (6434) panicked at tests/review_http.rs:1893:5:
+cancellation reported "cancelled" but a descendant that left the session is still running
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- r1_http_cancel_unverified_then_followups stdout ----
+R-CU previous runtime pid=6539 alive=true (cancellation unproven)
+R-CU claim after cancel_unverified: None
+R-CU follow-up -> 201 error=null ; spawn 1 -> 2 ; previous runtime alive=true
+R-CU concurrent follow-ups -> [(409, String("ATTEMPT_RUNNING")), (409, String("ATTEMPT_RUNNING")), (201, Null), (409, String("ATTEMPT_RUNNING"))] spawn=3
+R-CU attempts=3 phases=["CANCEL_UNVERIFIED", "COMPLETED", "EXECUTING"] open_claims=1
+R-CU follow-up after CP restart -> 201 error=null spawn=4
+
+thread 'r1_http_cancel_unverified_then_followups' (6477) panicked at tests/review_http.rs:1703:5:
+assertion `left == right` failed: a new execution was started while the previous process stop is unproven
+  left: 4
+ right: 1
+
+---- r1_http_executor_epoch_across_executor_restart stdout ----
+R-EPOCH before restart epoch=1 exec="exec-6651-cp-6651-1" ; after restart epoch=1 exec="exec-6651-cp-6651-9"
+
+thread 'r1_http_executor_epoch_across_executor_restart' (6618) panicked at tests/review_http.rs:1872:5:
+assertion `left != right` failed: executor_epoch is identical across an Executor restart: it does not identify a generation
+  left: Number(1)
+ right: Number(1)
+
+---- r1_http_same_request_id_other_workspace stdout ----
+R-REQ second request (workspace B) -> 200 id_same=true requested_ws=5a1f64545c559ea5 returned_ws="f8b3409527cb933d"
+
+thread 'r1_http_same_request_id_other_workspace' (7341) panicked at tests/review_http.rs:1718:5:
+assertion `left == right` failed: request id reused for another workspace was silently mapped to the first session: {"acceptance":{"note":"Eksekusi selesai bukan berarti pekerjaan diterima; menunggu penilaian manusia.","status":"NOT_ASSESSED"},"attempts":[{"attempt_id":"ses-98f4f03624d0ce0a432c-a1","attempt_no":1,"command_id":"hq-ses-98f4f03624d0ce0a432c-a1","ended_ms":null,"evidence":null,"executor_epoch":1,"executor_session_id":"exec-7374-cp-7374-1","exit":null,"last_seq":0,"native_session_id":null,"output":null,"output_truncated":false,"phase":"EXECUTING","prompt":"Create SAME.txt containing exactly SAME_OK.","report":null,"spawn_count":1,"started_ms":1797608993023,"terminal":false}],"connection_state":"connected","created_ms":1797608993023,"event_cursor":0,"execution_state":"starting","freshness":"fresh","id":"ses-98f4f03624d0ce0a432c","identity":{"active_attempt_id":"ses-98f4f03624d0ce0a432c-a1","agent_profile":{"principal":"owner","revision":1},"executor":{"epoch":1,"session_id":"exec-7374-cp-7374-1"},"hq_session_id":"ses-98f4f03624d0ce0a432c","native_session_id":null,"workspace_id":"f8b3409527cb933d"},"last_activity_ms":1797608993074,"last_observed_ms":1797608993074,"model":null,"native_session_id":null,"profile":{"principal":"owner","revision":1},"registry_rev":2,"replayed":true,"runtime":"opencode","status":"starting","title":"Create SAME.txt containing exactly SAME_OK.","work_context":{"acceptance":null,"agent_profile":{"principal":"owner","revision":1},"created_ms":1797608993023,"objective":"Create SAME.txt containing exactly SAME_OK.","owner":"owner","scope":null,"task_revision":1,"workspace":{"id":"f8b3409527cb933d","name":"e03-ws"}},"workspace_id":"f8b3409527cb933d","workspace_name":"e03-ws"}
+  left: 200
+ right: 409
+
+
+failures:
+    r1_http_cancel_reports_clean_although_descendant_escaped
+    r1_http_cancel_unverified_then_followups
+    r1_http_executor_epoch_across_executor_restart
+    r1_http_same_request_id_other_workspace
+
+test result: FAILED. 14 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 55.04s
+
+error: test failed, to rerun pass `--test review_http`

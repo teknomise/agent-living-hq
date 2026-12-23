@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.87s
+== bins-1
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+error: test failed, to rerun pass `--bin agent-hq-server`
+test sessions_api::tests::watcher_never_gives_up_on_an_attempt_that_is_not_settled ... FAILED
+thread 'sessions_api::tests::watcher_never_gives_up_on_an_attempt_that_is_not_settled' (16) panicked at src/bin/../sessions_api.rs:2003:13:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+TOTAL passed=0 failed=1

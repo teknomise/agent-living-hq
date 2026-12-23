@@ -1,0 +1,11 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 24.74s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.94s
+== testintegrity-1
+test r2b_t05_late_watcher_of_an_old_attempt_cannot_touch_the_new_one ... FAILED
+thread 'r2b_t05_late_watcher_of_an_old_attempt_cannot_touch_the_new_one' (146) panicked at tests/integrity.rs:333:14:
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.34s
+error: test failed, to rerun pass `--test integrity`
+TOTAL passed=54 failed=1

@@ -1,0 +1,26 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.90s
+== bins-1
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== lib-1
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.88s
+== testexecutor_identity-1
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+== testintegrity-1
+test r2b_t09_unconditional_writers_are_serialised_not_lost ... FAILED
+test r2b_t09_writers_with_the_same_revision_cannot_lose_an_update ... FAILED
+test r2b_t16_racing_cancel_and_terminal_reports_agree ... FAILED
+test r2b_t14_fault_in_terminal_update_or_ack_keeps_everything_consistent ... FAILED
+thread 'r2b_t09_unconditional_writers_are_serialised_not_lost' (213) panicked at tests/integrity.rs:474:5:
+thread 'r2b_t09_writers_with_the_same_revision_cannot_lose_an_update' (250) panicked at tests/integrity.rs:448:9:
+thread 'r2b_t16_racing_cancel_and_terminal_reports_agree' (452) panicked at tests/integrity.rs:189:5:
+ses-int0080: AgentSessionOut { sid: "ses-int0080", owner_principal: "owner", client_request_id: "req-ses-int0080-1", workspace_id: "ws-1", workspace_name: "proj", runtime: "opencode", native_session_id: "", model: "", status: "unknown", title: "t", created_ms: 1797960312111, last_activity_ms: 1797960312153, event_cursor: 1, work_context_json: "", profile_principal: "owner", profile_revision: 1, connection_state: "connected", last_observed_ms: 1797960312153, registry_rev: 3 } None [AttemptOut { attempt_id: "ses-int0080-a1", sid: "ses-int0080", attempt_no: 1, executor_session_id: "exec-ses-int0080-1", command_id: "hq-ses-int0080-a1", client_request_id: "req-ses-int0080-1", prompt: "p", phase: "FAILED", native_session_id: "", started_ms: 1797960312111, ended_ms: 1797960312158, last_seq: 1, output: "", output_truncated: false, exit_json: "", report_json: "{\"terminal_evidence\":{\"command_id\":\"hq-ses-int0080-a1\",\"executor_instance_id\":\"exi-one\",\"executor_session_id\":\"exec-ses-int0080-1\",\"reason\":\"test\",\"source\":\"executor_exit\"}}", spawn_count: 1, baseline_json: "", evidence_json: "", executor_epoch: 1, executor_instance_id: "exi-one" }]
+thread 'r2b_t14_fault_in_terminal_update_or_ack_keeps_everything_consistent' (419) panicked at tests/integrity.rs:663:64:
+test result: FAILED. 11 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.72s
+error: test failed, to rerun pass `--test integrity`
+== testsessions-1
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 38.20s
+TOTAL passed=63 failed=4

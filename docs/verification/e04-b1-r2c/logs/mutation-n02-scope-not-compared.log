@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.94s
+== lib-1
+test request_identity::tests::digest_separates_every_field_and_is_stable ... FAILED
+test request_identity::tests::new_records_compare_by_digest_only ... FAILED
+thread 'request_identity::tests::digest_separates_every_field_and_is_stable' (23) panicked at src/request_identity.rs:166:9:
+thread 'request_identity::tests::new_records_compare_by_digest_only' (24) panicked at src/request_identity.rs:198:13:
+test result: FAILED. 25 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+error: test failed, to rerun pass `--lib`
+== testhardening-1
+test r2c_t01_t05_a_request_id_stands_for_one_payload ... FAILED
+test r2c_t07_concurrent_requests_with_one_id_never_mix ... FAILED
+thread 'r2c_t01_t05_a_request_id_stands_for_one_payload' (18) panicked at tests/hardening.rs:158:13:
+thread 'r2c_t07_concurrent_requests_with_one_id_never_mix' (180) panicked at tests/hardening.rs:239:21:
+test result: FAILED. 13 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.28s
+error: test failed, to rerun pass `--test hardening`
+TOTAL passed=38 failed=4

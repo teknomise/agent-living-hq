@@ -1,0 +1,19 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 58.10s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+== testhardening-1
+test r2c_one_bad_row_does_not_stop_the_start ... FAILED
+test r2c_t12_t16_damaged_rows_from_v4 ... FAILED
+test r2c_t12_t16_damaged_rows_from_v5 ... FAILED
+test r2c_t12_t16_damaged_rows_from_v6_and_v7 ... FAILED
+test r2c_t17_interrupted_migration_is_completed_by_the_next_start ... FAILED
+test r2c_t15_ambiguous_rows_stay_blocked_after_restarts ... FAILED
+thread 'r2c_one_bad_row_does_not_stop_the_start' (17) panicked at tests/hardening.rs:713:9:
+thread 'r2c_t12_t16_damaged_rows_from_v4' (413) panicked at tests/hardening.rs:713:9:
+thread 'r2c_t12_t16_damaged_rows_from_v5' (446) panicked at tests/hardening.rs:713:9:
+thread 'r2c_t12_t16_damaged_rows_from_v6_and_v7' (479) panicked at tests/hardening.rs:713:9:
+thread 'r2c_t17_interrupted_migration_is_completed_by_the_next_start' (573) panicked at tests/hardening.rs:713:9:
+thread 'r2c_t15_ambiguous_rows_stay_blocked_after_restarts' (540) panicked at tests/hardening.rs:713:9:
+test result: FAILED. 10 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.89s
+error: test failed, to rerun pass `--test hardening`
+TOTAL passed=37 failed=6

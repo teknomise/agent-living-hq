@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 38.22s
+== lib-1
+test db::tests::faults_are_told_apart_and_the_cause_is_kept ... FAILED
+thread 'db::tests::faults_are_told_apart_and_the_cause_is_kept' (16) panicked at src/db.rs:285:9:
+test result: FAILED. 26 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+error: test failed, to rerun pass `--lib`
+== testhardening-1
+test r2c_constraint_violations_are_reported_as_such ... FAILED
+thread 'r2c_constraint_violations_are_reported_as_such' (16) panicked at tests/hardening.rs:482:18:
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.67s
+error: test failed, to rerun pass `--test hardening`
+TOTAL passed=41 failed=2

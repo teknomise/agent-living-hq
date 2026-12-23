@@ -1,0 +1,6 @@
+PASS  new browser: attempt 2 still open and waiting for a decision - status=running phase=RUNNING
+PASS  follow-up on the same native session - status=completed attempts=2 native2=ses_d5d19198dffejnBYfo5DBl1gO9
+PASS  follow-up carried out
+PASS  no duplicate spawn - spawn_count=2
+PASS  no runtime process left
+FAILED 0

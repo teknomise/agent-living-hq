@@ -1,0 +1,12 @@
+/usr/bin/ps
+/usr/bin/pkill
+shell 'sleep 277' -> still running
+shell 'sleep 278 & echo started' -> (204, '')
+-- runtime alive (pid 380)
+    PID    PPID     SID    PGID STAT COMMAND
+    380     379     380     380 Ssl  /bin2/opencode serve --hostname 127.0.0.1 --port 19444
+    405     399     399     405 S    sleep 277
+    417       1     399     413 S    sleep 278
+-- 2 s after the runtime was killed
+    PID    PPID     SID    PGID STAT COMMAND
+    417       1     399     413 S    sleep 278

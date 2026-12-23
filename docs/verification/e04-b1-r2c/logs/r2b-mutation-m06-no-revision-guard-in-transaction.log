@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.40s
+== lib-1
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+== testcancel_safety-1
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.23s
+== testintegrity-1
+test r2b_t09_unconditional_writers_are_serialised_not_lost ... FAILED
+test r2b_t09_writers_with_the_same_revision_cannot_lose_an_update ... FAILED
+test r2b_t16_racing_cancel_and_terminal_reports_agree ... FAILED
+thread 'r2b_t09_unconditional_writers_are_serialised_not_lost' (192) panicked at tests/integrity.rs:512:5:
+thread 'r2b_t09_writers_with_the_same_revision_cannot_lose_an_update' (250) panicked at tests/integrity.rs:486:9:
+thread 'r2b_t16_racing_cancel_and_terminal_reports_agree' (398) panicked at tests/integrity.rs:748:9:
+test result: FAILED. 13 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.15s
+error: test failed, to rerun pass `--test integrity`
+TOTAL passed=52 failed=3

@@ -1,0 +1,25 @@
+
+warning: `agent-hq-backend` (test "streaming") generated 2 warnings (run `cargo fix --test "streaming" -p agent-hq-backend` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.72s
+     Running unittests src/lib.rs (/target/debug/build/agent-hq-backend/9e2a8f3b33c28cda/out/agent_hq_backend-9e2a8f3b33c28cda)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/agent-hq-executor.rs (/target/debug/build/agent-hq-backend/5b80598c31f5609f/out/agent_hq_executor-5b80598c31f5609f)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/agent-hq-server.rs (/target/debug/build/agent-hq-backend/30635f322800ee45/out/agent_hq_server-30635f322800ee45)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/poc-fixture.rs (/target/debug/build/agent-hq-backend/60668d1c0c595b5e/out/poc_fixture-60668d1c0c595b5e)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/ancestry.rs (/target/debug/build/agent-hq-backend/5f63884716910cd0/out/ancestry-5f63884716910cd0)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+     Running tests/cancel_safety.rs (/target/debug/build/agent-hq-backend/429c0a4af5ed3680/out/cancel_safety-429c0a4af5ed3680)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.03s
+     Running tests/foundation.rs (/target/debug/build/agent-hq-backend/60bec1a903c05772/out/foundation-60bec1a903c05772)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.68s
+     Running tests/registry.rs (/target/debug/build/agent-hq-backend/cd8755395ebbe16d/out/registry-cd8755395ebbe16d)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+     Running tests/sessions.rs (/target/debug/build/agent-hq-backend/3d20bb6f5b083d8b/out/sessions-3d20bb6f5b083d8b)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.43s
+     Running tests/streaming.rs (/target/debug/build/agent-hq-backend/94c6093fa6ad8d76/out/streaming-94c6093fa6ad8d76)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.55s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+FULL_DONE

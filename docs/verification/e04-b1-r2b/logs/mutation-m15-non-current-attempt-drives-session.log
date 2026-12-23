@@ -1,0 +1,7 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.75s
+== testintegrity-1
+test r2b_unresolved_older_attempt_does_not_drive_the_session ... FAILED
+thread 'r2b_unresolved_older_attempt_does_not_drive_the_session' (526) panicked at tests/integrity.rs:374:9:
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.16s
+error: test failed, to rerun pass `--test integrity`
+TOTAL passed=15 failed=1
