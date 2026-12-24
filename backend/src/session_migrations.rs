@@ -79,7 +79,38 @@ impl Journal {
         // E04.02: why an attempt cannot be observed or proven. Older rows have none.
         let field = "DEFINE FIELD disturbance_json ON execution_attempt TYPE option<string>;";
         self.define(9, &[field.to_string()]).await?;
-        self.record_version(9).await
+        self.record_version(9).await?;
+        self.migrate_v10().await?;
+        self.record_version(10).await
+    }
+
+    /// E04.05: what an attempt was given, and the row every admission has to pass. Older attempts
+    /// have no reservation on record, and none is invented: admission counts them with the share of
+    /// the policy in force.
+    async fn migrate_v10(&self) -> Result<(), String> {
+        let mut sql: Vec<String> = [
+            ("res_cpu_milli", "int"),
+            ("res_memory_bytes", "int"),
+            ("res_pids", "int"),
+            ("res_policy_rev", "string"),
+            ("res_instance_id", "string"),
+        ]
+        .map(|(name, kind)| {
+            format!("DEFINE FIELD {name} ON execution_attempt TYPE option<{kind}>;")
+        })
+        .to_vec();
+        sql.extend(
+            [
+                "DEFINE TABLE resource_guard SCHEMAFULL;",
+                "DEFINE FIELD name ON resource_guard TYPE string;",
+                "DEFINE FIELD rev ON resource_guard TYPE int;",
+                "DEFINE INDEX resource_guard_name ON resource_guard FIELDS name UNIQUE;",
+                "IF array::len((SELECT VALUE rev FROM resource_guard WHERE name = 'host')) = 0 \
+                   { CREATE resource_guard SET name = 'host', rev = 0; };",
+            ]
+            .map(String::from),
+        );
+        self.define(10, &sql).await
     }
 
     /// Apply schema statements that may have been applied before. Anything but "already exists"

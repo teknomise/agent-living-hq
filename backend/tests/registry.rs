@@ -6,11 +6,12 @@
 //! behaviour (concurrent follow-ups, a single spawn, UNKNOWN blocking) is in `tests/sessions.rs`.
 
 use agent_hq_backend::journal::Journal;
+use agent_hq_backend::resources::{Amounts, Reason};
 use agent_hq_backend::session_state::{
     AttemptPhase, EvidenceSource, ExecutionState, RegistryError, TerminalEvidence,
 };
 use agent_hq_backend::session_store::{
-    NewAttempt, NewSession, Observation, OpenOutcome, RegisterOutcome,
+    Holder, NewAttempt, NewSession, Observation, OpenOutcome, RegisterOutcome, Reservation,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -577,6 +578,7 @@ async fn concurrent_followups_open_exactly_one_attempt() {
                 refused += 1;
             }
             OpenOutcome::DuplicateRequest => panic!("distinct request ids"),
+            OpenOutcome::Refused(_) => panic!("no admission was asked for"),
         }
     }
     assert_eq!(opened, 1, "exactly one follow-up opens an attempt");
@@ -1026,4 +1028,72 @@ async fn executor_generation_is_recorded_once_and_ended_attempts_are_frozen() {
         ),
         ("COMPLETED", "exec-1", 5)
     );
+}
+
+/// E04.05 T04, without chance: every caller has looked before any of them writes. `room` is what the
+/// budget gives. Returns how many got in. Each caller has a thread of its own, because it blocks: a
+/// blocked worker of the runtime could be the one that has to run the database driver.
+async fn all_look_first(callers: usize, room: i64) -> i64 {
+    let db = Db::start().await;
+    let j = Arc::new(db.journal().await);
+    j.migrate().await.expect("migrate");
+    let together = Arc::new(std::sync::Barrier::new(callers));
+    let mut tasks = Vec::new();
+    for i in 0..callers {
+        let (j, together) = (Arc::clone(&j), Arc::clone(&together));
+        let rt = tokio::runtime::Handle::current();
+        let caller = async move {
+            let first = std::sync::atomic::AtomicBool::new(true);
+            let admit = |open: &[Holder]| {
+                if first.swap(false, Ordering::SeqCst) {
+                    assert!(open.is_empty(), "somebody wrote already");
+                    together.wait();
+                }
+                let held: i64 = open.iter().map(|h| h.res_cpu_milli).sum();
+                if held + 100 > room * 100 {
+                    return Err(vec![Reason {
+                        code: "CPU_CAPACITY_INSUFFICIENT",
+                        resource: "cpu",
+                        needed: Some(100),
+                        available: Some((room * 100 - held) as u64),
+                    }]);
+                }
+                Ok(Reservation {
+                    amounts: Amounts {
+                        cpu_milli: 100,
+                        memory_bytes: 1 + i as u64,
+                        pids: 1,
+                    },
+                    policy_revision: "rp-t".into(),
+                    executor_instance_id: "exi-t".into(),
+                })
+            };
+            let (sid, crid) = (format!("ses-b{i}"), format!("req-barrier-{i}"));
+            let (aid, cmd) = (format!("ses-b{i}-a1"), format!("hq-ses-b{i}-a1"));
+            let n = new_session(&sid, &crid, &aid, &cmd);
+            let got = j.register_session_within(&n, Some(&admit)).await.unwrap();
+            (i, matches!(got, RegisterOutcome::Created))
+        };
+        tasks.push(tokio::task::spawn_blocking(move || rt.block_on(caller)));
+    }
+    let mut won = Vec::new();
+    for t in tasks {
+        let (i, created) = t.await.unwrap();
+        won.extend(created.then_some(1 + i as i64));
+    }
+    // What stands in the registry is exactly what the winners were given: nothing lost or doubled.
+    let open = j.list_open_attempts().await.unwrap();
+    let mut held: Vec<i64> = open.iter().map(|a| a.res_memory_bytes).collect();
+    held.sort_unstable();
+    won.sort_unstable();
+    assert_eq!(held, won);
+    assert!(open.iter().all(|a| a.res_cpu_milli == 100), "{open:?}");
+    won.len() as i64
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn e0405_admissions_on_the_same_picture_never_exceed_the_budget() {
+    assert_eq!(all_look_first(2, 1).await, 1);
+    assert_eq!(all_look_first(4, 3).await, 3);
+    assert_eq!(all_look_first(3, 3).await, 3);
 }

@@ -359,7 +359,14 @@ impl Harness {
             surreal: Some(surreal),
             executor: None,
             server: None,
-            executor_env: vec![("AHQ_UNSAFE_CONCURRENT_NATIVE", "1".into())],
+            // Small shares: tests that open many sessions side by side are not about capacity.
+            executor_env: vec![
+                ("AHQ_UNSAFE_CONCURRENT_NATIVE", "1".into()),
+                ("AHQ_ATTEMPT_CPU_MILLI", "10".into()),
+                ("AHQ_ATTEMPT_MEMORY_MB", "16".into()),
+                ("AHQ_ATTEMPT_PIDS", "8".into()),
+                ("AHQ_MIN_FREE_DISK_MB", "256".into()),
+            ],
             server_env: Vec::new(),
         };
         // Server first: it writes the identity pin the Executor verifies.

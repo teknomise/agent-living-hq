@@ -11,6 +11,7 @@
 //! A lost connection answers the first with "no", the second with "unverifiable", and says nothing
 //! about the third.
 
+use crate::resources::Report;
 use crate::session_state::AttemptPhase;
 use serde_json::{json, Value};
 use std::time::Instant;
@@ -64,6 +65,8 @@ pub struct ExecutorSeen {
     pub containment: Value,
     /// Native executions it allows at a time. Kept when it is replaced, until the next one says.
     pub slots: Slots,
+    /// Its last account of resources, and when it came.
+    pub resources: Option<(Instant, std::sync::Arc<Report>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +90,7 @@ impl Default for ExecutorSeen {
             replaced_ms: 0,
             containment: Value::Null,
             slots: Slots::Limited(1),
+            resources: None,
         }
     }
 }
@@ -116,6 +120,10 @@ impl ExecutorSeen {
                 Some(n) => Slots::Limited(n as usize),
                 None => Slots::Limited(1),
             };
+        }
+        if answer["resources"].is_object() {
+            let read = serde_json::from_value(answer["resources"].clone()).ok();
+            self.resources = read.map(|r| (Instant::now(), std::sync::Arc::new(r)));
         }
         let id = answer["executor_instance_id"].as_str().unwrap_or("");
         let replaced = !id.is_empty() && !self.instance_id.is_empty() && id != self.instance_id;
@@ -213,6 +221,13 @@ pub fn end_reason(f: &Facts<'_>) -> Option<(&'static str, String)> {
                     "NEVER_STARTED",
                     "the instruction never reached a runtime".into(),
                 ));
+            }
+            // Only the kernel's own count is evidence of that, never the signal alone.
+            let killed = f.report["resources"]["oom_kills"].as_u64().unwrap_or(0) > 0;
+            if killed && f.exit["signal"].is_string() {
+                let limit = f.report["resources"]["limits"]["memory_bytes"].as_u64();
+                let detail = limit.map_or(String::new(), |l| format!("{} MiB", l >> 20));
+                return Some(("RUNTIME_OUT_OF_MEMORY", detail));
             }
             if by == "native_outcome" {
                 return Some(("RUNTIME_REPORTED_FAILURE", String::new()));
@@ -460,6 +475,28 @@ mod tests {
             assert_eq!(v["actions"]["send_message"]["available"], false);
             assert_eq!(v["actions"]["stop"]["available"], true);
         }
+    }
+
+    /// SIGKILL alone may come from anywhere.
+    #[test]
+    fn out_of_memory_is_only_said_with_the_kernels_count() {
+        let exit = json!({"signal": "Killed", "code": null});
+        let code = |resources: Value| {
+            let report = json!({"ended_by": "runtime_exit", "resources": resources});
+            let mut f = facts(AttemptPhase::Failed);
+            f.executor_session_id = "e";
+            (f.report, f.exit) = (&report, &exit);
+            end_reason(&f).unwrap()
+        };
+        for no in [
+            json!(null),
+            json!({"oom_kills": null}),
+            json!({"oom_kills": 0}),
+        ] {
+            assert_eq!(code(no).0, "RUNTIME_CRASHED");
+        }
+        let yes = json!({"oom_kills": 1, "limits": {"memory_bytes": 64 << 20}});
+        assert_eq!(code(yes), ("RUNTIME_OUT_OF_MEMORY", "64 MiB".into()));
     }
 
     #[test]

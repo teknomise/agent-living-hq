@@ -237,6 +237,8 @@ export interface RuntimeIdentity {
   acceptanceLabel: string;
   /** Status lifecycle dari server (E04.02), siap ditampilkan; null = server tidak mengirimnya. */
   lifecycle: { runtime: string; executor: string; heartbeatMs: number | null; termination: string; containment: string; problem: string | null; canStop: boolean } | null;
+  /** Pemakaian, reservasi, dan batas resource (E04.05): label dan nilai; kosong = server tidak mengirimnya. */
+  resources: [string, string][];
 }
 
 export interface AgentSession {

@@ -30,13 +30,17 @@ use agent_hq_backend::command_ledger::{
 use agent_hq_backend::db::DbError;
 use agent_hq_backend::liveness::{lifecycle, retry_pause_ms, Facts, Link, Slots};
 use agent_hq_backend::request_identity::{clip, task_text, RequestPayload};
+use agent_hq_backend::resources::{
+    decide, within_policy, Amounts, Held, Policy, Reason, Report, SLOT_EXHAUSTED,
+    UNRESOLVED_EXECUTION,
+};
 use agent_hq_backend::session_state::{
     AttemptPhase, EvidenceSource, Freshness, RegistryError, TerminalEvidence,
-    LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED, RUNTIME_BUSY,
+    CAPACITY_INSUFFICIENT, LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED, RUNTIME_BUSY,
 };
 use agent_hq_backend::session_store::{
-    AgentSessionOut, AttemptOut, AttemptReport, NewAttempt, NewSession, Observation, OpenOutcome,
-    RegisterOutcome, Reporter,
+    AgentSessionOut, AttemptOut, AttemptReport, Holder, NewAttempt, NewSession, Observation,
+    OpenOutcome, RegisterOutcome, Reporter, Reservation,
 };
 use axum::{
     extract::{Path, State},
@@ -46,7 +50,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const MAX_PROMPT_BYTES: usize = 16_000;
@@ -871,8 +875,13 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
     if resp.get("ok").and_then(|v| v.as_bool()) != Some(true) {
         return Err(format!("executor query failed: {resp}"));
     }
-    set_observed(&attempt.attempt_id, &resp["runtime"]);
     if resp["busy"] == true {
+        // The measurement of before stays what it was.
+        let mut runtime = resp["runtime"].clone();
+        if runtime.is_object() {
+            runtime["resources"] = usage_of(&executor_sid);
+        }
+        set_observed(&attempt.attempt_id, &runtime);
         // Somebody is ending it right now; how that went comes with a later answer.
         superseded_ok(
             journal
@@ -880,6 +889,10 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
                 .await,
         )?;
         return Ok(Recon::Live);
+    }
+    set_observed(&attempt.attempt_id, &resp["runtime"]);
+    if resp["runtime"]["resources"].is_object() {
+        set_usage(&executor_sid, &resp["runtime"]["resources"]);
     }
     let disturbance = disturbance_in(&attempt, &resp);
     disturb(
@@ -977,6 +990,7 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
             Ok(()) => {
                 set_pending(sid, Vec::new());
                 set_observed(&attempt.attempt_id, &Value::Null);
+                set_usage(&executor_sid, &Value::Null);
                 return Ok(Recon::Terminal);
             }
             Err(e @ (RegistryError::EvidenceRejected(_) | RegistryError::StaleReport(_))) => e,
@@ -1347,6 +1361,32 @@ async fn dispatch_attempt(
         }
         Err(e) => return Err(registry_failure(&e)),
     }
+    let watch = || spawn_watcher(state.clone(), session.sid.clone(), attempt.attempt_no);
+    // Recorded while nobody could tell what the host has: the reservation comes first.
+    let mut reserved = Reservation::from(attempt);
+    if reserved.policy_revision.is_empty() {
+        let room = match Room::now(state).await {
+            Ok(room) => room,
+            Err(e) => {
+                watch();
+                return Err(e);
+            }
+        };
+        if room.measured.is_none() {
+            // Not sent; the same as an Executor that cannot be reached.
+            watch();
+            return Ok(());
+        }
+        let admit = |open: &[Holder]| room.admit(open);
+        reserved = match journal.reserve_for(&attempt.attempt_id, &admit).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(reasons)) => {
+                watch();
+                return Err(refused_by_registry(&reasons));
+            }
+            Err(e) => return Err(registry_failure(&e)),
+        };
+    }
     if attempt.baseline_json.is_empty() {
         capture_baseline(state, &session.workspace_id, &attempt.attempt_id).await;
     }
@@ -1361,10 +1401,15 @@ async fn dispatch_attempt(
             Some(attempt.native_session_id.clone())
         },
         workdir: Some(workdir_name.to_string()),
+        resources: Some(json!({
+            "policy_revision": reserved.policy_revision,
+            "cpu_milli": reserved.amounts.cpu_milli,
+            "memory_bytes": reserved.amounts.memory_bytes,
+            "pids": reserved.amounts.pids,
+        })),
     };
     let payload = spawn_payload(&req);
     let (status, Json(body)) = send_spawn(state, principal, &attempt.command_id, payload).await;
-    let watch = || spawn_watcher(state.clone(), session.sid.clone(), attempt.attempt_no);
     let accepted = status == StatusCode::CREATED || status == StatusCode::OK;
     let executor_sid = str_of(&body, "session_id");
     let code = str_of(&body, "error_code");
@@ -1440,52 +1485,112 @@ async fn dispatch_attempt(
     Err((status, Json(body)))
 }
 
-/// Asked before an instruction is stored, so that a refusal leaves nothing behind. Two answers count:
-/// that of the Executor (what runs on the host; it checks again when the instruction arrives), and
-/// that of the registry (what was started and is not accounted for). The second also holds when the
-/// Executor and its ledger are both gone.
-async fn runtime_busy(state: &AppState) -> Option<ApiResult> {
-    if let Ok(answer) = super::ping_executor(state, true).await {
-        let by = &answer["native_busy"];
+/// What decides whether there is room for one more execution. Two accounts count: that of the Executor
+/// (what runs on the host and what the host has left; it looks again when the instruction arrives),
+/// and that of the registry (what was given to attempts that are still open). The second also holds
+/// when the Executor and its ledger are both gone.
+struct Room {
+    slots: Slots,
+    /// `None`: the Executor could not be asked. Then only slots are counted, and the way things go on
+    /// is the usual one for an Executor that does not answer: nothing is sent.
+    measured: Option<Arc<Report>>,
+    /// The last policy that is known.
+    policy: Option<Policy>,
+    executor_instance_id: String,
+}
+
+impl Room {
+    /// Ask the Executor now. `Err`: it is busy with something, whatever the registry says.
+    async fn now(state: &AppState) -> Result<Self, ApiResult> {
+        let answer = super::ping_executor(state, true).await.ok();
+        let by = answer.as_ref().map_or(&Value::Null, |a| &a["native_busy"]);
         if by.is_object() {
-            return Some(busy(by["owner"].as_str().unwrap_or("unknown")));
+            let owner = by["owner"].as_str().unwrap_or("unknown");
+            let code = match owner {
+                "this_executor" => SLOT_EXHAUSTED,
+                _ => UNRESOLVED_EXECUTION,
+            };
+            let reason = Reason {
+                code,
+                resource: "slot",
+                needed: Some(1),
+                available: Some(0),
+            };
+            return Err(refusal(&[reason], owner));
         }
-    }
-    let Slots::Limited(slots) = super::executor_seen(state).slots else {
-        return None;
-    };
-    let open = match journal_of(state) {
-        Ok(j) => j.list_open_attempts().await,
-        Err(e) => return Some(e),
-    };
-    let open = match open {
-        Ok(open) => open,
-        Err(m) => return Some(journal_failure(m)),
-    };
-    let mut held = open.len();
-    let mut unresolved = false;
-    for a in &open {
-        if held < slots {
-            return None;
-        }
-        let mut free = slot_free(&a.attempt_id);
-        if !free {
-            // The last answer about it may be old.
-            let now = reconcile_attempt(state, &a.sid, a.attempt_no).await;
-            free = matches!(now, Ok(Recon::Terminal | Recon::Gone)) || slot_free(&a.attempt_id);
-            unresolved |= !free && matches!(now, Ok(Recon::Unresolved));
-        }
-        if free {
-            held -= 1;
-        }
-    }
-    (held >= slots).then(|| {
-        busy(if unresolved {
-            "unresolved_execution"
-        } else {
-            "this_executor"
+        let seen = super::executor_seen(state);
+        let last = seen.resources.map(|(_, r)| r);
+        Ok(Self {
+            slots: seen.slots,
+            policy: last.as_ref().map(|r| r.policy.clone()),
+            measured: last.filter(|_| answer.is_some()),
+            executor_instance_id: seen.instance_id,
         })
-    })
+    }
+
+    /// Decide next to what is held, and cut the share. Looks only; the registry asks again whenever
+    /// somebody else was admitted meanwhile.
+    fn admit(&self, open: &[Holder]) -> Result<Reservation, Vec<Reason>> {
+        let share = self.policy.as_ref().and_then(Policy::share);
+        let held = held_by(open, share.unwrap_or_default());
+        let reasons = match (&self.measured, &self.policy) {
+            (Some(r), _) => decide(r, &held),
+            // Not asked just now is no reason to give away more than there is.
+            (None, Some(policy)) => within_policy(policy, &held),
+            (None, None) => match self.slots {
+                Slots::Limited(n) if held.slots >= n as u64 => vec![Reason {
+                    code: if held.unresolved > 0 {
+                        UNRESOLVED_EXECUTION
+                    } else {
+                        SLOT_EXHAUSTED
+                    },
+                    resource: "slot",
+                    needed: Some(1),
+                    available: Some(0),
+                }],
+                // Without a policy the share stays empty. Then `dispatch_attempt` asks for it later.
+                _ => Vec::new(),
+            },
+        };
+        if !reasons.is_empty() {
+            return Err(reasons);
+        }
+        Ok(Reservation {
+            amounts: share.unwrap_or_default(),
+            policy_revision: self
+                .policy
+                .as_ref()
+                .map_or(String::new(), |p| p.revision.clone()),
+            executor_instance_id: self.executor_instance_id.clone(),
+        })
+    }
+}
+
+/// Everything open attempts hold. One that is proven to have left nothing on the host holds nothing;
+/// one from before reservations were recorded counts with `usual`.
+fn held_by(open: &[Holder], usual: Amounts) -> Held {
+    let mut h = Held::default();
+    for a in open.iter().filter(|a| !slot_free(&a.attempt_id)) {
+        h.slots += 1;
+        h.unresolved += u64::from(a.is_unresolved());
+        let given = |recorded: i64, usual: u64| match u64::try_from(recorded) {
+            Ok(n) if n > 0 => n,
+            _ => usual,
+        };
+        let share = Amounts {
+            cpu_milli: given(a.res_cpu_milli, usual.cpu_milli),
+            memory_bytes: given(a.res_memory_bytes, usual.memory_bytes),
+            pids: given(a.res_pids, usual.pids),
+        };
+        let usage = &observed_of(&a.attempt_id)["resources"];
+        let used = |key: &str, most: u64| usage[key].as_u64().unwrap_or(0).min(most);
+        h.amounts.cpu_milli += share.cpu_milli;
+        h.amounts.memory_bytes += share.memory_bytes;
+        h.amounts.pids += share.pids;
+        h.used.memory_bytes += used("memory_bytes", share.memory_bytes);
+        h.used.pids += used("pids", share.pids);
+    }
+    h
 }
 
 /// Whether an Executor that has the attempt on its ledger found nothing left of it. That gives the
@@ -1494,15 +1599,225 @@ fn slot_free(attempt_id: &str) -> bool {
     observed_of(attempt_id)["slot_free"] == true
 }
 
+/// Before "no room" is said because of other executions: the last answer about them may be old. True
+/// when that changed something. Never more than a few questions.
+async fn holders_changed(state: &AppState, reasons: &[Reason]) -> bool {
+    if !reasons.iter().any(Reason::is_about_slots) {
+        return false;
+    }
+    let Ok(journal) = journal_of(state) else {
+        return false;
+    };
+    let mut changed = false;
+    for a in journal
+        .list_open_attempts()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .take(8)
+    {
+        if slot_free(&a.attempt_id) {
+            continue;
+        }
+        let now = reconcile_attempt(state, &a.sid, a.attempt_no).await;
+        let ended = matches!(now, Ok(Recon::Terminal | Recon::Gone));
+        let lost = matches!(now, Ok(Recon::Unresolved))
+            && !matches!(
+                a.attempt_phase(),
+                AttemptPhase::Unknown | AttemptPhase::CancelUnverified
+            );
+        changed |= ended || lost || slot_free(&a.attempt_id);
+    }
+    changed
+}
+
+/// No room. `RUNTIME_BUSY`: another execution is in the way. `CAPACITY_INSUFFICIENT`: the host is.
 /// Whose the other execution is, is not told: it may belong to somebody else.
-fn busy(owner: &str) -> ApiResult {
-    let (status, Json(mut v)) = err(
-        StatusCode::CONFLICT,
-        RUNTIME_BUSY,
-        "another native execution is not proven ended; they do not run side by side yet",
-    );
-    v["owner"] = json!(owner);
+fn refusal(reasons: &[Reason], owner: &str) -> ApiResult {
+    let slots = reasons.iter().find(|r| r.is_about_slots());
+    let (code, text) = match slots {
+        Some(_) => (
+            RUNTIME_BUSY,
+            "another native execution is not proven ended; they do not run side by side yet",
+        ),
+        None => (
+            CAPACITY_INSUFFICIENT,
+            "this host has no room for another execution now",
+        ),
+    };
+    let (status, Json(mut v)) = err(StatusCode::CONFLICT, code, text);
+    v["reason"] = json!(slots.or(reasons.first()).map(|r| r.code));
+    if slots.is_some() {
+        v["owner"] = json!(owner);
+    }
+    v["admission"] = json!({"decision": "refused", "reasons": reasons});
     (status, Json(v))
+}
+
+fn refused_by_registry(reasons: &[Reason]) -> ApiResult {
+    let unresolved = reasons.iter().any(|r| r.code == UNRESOLVED_EXECUTION);
+    refusal(
+        reasons,
+        if unresolved {
+            "unresolved_execution"
+        } else {
+            "this_executor"
+        },
+    )
+}
+
+/// What an execution uses, by its id at the Executor.
+fn usage_cache() -> &'static Mutex<std::collections::HashMap<String, Value>> {
+    static U: OnceLock<Mutex<std::collections::HashMap<String, Value>>> = OnceLock::new();
+    U.get_or_init(Default::default)
+}
+
+fn usage_of(executor_sid: &str) -> Value {
+    let map = usage_cache().lock().expect("usage cache poisoned");
+    map.get(executor_sid).cloned().unwrap_or(Value::Null)
+}
+
+fn set_usage(executor_sid: &str, usage: &Value) {
+    let mut map = usage_cache().lock().expect("usage cache poisoned");
+    if usage.is_object() {
+        map.insert(executor_sid.to_string(), usage.clone());
+    } else {
+        map.remove(executor_sid);
+    }
+}
+
+/// A measurement that nobody renewed is not the present.
+fn age_of(measured_ms: Option<u64>) -> &'static str {
+    match measured_ms {
+        None => "unknown",
+        Some(t) if agent_hq_backend::events::now_ms().saturating_sub(t) <= STALE_AFTER_MS => {
+            "fresh"
+        }
+        Some(_) => "stale",
+    }
+}
+
+const STALE_AFTER_MS: u64 = 20_000;
+
+/// What one attempt was given and what it uses. Two different things.
+fn attempt_resources(a: &AttemptOut) -> Value {
+    let recorded = !a.res_policy_rev.is_empty();
+    let report: Value = serde_json::from_str(&a.report_json).unwrap_or(Value::Null);
+    let live = usage_of(&a.executor_session_id);
+    let usage = if is_terminal(a) || live.is_null() {
+        report["resources"].clone()
+    } else {
+        live
+    };
+    json!({
+        "reservation": {
+            "state": match () {
+                _ if !recorded => "not_recorded",
+                _ if is_terminal(a) => "released",
+                _ if slot_free(&a.attempt_id) => "released_without_end",
+                _ => "held",
+            },
+            "amounts": recorded.then(|| json!({
+                "cpu_milli": a.res_cpu_milli,
+                "memory_bytes": a.res_memory_bytes,
+                "pids": a.res_pids,
+            })),
+            "policy_revision": recorded.then_some(&a.res_policy_rev),
+            "executor_instance_id": recorded.then_some(&a.res_instance_id),
+        },
+        "freshness": if is_terminal(a) {
+            "final"
+        } else {
+            age_of(usage["measured_ms"].as_u64())
+        },
+        "usage": usage,
+    })
+}
+
+/// `GET /resources`: what this host has, what executions may have, what is given and what is used.
+/// Only the caller's own sessions are named.
+pub async fn get_resources(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+    let principal = match authenticate(&state, &headers, false).await {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    let journal = match journal_of(&state) {
+        Ok(j) => j.clone(),
+        Err(e) => return e,
+    };
+    let seen = super::executor_seen(&state);
+    let recent = |t: std::time::Instant| t.elapsed() < std::time::Duration::from_secs(2);
+    // Waiting for one that hangs is the heartbeat's work; one that is not there says so at once.
+    if seen.link != Link::Unresponsive && !seen.resources.as_ref().is_some_and(|(t, _)| recent(*t))
+    {
+        let _ = super::ping_executor(&state, true).await;
+    }
+    let seen = super::executor_seen(&state);
+    let open = match journal.list_open_attempts().await {
+        Ok(open) => open,
+        Err(m) => return journal_failure(m),
+    };
+    let mine: HashSet<String> = match journal.list_agent_sessions(&principal).await {
+        Ok(all) => all.into_iter().map(|s| s.sid).collect(),
+        Err(m) => return journal_failure(m),
+    };
+    let holders: Vec<Holder> = open.iter().map(Holder::from).collect();
+    let report = seen.resources.map(|(_, r)| r);
+    let usual = report.as_ref().and_then(|r| r.policy.share());
+    let held = held_by(&holders, usual.unwrap_or_default());
+    let sum = |key: &str| -> Option<u64> {
+        let all: Vec<_> = open
+            .iter()
+            .filter(|a| !slot_free(&a.attempt_id))
+            .map(|a| usage_of(&a.executor_session_id)[key].as_u64())
+            .collect();
+        // One that is not measured makes the sum unknown.
+        all.into_iter().sum()
+    };
+    let slots = match seen.slots {
+        Slots::Limited(n) => json!(n),
+        Slots::Unlimited => Value::Null,
+    };
+    let link = seen.link;
+    let age = age_of(report.as_ref().map(|r| r.measured_ms));
+    let reasons = report.as_ref().map(|r| decide(r, &held));
+    (
+        StatusCode::OK,
+        Json(json!({
+            "executor": link.as_str(),
+            "measured_ms": report.as_ref().map(|r| r.measured_ms),
+            "freshness": if link == Link::Responsive || age == "unknown" { age } else { "stale" },
+            "capacity": report.as_ref().map(|r| &r.capacity),
+            "cpu_used_milli": report.as_ref().and_then(|r| r.cpu_used_milli),
+            "policy": report.as_ref().map(|r| &r.policy),
+            "enforcement": report.as_ref().map(|r| json!({
+                "state": if r.enforceable { "enforced" } else { "not_enforced" },
+                "missing": r.enforcement_missing,
+            })),
+            "containment": report.as_ref().map(|r| &r.containment),
+            "slots": {
+                "limit": slots,
+                "held": held.slots,
+                "unresolved": held.unresolved,
+            },
+            "reserved": held.amounts,
+            "used_by_executions": {
+                "cpu_milli": sum("cpu_milli"),
+                "memory_bytes": sum("memory_bytes"),
+                "pids": sum("pids"),
+            },
+            "admission": reasons.map(|r| json!({
+                "decision": if r.is_empty() { "admitted" } else { "refused" },
+                "reasons": r,
+            })),
+            "executions": open.iter().filter(|a| mine.contains(&a.sid)).map(|a| json!({
+                "session_id": a.sid,
+                "attempt_id": a.attempt_id,
+                "phase": a.phase,
+                "resources": attempt_resources(a),
+            })).collect::<Vec<_>>(),
+        })),
+    )
 }
 
 /// A refusal, unless the very same instruction was accepted in the meantime: given twice at the same
@@ -1603,6 +1918,11 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
         );
     }
     v["lifecycle"] = lifecycle_of(state, &s, &attempts, &v);
+    v["resources"] = attempts
+        .iter()
+        .find(|a| !is_terminal(a))
+        .or(attempts.last())
+        .map_or(Value::Null, attempt_resources);
     Ok(v)
 }
 
@@ -1669,6 +1989,7 @@ async fn earlier_answer(state: &AppState, earlier: RegisterOutcome) -> ApiResult
                 "session_id": sid,
             })),
         ),
+        RegisterOutcome::Refused(reasons) => refused_by_registry(&reasons),
         RegisterOutcome::RequestIdReused | RegisterOutcome::Created => request_id_reused(),
     }
 }
@@ -1781,19 +2102,20 @@ async fn create_session_now(
         Ok(d) => d,
         Err(e) => return e,
     };
-    if let Some(e) = runtime_busy(&state).await {
-        return refused_unless_accepted(e, async {
-            match journal
-                .earlier_registration(&principal, &req.client_request_id, &payload)
-                .await
-            {
-                Ok(None) => None,
-                Ok(Some(earlier)) => Some(earlier_answer(&state, earlier).await),
-                Err(m) => Some(journal_failure(m)),
-            }
-        })
-        .await;
-    }
+    let accepted = || async {
+        match journal
+            .earlier_registration(&principal, &req.client_request_id, &payload)
+            .await
+        {
+            Ok(None) => None,
+            Ok(Some(earlier)) => Some(earlier_answer(&state, earlier).await),
+            Err(m) => Some(journal_failure(m)),
+        }
+    };
+    let room = match Room::now(&state).await {
+        Ok(room) => room,
+        Err(e) => return refused_unless_accepted(e, accepted()).await,
+    };
     let sid = format!("ses-{}", random_hex(10));
     let title: String = prompt.chars().take(60).collect();
     let attempt_id = format!("{sid}-a1");
@@ -1818,26 +2140,34 @@ async fn create_session_now(
         "created_ms": agent_hq_backend::events::now_ms(),
     })
     .to_string();
-    match journal
-        .register_session(&NewSession {
-            sid: &sid,
-            owner: &principal,
-            client_request_id: &req.client_request_id,
-            workspace_id: &req.workspace_id,
-            workspace_name: &workspace.name,
-            title: &title,
-            prompt: &prompt,
-            attempt_id: &attempt_id,
-            command_id: &command_id,
-            work_context_json: &ctx,
-            scope,
-            acceptance,
-            profile_principal: &principal,
-            profile_revision: profile_revision.unwrap_or(0),
-        })
-        .await
-    {
+    let new = NewSession {
+        sid: &sid,
+        owner: &principal,
+        client_request_id: &req.client_request_id,
+        workspace_id: &req.workspace_id,
+        workspace_name: &workspace.name,
+        title: &title,
+        prompt: &prompt,
+        attempt_id: &attempt_id,
+        command_id: &command_id,
+        work_context_json: &ctx,
+        scope,
+        acceptance,
+        profile_principal: &principal,
+        profile_revision: profile_revision.unwrap_or(0),
+    };
+    let admit = |open: &[Holder]| room.admit(open);
+    let mut registered = journal.register_session_within(&new, Some(&admit)).await;
+    if let Ok(RegisterOutcome::Refused(reasons)) = &registered {
+        if holders_changed(&state, reasons).await {
+            registered = journal.register_session_within(&new, Some(&admit)).await;
+        }
+    }
+    match registered {
         Ok(RegisterOutcome::Created) => {}
+        Ok(RegisterOutcome::Refused(reasons)) => {
+            return refused_unless_accepted(refused_by_registry(&reasons), accepted()).await
+        }
         // A concurrent request with this id won: answer from it, dispatch nothing here.
         Ok(earlier) => return earlier_answer(&state, earlier).await,
         Err(m) => return registry_failure(&m),
@@ -2010,28 +2340,37 @@ async fn post_message_now(
             "no native OpenCode session id was observed for this session; resume is refused",
         );
     }
-    if let Some(e) = runtime_busy(&state).await {
-        return refused_unless_accepted(e, replay()).await;
-    }
+    let room = match Room::now(&state).await {
+        Ok(room) => room,
+        Err(e) => return refused_unless_accepted(e, replay()).await,
+    };
     let no = last.attempt_no + 1;
     let attempt_id = format!("{sid}-a{no}");
     let command_id = format!("hq-{sid}-a{no}");
     // The active-attempt claim and the attempt row are created in one transaction: of N
     // concurrent follow-ups exactly one opens an attempt, the others are refused here, before
     // anything reaches the Executor.
-    match journal
-        .open_attempt(&NewAttempt {
-            attempt_id: &attempt_id,
-            sid: &sid,
-            attempt_no: no,
-            command_id: &command_id,
-            client_request_id: &req.client_request_id,
-            prompt: &prompt,
-            native_session_id: &session.native_session_id,
-        })
-        .await
-    {
+    let new = NewAttempt {
+        attempt_id: &attempt_id,
+        sid: &sid,
+        attempt_no: no,
+        command_id: &command_id,
+        client_request_id: &req.client_request_id,
+        prompt: &prompt,
+        native_session_id: &session.native_session_id,
+    };
+    let admit = |open: &[Holder]| room.admit(open);
+    let mut opened = journal.open_attempt_within(&new, Some(&admit)).await;
+    if let Ok(OpenOutcome::Refused(reasons)) = &opened {
+        if holders_changed(&state, reasons).await {
+            opened = journal.open_attempt_within(&new, Some(&admit)).await;
+        }
+    }
+    match opened {
         Ok(OpenOutcome::Opened) => {}
+        Ok(OpenOutcome::Refused(reasons)) => {
+            return refused_unless_accepted(refused_by_registry(&reasons), replay()).await
+        }
         Ok(OpenOutcome::ActiveAttempt) => {
             return err(
                 StatusCode::CONFLICT,

@@ -840,6 +840,7 @@ export function SessionContextContent({
                       ['Containment', session.runtime.lifecycle.containment],
                     ]
                   : []),
+                ...session.runtime.resources,
                 ['Provider', session.runtimeProvider],
                 ['Model', session.runtime.model ?? 'UNVERIFIED'],
                 ['Event cursor', String(session.runtime.eventCursor)],
@@ -877,7 +878,7 @@ export function SessionContextContent({
         ].map(([k, v]) => (
           <div key={k} className="px-3 py-2 flex items-center justify-between gap-2 text-[12px]">
             <span className="text-hq-muted shrink-0">{k}</span>
-            <span className="font-mono text-hq-platinum truncate">{v}</span>
+            <span className="font-mono text-hq-platinum truncate" title={v}>{v}</span>
           </div>
         ))}
       </div>

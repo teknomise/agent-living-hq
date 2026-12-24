@@ -98,6 +98,9 @@ struct SpawnRequest {
     model: Option<String>,
     native_session_id: Option<String>,
     workdir: Option<String>,
+    /// The reservation. Set by the Control Plane only, never taken from a request.
+    #[serde(skip)]
+    resources: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -576,6 +579,9 @@ fn ipc_error_status(response: &Value) -> (StatusCode, Json<Value>) {
         | "COMMAND_VOID"
         | "LEDGER_CHANGED"
         | "RUNTIME_BUSY"
+        | "CAPACITY_INSUFFICIENT"
+        | "POLICY_CHANGED"
+        | "LIMIT_NOT_APPLIED"
         | "RUNTIME_NOT_OWNED" => StatusCode::CONFLICT,
         "EXECUTOR_CLOSING" => StatusCode::SERVICE_UNAVAILABLE,
         "INVALID_REQUEST" => StatusCode::BAD_REQUEST,
@@ -833,6 +839,9 @@ fn spawn_payload(req: &SpawnRequest) -> Value {
         if let Some(value) = value {
             payload.insert(name.to_string(), json!(value));
         }
+    }
+    if let Some(r) = &req.resources {
+        payload.insert("resources".to_string(), r.clone());
     }
     Value::Object(payload)
 }
@@ -2271,6 +2280,7 @@ async fn main() {
     let app = Router::new()
         .route("/healthz", get(healthz))
         .route("/executor/status", get(executor_status))
+        .route("/resources", get(sessions_api::get_resources))
         .route("/executions", post(create_execution))
         .route("/executions/by-command/{command_id}", get(query_by_command))
         .route("/executions/{id}", get(query_execution))

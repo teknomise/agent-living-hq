@@ -119,6 +119,60 @@ export interface ServerLifecycle {
   actions: Record<'stop' | 'send_message' | 'answer_permission', { available: boolean; reason: string | null }>;
 }
 
+interface ServerAmounts {
+  cpu_milli: number;
+  memory_bytes: number;
+  pids: number;
+}
+type Measured<T> = { [K in keyof T]: T[K] | null };
+
+/** E04.05: what the last attempt was given, and what it uses. null = not known. */
+export interface ServerAttemptResources {
+  reservation: {
+    /** held | released | released_without_end | not_recorded */
+    state: string;
+    amounts: ServerAmounts | null;
+    policy_revision: string | null;
+    executor_instance_id: string | null;
+  };
+  /** fresh | stale | unknown | final */
+  freshness: string;
+  usage:
+    | (Partial<Measured<ServerAmounts>> & {
+        /** cgroup | proc; null = it could not be measured. */
+        source: string | null;
+        measured_ms: number;
+        limits?: ServerAmounts | null;
+        limits_enforced?: boolean;
+      })
+    | null;
+}
+
+interface ServerCapacityLevel {
+  host: number | null;
+  limit: number | null;
+  effective: number | null;
+  used: number | null;
+  available: number | null;
+}
+
+/** E04.05: room for executions on the server (`GET /resources`). */
+export interface ServerResources {
+  executor: string;
+  measured_ms: number | null;
+  /** fresh | stale | unknown */
+  freshness: string;
+  capacity: Record<'cpu_milli' | 'memory_bytes' | 'pids', ServerCapacityLevel> | null;
+  /** Budgets and shares in the order CPU, memory, processes. */
+  policy: { revision: string; budget: (number | null)[]; attempt: (number | null)[] } | null;
+  enforcement: { state: string; missing: string[] } | null;
+  containment: string | null;
+  slots: { limit: number | null; held: number; unresolved: number };
+  reserved: ServerAmounts;
+  used_by_executions: Measured<ServerAmounts>;
+  admission: { decision: string; reasons: { code: string }[] } | null;
+}
+
 export interface ServerSession {
   id: string;
   workspace_id: string;
@@ -140,15 +194,19 @@ export interface ServerSession {
   work_context?: ServerWorkContext | null;
   acceptance?: ServerAcceptance;
   lifecycle?: ServerLifecycle | null;
+  resources?: ServerAttemptResources | null;
 }
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  /** Why there was no room, when that is what the answer is about. */
+  readonly reason: string | null;
+  constructor(status: number, code: string, message: string, reason: string | null = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.reason = reason;
   }
 }
 
@@ -204,7 +262,8 @@ async function request<T>(
       parsed && typeof parsed === 'object' && 'error' in (parsed as object)
         ? String((parsed as { error: unknown }).error)
         : `HTTP ${response.status}`;
-    throw new ApiError(response.status, code, message);
+    const reason = (parsed as { reason?: unknown } | null)?.reason;
+    throw new ApiError(response.status, code, message, typeof reason === 'string' ? reason : null);
   }
   return parsed as T;
 }
@@ -233,6 +292,9 @@ export const api = {
   },
   agentProfile(): Promise<AgentProfileInfo> {
     return request<AgentProfileInfo>('GET', '/agent-profile');
+  },
+  resources(): Promise<ServerResources> {
+    return request('GET', '/resources');
   },
   // --- E03 native sessions -------------------------------------------------
   sessions(): Promise<{ sessions: ServerSession[] }> {

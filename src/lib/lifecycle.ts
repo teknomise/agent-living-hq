@@ -48,6 +48,7 @@ const PROBLEM: Record<string, string> = {
 
 const END: Record<string, string> = {
   RUNTIME_CRASHED: 'Runtime berhenti mendadak',
+  RUNTIME_OUT_OF_MEMORY: 'Runtime dihentikan kernel karena melewati batas memori eksekusi',
   RUNTIME_ENDED_EARLY: 'Runtime berhenti sebelum memberi hasil',
   RUNTIME_REPORTED_FAILURE: 'Runtime melaporkan bahwa instruksi tidak berhasil',
   NEVER_STARTED: 'Runtime tidak pernah dijalankan',

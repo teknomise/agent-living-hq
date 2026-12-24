@@ -284,7 +284,7 @@ pub const LEDGER_ABSENT_GRACE_MS: i64 = 30_000;
 /// authorisation, Executor request validation). Every other error code — ledger errors, IPC
 /// errors, a lost ACK — is ambiguous: the process may exist, so the attempt stays `UNKNOWN` and is
 /// resolved only by Executor evidence (or by the ledger-absence window).
-pub const NEVER_SPAWNED_CODES: [&str; 8] = [
+pub const NEVER_SPAWNED_CODES: [&str; 11] = [
     "FORBIDDEN",
     "REVOKED",
     "INVALID_REQUEST",
@@ -293,7 +293,19 @@ pub const NEVER_SPAWNED_CODES: [&str; 8] = [
     LEDGER_CHANGED,
     RUNTIME_BUSY,
     EXECUTOR_CLOSING,
+    CAPACITY_INSUFFICIENT,
+    POLICY_CHANGED,
+    LIMIT_NOT_APPLIED,
 ];
+
+/// The host has no room for it; `reason` says of what (E04.05).
+pub const CAPACITY_INSUFFICIENT: &str = "CAPACITY_INSUFFICIENT";
+
+/// The reservation was cut from a policy that is not in force any more.
+pub const POLICY_CHANGED: &str = "POLICY_CHANGED";
+
+/// The limits that go with the reservation could not be put in place, so the program was not started.
+pub const LIMIT_NOT_APPLIED: &str = "LIMIT_NOT_APPLIED";
 
 /// Another native execution is not proven ended; the instruction was refused before it was recorded.
 pub const RUNTIME_BUSY: &str = "RUNTIME_BUSY";

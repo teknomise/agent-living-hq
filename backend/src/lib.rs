@@ -9,6 +9,7 @@
 pub mod a09_pidfd;
 pub mod a09_procfs;
 pub mod cancellation;
+pub mod cgroup;
 pub mod command_ledger;
 pub mod containment;
 pub mod db;
@@ -23,6 +24,7 @@ pub mod oc_api;
 pub mod pidfd;
 pub mod procfs;
 pub mod request_identity;
+pub mod resources;
 pub mod session;
 mod session_migrations;
 pub mod session_state;

@@ -10,6 +10,7 @@ import type { ServerAttempt, ServerSession } from './api';
 import type { LiveStreamState } from './liveStream';
 import { parseOpenCodeOutput } from './opencodeEvents';
 import { lifecycleText, lifecycleView } from './lifecycle';
+import { resourceRows } from './resources';
 
 export const UNVERIFIED = 'UNVERIFIED';
 
@@ -91,6 +92,7 @@ export function runtimeIdentity(session: ServerSession): RuntimeIdentity {
         ? 'belum dinilai (menunggu manusia)'
         : session.acceptance.status,
     lifecycle: lifecycleView(session.lifecycle),
+    resources: resourceRows(session.resources),
     pendingPermissions: running
       ? (session.pending_permissions ?? []).map((p) => ({
           id: p.id,

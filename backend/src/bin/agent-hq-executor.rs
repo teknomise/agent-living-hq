@@ -15,6 +15,7 @@
 
 use agent_hq_backend::a09_procfs;
 use agent_hq_backend::cancellation::{cancel_tree, CancellationReport, TerminalStatus};
+use agent_hq_backend::cgroup::{self, Cgroups, Group};
 use agent_hq_backend::containment::{self, Containment, Means};
 use agent_hq_backend::events::{EventEnvelope, DURABLE, NATIVE, PTY};
 use agent_hq_backend::framing::{read_frame, write_frame};
@@ -22,9 +23,11 @@ use agent_hq_backend::identity;
 use agent_hq_backend::ledger::{ClaimOutcome, DispatchOutcome, Ledger, LedgerRecord, RecordState};
 use agent_hq_backend::oc_api::Api;
 use agent_hq_backend::procfs::ProcInfo;
+use agent_hq_backend::resources::{self, Amounts, Capacity, Held, Policy, Report, Roots, Settings};
 use agent_hq_backend::session::{is_never_created, DirectExit, OwnedSession, Progress};
 use agent_hq_backend::session_state::{
-    COMMAND_VOID, EXECUTOR_CLOSING, LEDGER_CHANGED, NOT_SPAWNED, RUNTIME_BUSY,
+    CAPACITY_INSUFFICIENT, COMMAND_VOID, EXECUTOR_CLOSING, LEDGER_CHANGED, LIMIT_NOT_APPLIED,
+    NOT_SPAWNED, POLICY_CHANGED, RUNTIME_BUSY,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -50,6 +53,8 @@ struct Config {
     unsafe_concurrent_native: bool,
     /// Native executions somebody asked for at a time; how many are allowed: `allowed_slots`.
     slots: usize,
+    /// How old a measurement of an execution may get while somebody asks about it.
+    sample_every: Duration,
     // POC03 additions: native OpenCode integration.
     opencode_bin: PathBuf,
     opencode_model: Option<String>,
@@ -110,6 +115,9 @@ impl Config {
             unsafe_concurrent_native: std::env::var("AHQ_UNSAFE_CONCURRENT_NATIVE")
                 .is_ok_and(|v| v == "1"),
             slots: parse_ms("AHQ_MAX_CONCURRENT_EXECUTIONS", 1) as usize,
+            sample_every: Duration::from_millis(
+                parse_ms("AHQ_RESOURCE_SAMPLE_MS", 5000).clamp(1000, 60_000),
+            ),
             opencode_bin: env_path(
                 "POC03_OPENCODE_BIN",
                 PathBuf::from("/workspace/poc03run/bin/opencode"),
@@ -162,6 +170,12 @@ struct SessionEntry {
     last_output_chars: usize,
     /// E03: hanya ada untuk sesi yang digerakkan lewat API server resmi.
     driver: Option<DriverState>,
+    /// What it was given, and the cgroup that holds it to that (`None`: nothing does).
+    limits: Option<Amounts>,
+    group: Option<Group>,
+    usage: Option<Usage>,
+    /// The last word on what it used.
+    final_usage: Value,
 }
 
 /// How an execution ends.
@@ -337,6 +351,11 @@ impl SessionEntry {
             "alive": alive,
             "pid": self.session.root_pid,
             "starttime": self.session.root_starttime,
+            "resources": if self.terminal_recorded {
+                self.final_usage.clone()
+            } else {
+                self.usage.as_ref().map_or(Value::Null, |u| u.view.clone())
+            },
         })
     }
 
@@ -412,6 +431,12 @@ struct Shared {
     means: Means,
     /// How many native executions may be open at a time; `None` = any number (tests only).
     slots: Option<usize>,
+    /// Fixed at the start: a reservation names its revision.
+    policy: Policy,
+    /// Limits the kernel enforces, or why there are none.
+    cgroups: Result<Cgroups, Vec<String>>,
+    /// CPU time of this environment at the last look.
+    cpu_seen: std::sync::Mutex<Option<(std::time::Instant, u64)>>,
 }
 
 /// The executions that take the native slots, when all of them are taken.
@@ -575,7 +600,192 @@ fn survivors(record: &LedgerRecord, seen: &HashMap<String, Vec<ProcInfo>>) -> Ve
     pids
 }
 
+/// The places that must not run full: where runtimes write, and where this Executor keeps its state.
+fn disks(config: &Config) -> [(&'static str, &std::path::Path); 2] {
+    let state = config.ledger_path.parent();
+    [
+        ("workspaces", &config.workspace_root),
+        ("executor_state", state.unwrap_or(std::path::Path::new("/"))),
+    ]
+}
+
+/// What one execution uses, as last measured.
+struct Usage {
+    at: std::time::Instant,
+    view: Value,
+    /// CPU time per process while it was seen, and that of those that are gone.
+    seen: HashMap<(u32, u64), u64>,
+    gone_us: u64,
+    cpu_us: u64,
+    memory_highest: u64,
+}
+
+/// CPU time (microseconds), memory in RAM (bytes) and threads of one process.
+fn process_usage(pid: u32) -> Option<(u64, u64, u64)> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let fields: Vec<&str> = text.rsplit_once(')')?.1.split_whitespace().collect();
+    // The first of these is field 3 of `man 5 proc`.
+    let n = |i: usize| fields.get(i - 3)?.parse::<u64>().ok();
+    // SAFETY: plain queries of constants.
+    let (hz, page) = unsafe {
+        (
+            libc::sysconf(libc::_SC_CLK_TCK),
+            libc::sysconf(libc::_SC_PAGESIZE),
+        )
+    };
+    let cpu = (n(14)? + n(15)?) * 1_000_000 / u64::try_from(hz).ok()?.max(1);
+    Some((cpu, n(24)? * u64::try_from(page).ok()?, n(20)?))
+}
+
+impl SessionEntry {
+    /// Nothing of this execution is left: not in what was found of it, and not in its cgroup.
+    fn is_clear(&self) -> bool {
+        self.session.survey().is_ok_and(|s| s.is_clear())
+            && !self.group.as_ref().is_some_and(Group::populated)
+    }
+
+    /// Measure, unless that was done a moment ago. Only this execution's own processes count.
+    fn measure(&mut self, every: Duration) {
+        if self.usage.as_ref().is_some_and(|u| u.at.elapsed() < every) || self.terminal_recorded {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let before = self.usage.take();
+        let mut u = Usage {
+            at: now,
+            view: Value::Null,
+            seen: HashMap::new(),
+            gone_us: before.as_ref().map_or(0, |b| b.gone_us),
+            cpu_us: 0,
+            memory_highest: before.as_ref().map_or(0, |b| b.memory_highest),
+        };
+        let owned = match self.session.survey() {
+            Ok(s) => s.owned,
+            Err(e) => {
+                u.view = json!({"source": null, "error": e.to_string(), "measured_ms": now_ms()});
+                self.usage = Some(u);
+                return;
+            }
+        };
+        let (mut memory, mut pids, mut processes) = (0, 0, 0);
+        for p in owned.iter().filter(|p| p.is_active()) {
+            if let Some((cpu, rss, threads)) = process_usage(p.pid) {
+                u.seen.insert((p.pid, p.starttime), cpu);
+                memory += rss;
+                pids += threads;
+                processes += 1;
+            }
+        }
+        if let Some(b) = &before {
+            let gone = b.seen.iter().filter(|(id, _)| !u.seen.contains_key(id));
+            u.gone_us += gone.map(|(_, cpu)| cpu).sum::<u64>();
+        }
+        let mut view = match &self.group {
+            Some(g) => g.usage(),
+            None => json!({
+                "source": "proc",
+                // What a process used after the last look before it ended is not in here.
+                "cpu_time_us": u.gone_us + u.seen.values().sum::<u64>(),
+                "memory_bytes": memory,
+                "memory_peak_bytes": null,
+                "pids": pids,
+                "oom_kills": null,
+                "pids_refused": null,
+                "pressure": null,
+            }),
+        };
+        u.cpu_us = view["cpu_time_us"].as_u64().unwrap_or(0);
+        u.memory_highest = u
+            .memory_highest
+            .max(view["memory_bytes"].as_u64().unwrap_or(0));
+        let rate = before.filter(|b| b.cpu_us > 0).and_then(|b| {
+            let wall = u64::try_from(now.duration_since(b.at).as_micros()).ok()?;
+            Some(u.cpu_us.saturating_sub(b.cpu_us) * 1000 / wall.max(1))
+        });
+        view["cpu_milli"] = json!(rate);
+        view["memory_highest_seen_bytes"] = json!(u.memory_highest);
+        view["processes"] = json!(processes);
+        view["measured_ms"] = json!(now_ms());
+        view["limits"] = resources::amounts_json(self.limits);
+        view["limits_enforced"] = json!(self.group.is_some());
+        u.view = view;
+        self.usage = Some(u);
+    }
+
+    /// The last measurement; when a cgroup counted, what it says in the end.
+    fn usage_view(&self) -> Value {
+        let mut view = self.usage.as_ref().map_or(Value::Null, |u| u.view.clone());
+        if let (Some(group), true) = (&self.group, view.is_object()) {
+            for (k, v) in group.usage().as_object().into_iter().flatten() {
+                if !v.is_null() {
+                    view[k] = v.clone();
+                }
+            }
+        }
+        view
+    }
+
+    fn report_view(&self, report: &CancellationReport, by: &str) -> Value {
+        let mut v = report_json(report, by);
+        v["resources"] = self.final_usage.clone();
+        v
+    }
+}
+
+fn now_ms() -> u64 {
+    agent_hq_backend::events::now_ms()
+}
+
 impl Shared {
+    /// What there is right now, and what may be had of it.
+    fn resources(&self) -> Report {
+        let capacity = Capacity::probe(&Roots::real(), &disks(&self.config));
+        let cpu_used_milli = capacity.cpu_total_us.and_then(|total| {
+            let now = std::time::Instant::now();
+            let mut seen = self.cpu_seen.lock().expect("cpu mutex poisoned");
+            let before = seen.replace((now, total))?;
+            let wall = u64::try_from(now.duration_since(before.0).as_micros()).ok()?;
+            (wall > 0).then(|| total.saturating_sub(before.1) * 1000 / wall)
+        });
+        Report {
+            measured_ms: now_ms(),
+            capacity,
+            cpu_used_milli,
+            policy: self.policy.clone(),
+            containment: self.means.level().as_str().to_string(),
+            enforceable: self.cgroups.is_ok(),
+            enforcement_missing: self.cgroups.as_ref().err().cloned().unwrap_or_default(),
+        }
+    }
+
+    /// The share of one more execution, or the refusal. The Control Plane has decided already, with
+    /// what is reserved; this looks once more at what is really there, and at the policy the
+    /// reservation was made under.
+    fn admit(&self, parsed: &Parsed) -> Result<Amounts, Value> {
+        let given = parsed.payload["resources"]["policy_revision"].as_str();
+        if given.is_some_and(|r| r != self.policy.revision) {
+            return Err(err_response(
+                &parsed.request_id,
+                POLICY_CHANGED,
+                "the reservation was made under a resource policy that is not in force any more",
+            ));
+        }
+        let reasons = resources::decide(&self.resources(), &Held::default());
+        match (reasons.first(), self.policy.share()) {
+            (None, Some(share)) => Ok(share),
+            (first, _) => {
+                let mut v = err_response(
+                    &parsed.request_id,
+                    CAPACITY_INSUFFICIENT,
+                    "this host has no room for another execution",
+                );
+                v["reason"] = json!(first.map_or("CAPACITY_UNKNOWN", |r| r.code));
+                v["admission"] = json!({"decision": "refused", "reasons": reasons});
+                Err(v)
+            }
+        }
+    }
+
     fn is_native_open(&self, sid: &str) -> bool {
         let open = self.native_open.lock().expect("native mutex poisoned");
         open.contains(sid)
@@ -643,6 +853,39 @@ impl Shared {
             format!("{}\n", self.spawn_count()),
         );
     }
+}
+
+/// A free loopback port for a runtime that binds it a moment later. Not one the kernel gives to
+/// outgoing connections: any of those could take it meanwhile, and the runtime would fail to start.
+fn pick_port() -> std::io::Result<u16> {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    // Drawn, not computed: two Executors that start together must not walk the same row of ports.
+    static START: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    let range = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range");
+    let above = range
+        .ok()
+        .and_then(|t| t.split_whitespace().next()?.parse::<u32>().ok())
+        .unwrap_or(32768);
+    let free = |port: u16| std::net::TcpListener::bind(("127.0.0.1", port))?.local_addr();
+    let span = above.saturating_sub(10_000);
+    let start = match START.get() {
+        Some(start) => *start,
+        None => {
+            use std::io::Read as _;
+            let mut buf = [0u8; 4];
+            std::fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
+            *START.get_or_init(|| u32::from_ne_bytes(buf) >> 1)
+        }
+    };
+    for _ in 0..span.min(200) {
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let port = 10_000 + start.wrapping_add(n.wrapping_mul(61)) % span;
+        if let Some(addr) = u16::try_from(port).ok().and_then(|p| free(p).ok()) {
+            return Ok(addr.port());
+        }
+    }
+    // Every port may go to outgoing connections here, or all of these are taken.
+    Ok(free(0)?.port())
 }
 
 /// Fresh 128-bit Executor instance identity. Fails closed: without entropy the Executor does not
@@ -869,6 +1112,7 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
             "model",
             "native_session_id",
             "workdir",
+            "resources",
         ],
         "CancelRequest" => &["grace_ms"],
         "QueryState" => &[
@@ -1145,6 +1389,11 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
             return answer;
         }
     }
+    let limits = match shared.admit(parsed) {
+        _ if known => None,
+        Ok(share) => Some(share),
+        Err(answer) => return answer,
+    };
     let claim = {
         let mut ledger = shared.ledger.lock().expect("ledger mutex poisoned");
         ledger.prepare(principal, &parsed.idempotency_key, &hash)
@@ -1229,9 +1478,8 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
         // E03.02: server resmi, hanya loopback, satu server per eksekusi yang
         // dimiliki sesi (A06–A08). Tidak ada model/--auto: kebijakan izin
         // diberikan lewat aturan sesi native, model = default OpenCode.
-        server_port = match std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr())
-        {
-            Ok(addr) => addr.port(),
+        server_port = match pick_port() {
+            Ok(port) => port,
             Err(err) => {
                 record_terminal_quiet(
                     shared,
@@ -1261,30 +1509,70 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
         }
         args.push(prompt.clone());
     }
-    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let session = match OwnedSession::spawn_pty_cwd(
-        shared.config.opencode_bin.as_os_str(),
-        &arg_refs,
-        24,
-        120,
-        &workspace_str,
-    ) {
-        Ok(session) => session,
-        Err(err) => {
-            record_terminal_quiet(
-                shared,
-                principal,
-                &parsed.idempotency_key,
-                false,
-                &format!("{}:{err}", spawn_error_code(&err)),
-            );
-            return err_response(
-                &parsed.request_id,
-                spawn_error_code(&err),
-                &format!("opencode spawn failed: {err}"),
-            );
-        }
+    let not_applied = |why: &str| {
+        record_terminal_quiet(
+            shared,
+            principal,
+            &parsed.idempotency_key,
+            false,
+            &format!("{NOT_SPAWNED}:{LIMIT_NOT_APPLIED}:{why}"),
+        );
+        err_response(&parsed.request_id, LIMIT_NOT_APPLIED, why)
     };
+    // Limits that can be enforced are never quietly left out.
+    let mut exe = shared.config.opencode_bin.clone();
+    let mut group = None;
+    if let (Ok(cgroups), Some(limits)) = (&shared.cgroups, &limits) {
+        let made = std::env::current_exe()
+            .map_err(|e| e.to_string())
+            .and_then(|me| Ok((me, cgroups.create(&parsed.session_id, limits)?)));
+        match made {
+            Ok((me, made)) => {
+                let plain: Vec<&str> = args.iter().map(String::as_str).collect();
+                args = cgroup::entering(&made, &exe.to_string_lossy(), &plain);
+                exe = me;
+                group = Some(made);
+            }
+            Err(why) => return not_applied(&why),
+        }
+    }
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let mut session =
+        match OwnedSession::spawn_pty_cwd(exe.as_os_str(), &arg_refs, 24, 120, &workspace_str) {
+            Ok(session) => session,
+            Err(err) => {
+                if let Some(group) = &group {
+                    group.remove();
+                }
+                record_terminal_quiet(
+                    shared,
+                    principal,
+                    &parsed.idempotency_key,
+                    false,
+                    &format!("{}:{err}", spawn_error_code(&err)),
+                );
+                return err_response(
+                    &parsed.request_id,
+                    spawn_error_code(&err),
+                    &format!("opencode spawn failed: {err}"),
+                );
+            }
+        };
+    if let Some(made) = group.clone() {
+        // The runtime only starts after its process has joined. As long as it has not, or when it
+        // ended with that code, there never was a runtime.
+        if !made.wait_for(session.root_pid, Duration::from_secs(2)) {
+            let report = cancel_tree(&mut session, GRACE).await;
+            let code = report.direct_exit.as_ref().and_then(|e| e.code);
+            let never = code.is_none() || code == Some(cgroup::NOT_ENTERED);
+            if never && report.status == TerminalStatus::VerifiedCleanWithinSession {
+                made.remove();
+                return not_applied("the runtime's process did not get into its cgroup");
+            }
+            let why = "the runtime ended before its cgroup membership was seen";
+            return end_unrecorded(parsed, session, why).await;
+        }
+    }
     let mut unrecorded = None;
     let (pid, starttime, sid, pgid) = (
         session.root_pid,
@@ -1343,6 +1631,10 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
         } else {
             None
         },
+        limits,
+        group,
+        usage: None,
+        final_usage: Value::Null,
     }));
     let entry_for_event = Arc::clone(&entry);
     shared
@@ -1565,6 +1857,10 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
         next_seq: 1,
         last_output_chars: 0,
         driver: None,
+        limits: None,
+        group: None,
+        usage: None,
+        final_usage: Value::Null,
     }));
     let entry_for_event = Arc::clone(&entry);
     shared
@@ -1613,7 +1909,24 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
 ///   keeps looking;
 /// * after a stop the phase names what was found, and only another stop can improve on it.
 async fn finalize(shared: &Shared, entry: &mut SessionEntry, end: End, grace: Duration) {
-    let report = cancel_tree(&mut entry.session, grace).await;
+    entry.measure(Duration::ZERO);
+    let mut report = cancel_tree(&mut entry.session, grace).await;
+    if let Some(group) = entry.group.clone().filter(Group::populated) {
+        // The kernel still counts somebody in, and only processes of this execution are in there.
+        if let Err(e) = group.kill() {
+            eprintln!("[poc01-executor] {}: {e}", entry.stream_id);
+        }
+        let t0 = std::time::Instant::now();
+        while group.populated() && t0.elapsed() < Duration::from_secs(2) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        report = entry.session.refresh_outcome().await;
+        report.forced = true;
+        if group.populated() && report.status == TerminalStatus::VerifiedCleanWithinSession {
+            report.status = TerminalStatus::CleanupIncomplete;
+            report.failure_detail = Some("its cgroup still holds a process".into());
+        }
+    }
     entry.session.drain_pty();
     entry.capture_pty_chunk(shared);
     publish_end(shared, entry, end, report);
@@ -1623,6 +1936,14 @@ fn publish_end(shared: &Shared, entry: &mut SessionEntry, end: End, report: Canc
     let clean = report.status == TerminalStatus::VerifiedCleanWithinSession;
     let stopped = end.stopped();
     let first = !entry.terminal_recorded;
+    if first {
+        entry.final_usage = entry.usage_view();
+    }
+    if clean {
+        if let Some(group) = entry.group.take() {
+            group.remove();
+        }
+    }
     // A stop takes over an end that was not proven yet.
     let undecided = first || entry.unsettled.take().is_some();
     entry.terminal_recorded = true;
@@ -1642,8 +1963,8 @@ fn publish_end(shared: &Shared, entry: &mut SessionEntry, end: End, report: Canc
         "exit": exit,
         "root_pid": entry.session.root_pid,
         "native": end.native,
-        "server_cleanup": report_json(&report, end.by),
-        "report": stopped.then(|| report_json(&report, end.by)),
+        "server_cleanup": entry.report_view(&report, end.by),
+        "report": stopped.then(|| entry.report_view(&report, end.by)),
     });
     if clean {
         shared.native_ended(&entry.stream_id);
@@ -1656,7 +1977,7 @@ fn publish_end(shared: &Shared, entry: &mut SessionEntry, end: End, report: Canc
         };
         let recorded = json!({
             "phase": phase,
-            "report": report_json(&report, end.by),
+            "report": entry.report_view(&report, end.by),
             "direct_exit": exit,
             "native_session_id": entry.native_view(),
         });
@@ -1725,7 +2046,7 @@ fn spawn_poller(shared: Arc<Shared>, session_id: String) {
                 }
                 if let Some(end) = entry.unsettled.clone() {
                     // Survivors are not signalled: they are waited for.
-                    if entry.session.survey().is_ok_and(|s| s.is_clear()) {
+                    if entry.is_clear() {
                         let report = entry.session.refresh_outcome().await;
                         entry.session.drain_pty();
                         entry.capture_pty_chunk(&shared);
@@ -1736,7 +2057,7 @@ fn spawn_poller(shared: Arc<Shared>, session_id: String) {
                 // left behind is watched: it keeps everybody else waiting only while it is there.
                 let ended = entry.terminal_recorded && entry.unsettled.is_none();
                 let gone = leftovers.check(ended, shared.is_native_open(&session_id), || {
-                    entry.session.survey().is_ok_and(|s| s.is_clear())
+                    entry.is_clear()
                 });
                 if gone == Some(true) {
                     shared.native_ended(&session_id);
@@ -2368,6 +2689,7 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
             }
         }
         entry.session.drain_pty();
+        entry.measure(shared.config.sample_every);
         // R1 consistency: spool any newly drained PTY chunk BEFORE
         // capturing head_seq/output_tail, so the snapshot tail can
         // never contain text whose spool event is still unappended
@@ -2397,7 +2719,7 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
                 "driver": entry.driver_json(),
                 "spawn_instance_id": shared.instance_id,
                 "spawn_count": shared.spawn_count(),
-                "report": report_json(&report, entry.ended_by),
+                "report": entry.report_view(&report, entry.ended_by),
                 "direct_exit": entry.cached_exit.as_ref().map(exit_json),
             });
         }
@@ -2577,7 +2899,7 @@ fn already_ended(shared: &Shared, parsed: &Parsed, entry: &SessionEntry) -> Opti
         "driver": entry.driver_json(),
         "spawn_instance_id": shared.instance_id,
         "spawn_count": shared.spawn_count(),
-        "report": report_json(report, entry.ended_by),
+        "report": entry.report_view(report, entry.ended_by),
         "direct_exit": entry.cached_exit.as_ref().map(exit_json),
         "effect": "refused",
     }))
@@ -2650,7 +2972,7 @@ async fn handle_cancel(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
     let report = entry
         .cached_report
         .as_ref()
-        .map(|r| report_json(r, "cancel"));
+        .map(|r| entry.report_view(r, "cancel"));
     json!({
         "protocol_version": 1,
         "type": "QueryResponse",
@@ -2885,6 +3207,7 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
                     .then(|| native_busy(&shared))
                     .flatten(),
                 "closing": shared.is_closing(),
+                "resources": (parsed.payload["admission"] == true).then(|| shared.resources()),
                 "slots": {"limited": shared.slots.is_some(), "count": shared.slots},
                 "containment": {
                     "level": shared.means.level().as_str(),
@@ -3004,9 +3327,16 @@ async fn close(shared: &Arc<Shared>) {
 const CLOSE_BOUND: Duration = Duration::from_secs(40);
 const START_BOUND: Duration = Duration::from_secs(20);
 
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Before any thread exists: this process may be a runtime on its way into its cgroup.
+    cgroup::enter_if_asked();
+    run()
+}
+
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env();
+    let settings = Settings::from(|name| std::env::var(name).ok())?;
     let retention_ms = parse_ms("POC01_RETENTION_MS", 86_400_000);
     let tombstone_ms = parse_ms("POC01_TOMBSTONE_MS", 604_800_000);
     let ledger = Ledger::open(
@@ -3032,6 +3362,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ledger_scope = format!("{}.", ledger.id());
     let token_scope = format!("{ledger_scope}{instance_id}.");
     containment::set_scope(&token_scope);
+    // Measured before the Executor moves into a cgroup of its own.
+    let capacity = Capacity::probe(&Roots::real(), &disks(&config));
+    let policy = Policy::resolve(&settings, &capacity, slots.map(|s| s as u64));
+    let cgroups = match resources::own_cgroup() {
+        Ok(own) => tokio::task::spawn_blocking(move || Cgroups::take(&own)).await?,
+        Err(why) => Err(vec![format!("NO_CGROUP_V2: {why}")]),
+    };
+    eprintln!(
+        "[poc01-executor] resource policy {} attempt={:?} budget={:?} enforcement={}",
+        policy.revision,
+        policy.attempt,
+        policy.budget,
+        cgroups
+            .as_ref()
+            .map_or_else(|why| why.join(", "), |_| "cgroup v2".to_string())
+    );
     let shared = Arc::new(Shared {
         config: config.clone(),
         instance_id,
@@ -3048,6 +3394,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         closing: std::sync::atomic::AtomicBool::new(false),
         means,
         slots,
+        policy,
+        cgroups,
+        cpu_seen: std::sync::Mutex::new(None),
     });
     eprintln!(
         "[poc01-executor] containment={} missing={:?}",
@@ -3143,6 +3492,16 @@ mod tests {
             assert_eq!(allowed_slots(4, level, protected), 1);
             assert_eq!(allowed_slots(0, level, protected), 0);
         }
+    }
+
+    /// The T04 finding of E04.05: a port the kernel may hand to somebody's outgoing connection.
+    #[test]
+    fn a_runtime_gets_a_port_no_outgoing_connection_can_take() {
+        let range = std::fs::read_to_string("/proc/sys/net/ipv4/ip_local_port_range").unwrap();
+        let low: u16 = range.split_whitespace().next().unwrap().parse().unwrap();
+        let ports: HashSet<u16> = (0..50).map(|_| pick_port().unwrap()).collect();
+        assert_eq!(ports.len(), 50, "handed out twice");
+        assert!(ports.iter().all(|p| *p < low), "{ports:?} {low}");
     }
 
     /// Review A: `/proc` is read only after the end, and only while the slot is taken.

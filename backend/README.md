@@ -387,7 +387,7 @@ with harmless runtimes and must not be set otherwise.
 
 **Containment** is measured at start and stated, never assumed: `VERIFIED` (a delegated cgroup the runtime
 cannot leave), `DEGRADED` (child subreaper, token and ancestry only) or `UNVERIFIED`. `VERIFIED` is not
-reachable yet: it needs a host administrator (E04.05). Under `DEGRADED` a process that clears its
+reachable yet: it needs a host administrator and a user of its own for the runtime (see Resource Manager). Under `DEGRADED` a process that clears its
 environment *and* detaches can escape notice while its parent is not watched.
 
 | API | |
@@ -400,6 +400,74 @@ environment *and* detaches can escape notice while its parent is not watched.
 **Limits.** Survivors of a killed Executor are shown, but nobody can stop them through Agent HQ, and while
 they live no native work starts; the attempt stays held afterwards (operator recovery: E04.09). If the
 ledger is lost too, its tokens are unknown. A refused start is not queued (E04.03).
+
+## Resource Manager (E04.05, schema v10)
+
+Whether one more execution may start, and why not. The Executor measures and holds the policy, because it is
+the one on the host. The Control Plane decides, with the reservations of the registry. The Executor looks once
+more when the instruction arrives. Both use the same function (`resources::decide`).
+
+**Capacity.** Per resource: `host` (the machine), `limit` (the tightest cgroup limit above the Executor, and CPU
+affinity), `effective` (the smaller one), `used`, `available`. What cannot be read is `null` and listed in
+`unknown`; it is never zero and never "no limit", and nothing starts on it (`CAPACITY_UNKNOWN`).
+
+**Policy.** Derived from what was measured unless configured: a quarter of the effective capacity is kept free
+(Agent HQ, database, everything else), the rest is the budget, one execution gets a quarter of the budget, and
+5 % of a disk (at most 10 GiB) stays free. `revision` changes with any number. A setting that cannot be used
+stops the Executor's start.
+
+**Reservation.** It stands on the execution attempt (`res_*`: amounts, policy revision, Executor instance) and is
+held for as long as the attempt is open; there is no second list. It is written in the transaction that creates
+the attempt, before anything is sent. `resource_guard` makes admissions one at a time: whoever decided on an old
+picture is asked again. When nothing is known about the host yet (no Executor since the Control Plane
+started), the instruction is kept as not sent, without a reservation, and is not sent before it has one. A replay reserves nothing. A proven end, or a start that provably never happened,
+gives it back. `UNKNOWN` and `CANCEL_UNVERIFIED` keep it, except when an Executor that has the attempt on its
+ledger found nothing left on the host (`released_without_end`: the capacity is free, the session is not).
+
+| `reason` | Error code (409) |
+|---|---|
+| `EXECUTION_SLOT_EXHAUSTED`, `UNRESOLVED_EXECUTION` | `RUNTIME_BUSY` |
+| `CPU_` / `MEMORY_` / `PID_CAPACITY_INSUFFICIENT`, `DISK_PRESSURE`, `MEMORY_PRESSURE`, `CONTAINMENT_UNVERIFIED`, `LIMITS_NOT_ENFORCEABLE`, `CAPACITY_UNKNOWN` | `CAPACITY_INSUFFICIENT` |
+
+`admission.reasons` lists all of them with `needed` and `available`. A refusal leaves no session, attempt, command
+or process, and the same request id may be used again. It is not queued (E04.03). Three more codes come from the
+Executor and prove that nothing ran: `CAPACITY_INSUFFICIENT`, `POLICY_CHANGED`, `LIMIT_NOT_APPLIED`.
+
+**Limits.** With a delegated cgroup (an administrator's decision:
+`docs/verification/e04-05/ADMINISTRATOR.md`) every execution gets its own cgroup with `cpu.max`, `memory.max`,
+no swap and `pids.max`. Values are read back, and at each start of the Executor the kernel is tried out on a
+small process. The runtime's process joins before the program starts; if it does not, nothing runs. Without
+delegation limits are recorded and not enforced, and that is what the API and the page say.
+`AHQ_RESOURCE_ENFORCEMENT=required` refuses to run without them. Limits alone are not containment: the runtime
+has the Executor's user, so the level stays `DEGRADED`.
+
+**Monitoring.** Measured when somebody asks, at most once per `AHQ_RESOURCE_SAMPLE_MS`. `usage.source` is `cgroup`
+or `proc` (only processes known to belong to the execution; CPU time a process used between the last look and its
+end is missing; shared pages count per process). Usage and reservation are always separate numbers.
+`RUNTIME_OUT_OF_MEMORY` is said only when the kernel counted an OOM kill in that cgroup. Nothing is stopped or
+repeated because of pressure; pressure only keeps new executions out.
+
+| What happens | What follows |
+|---|---|
+| Measurement fails or the Executor hangs | last numbers stay with their time, `freshness: stale`; the sum is `null` if one part is |
+| Controller missing, cgroup or limit cannot be made | the reason in `enforcement.missing`; with delegation: `LIMIT_NOT_APPLIED`, nothing runs |
+| Executor crash, lost ledger | reservations stay |
+| Control Plane restart | reservations are in the database |
+| Policy changed between decision and start | `POLICY_CHANGED`, nothing runs |
+
+| API | |
+|---|---|
+| `GET /resources` | capacity, policy, enforcement, containment, slots, `reserved`, `used_by_executions`, `admission` (as if one were asked for now), and the caller's own open executions |
+| `resources` in a session | `reservation` (state, amounts, policy, instance), `usage`, `freshness` |
+
+| Variable (Executor) | Meaning |
+|---|---|
+| `AHQ_MAX_CONCURRENT_EXECUTIONS` | slots; stays one, see above |
+| `AHQ_RESERVE_*`, `AHQ_BUDGET_*`, `AHQ_ATTEMPT_*` with `CPU_MILLI`, `MEMORY_MB`, `PIDS` | kept free / all executions / one execution |
+| `AHQ_MIN_FREE_DISK_MB` | on the disks of the workspaces and of the Executor's state |
+| `AHQ_MAX_MEMORY_PRESSURE_PCT` | `some avg10` of memory pressure above which nothing starts (50) |
+| `AHQ_RESOURCE_ENFORCEMENT` | `auto` or `required` |
+| `AHQ_RESOURCE_SAMPLE_MS` | 5000 (1000 to 60000) |
 
 ## Environment (CP)
 

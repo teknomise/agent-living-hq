@@ -27,6 +27,7 @@ use crate::command_ledger::{
 use crate::db::{retrying, DbError, Run, Stop};
 use crate::journal::Journal;
 use crate::request_identity::{RecordedRequest, RequestMatch, RequestPayload};
+use crate::resources::{Amounts, Reason};
 use crate::session_state::{
     AttemptFacts, AttemptPhase, ConnectionState, EvidenceSource, ExecutionState, RegistryError,
     TerminalEvidence,
@@ -105,6 +106,78 @@ pub struct AttemptOut {
     /// E04.02: the last thing that kept HQ from observing or proving this attempt:
     /// `{code, detail, since_ms, cleared_ms}`. An explanation, never evidence. Empty = none.
     pub disturbance_json: String,
+    /// E04.05: what this attempt was given before it was sent, under which policy, and by which
+    /// Executor's measurements. Held for as long as the attempt is open. 0 / empty = opened before
+    /// E04.05, so nothing was recorded.
+    pub res_cpu_milli: i64,
+    pub res_memory_bytes: i64,
+    pub res_pids: i64,
+    pub res_policy_rev: String,
+    pub res_instance_id: String,
+}
+
+/// A share of the host for one attempt, with the policy it was cut from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reservation {
+    pub amounts: Amounts,
+    pub policy_revision: String,
+    pub executor_instance_id: String,
+}
+
+/// An open attempt, as far as admission is concerned.
+#[derive(Debug, Clone, SurrealValue)]
+pub struct Holder {
+    pub attempt_id: String,
+    pub phase: String,
+    pub res_cpu_milli: i64,
+    pub res_memory_bytes: i64,
+    pub res_pids: i64,
+}
+
+impl From<&AttemptOut> for Reservation {
+    fn from(a: &AttemptOut) -> Self {
+        let n = |n: i64| u64::try_from(n).unwrap_or(0);
+        Self {
+            amounts: Amounts {
+                cpu_milli: n(a.res_cpu_milli),
+                memory_bytes: n(a.res_memory_bytes),
+                pids: n(a.res_pids),
+            },
+            policy_revision: a.res_policy_rev.clone(),
+            executor_instance_id: a.res_instance_id.clone(),
+        }
+    }
+}
+
+impl From<&AttemptOut> for Holder {
+    fn from(a: &AttemptOut) -> Self {
+        Self {
+            attempt_id: a.attempt_id.clone(),
+            phase: a.phase.clone(),
+            res_cpu_milli: a.res_cpu_milli,
+            res_memory_bytes: a.res_memory_bytes,
+            res_pids: a.res_pids,
+        }
+    }
+}
+
+impl Holder {
+    pub fn is_unresolved(&self) -> bool {
+        matches!(
+            AttemptPhase::from_executor(&self.phase),
+            AttemptPhase::Unknown | AttemptPhase::CancelUnverified
+        )
+    }
+}
+
+/// Decides about one more execution next to all that are open. It is asked again whenever somebody
+/// else was admitted in the meantime, so it must only look, never do anything.
+pub type Admission<'a> = &'a (dyn Fn(&[Holder]) -> Result<Reservation, Vec<Reason>> + Send + Sync);
+
+/// What an admission writes: the reservation, and the guard that makes it the only one.
+struct Room {
+    rev: i64,
+    share: Reservation,
 }
 
 impl AttemptOut {
@@ -167,6 +240,8 @@ pub enum RegisterOutcome {
         sid: String,
         why: &'static str,
     },
+    /// No room (E04.05). Nothing was stored.
+    Refused(Vec<Reason>),
 }
 
 pub struct NewAttempt<'a> {
@@ -179,7 +254,7 @@ pub struct NewAttempt<'a> {
     pub native_session_id: &'a str,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenOutcome {
     Opened,
     /// Another attempt of this session still holds the active slot (it is running or starting).
@@ -194,6 +269,8 @@ pub enum OpenOutcome {
     NumberMismatch {
         expected: i64,
     },
+    /// No room (E04.05). Nothing was opened.
+    Refused(Vec<Reason>),
 }
 
 /// Who produced a runtime report, as stated by the Executor itself.
@@ -412,7 +489,50 @@ const ATTEMPT_COLS: &str = "attempt_id, sid, attempt_no, executor_session_id, co
     output_truncated, exit_json, report_json, spawn_count, baseline_json ?? '' AS baseline_json, \
     evidence_json ?? '' AS evidence_json, executor_epoch ?? 0 AS executor_epoch, \
     executor_instance_id ?? '' AS executor_instance_id, \
-    disturbance_json ?? '' AS disturbance_json";
+    disturbance_json ?? '' AS disturbance_json, \
+    res_cpu_milli ?? 0 AS res_cpu_milli, res_memory_bytes ?? 0 AS res_memory_bytes, \
+    res_pids ?? 0 AS res_pids, res_policy_rev ?? '' AS res_policy_rev, \
+    res_instance_id ?? '' AS res_instance_id";
+
+/// Every admission changes this one row, so of two that looked at the same free room one has to look
+/// again. Giving room back does not touch it: that can only make more of it.
+const ROOM_GUARD: &str = "LET $room = (UPDATE resource_guard SET rev = $room_rev + 1 \
+    WHERE name = 'host' AND rev = $room_rev RETURN rev); \
+    IF array::len($room) != 1 { THROW 'REGISTRY_REV_CONFLICT'; };";
+const ROOM_SET: &str = ", res_cpu_milli=$r_cpu, res_memory_bytes=$r_mem, res_pids=$r_pids, \
+    res_policy_rev=$r_rev, res_instance_id=$r_inst";
+
+impl Room {
+    fn sql(room: &Option<Self>) -> (&'static str, &'static str) {
+        match room {
+            Some(_) => (ROOM_GUARD, ROOM_SET),
+            None => ("", ""),
+        }
+    }
+
+    fn vars(room: Option<Self>) -> RoomVars {
+        let (rev, share) = room.map_or((0, Reservation::default()), |r| (r.rev, r.share));
+        let int = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        RoomVars {
+            room_rev: rev,
+            r_cpu: int(share.amounts.cpu_milli),
+            r_mem: int(share.amounts.memory_bytes),
+            r_pids: int(share.amounts.pids),
+            r_rev: share.policy_revision,
+            r_inst: share.executor_instance_id,
+        }
+    }
+}
+
+#[derive(SurrealValue)]
+struct RoomVars {
+    room_rev: i64,
+    r_cpu: i64,
+    r_mem: i64,
+    r_pids: i64,
+    r_rev: String,
+    r_inst: String,
+}
 
 impl Journal {
     pub async fn set_attempt_baseline(
@@ -514,6 +634,15 @@ impl Journal {
         &self,
         n: &NewSession<'_>,
     ) -> Result<RegisterOutcome, RegistryError> {
+        self.register_session_within(n, None).await
+    }
+
+    /// The same, if there is room: the reservation is written with the attempt or not at all.
+    pub async fn register_session_within(
+        &self,
+        n: &NewSession<'_>,
+        admission: Option<Admission<'_>>,
+    ) -> Result<RegisterOutcome, RegistryError> {
         let payload = n.payload();
         let digest = payload.digest();
         let now = crate::events::now_ms() as i64;
@@ -545,9 +674,14 @@ impl Journal {
                     other => other,
                 });
             }
+            let room = match self.room(admission).await? {
+                Ok(room) => room,
+                Err(reasons) => return Ok(RegisterOutcome::Refused(reasons)),
+            };
+            let (guard, set) = Room::sql(&room);
             self.client
                 .query(format!(
-                    "BEGIN TRANSACTION; {CREATE_COMMAND} \
+                    "BEGIN TRANSACTION; {guard} {CREATE_COMMAND} \
                      CREATE agent_session SET sid=$sid, owner_principal=$owner, \
                        client_request_id=$crid, workspace_id=$wid, workspace_name=$wname, \
                        runtime='opencode', native_session_id='', model='', status='created', \
@@ -561,9 +695,10 @@ impl Journal {
                        executor_session_id='', command_id=$cmd, client_request_id=$crid, \
                        prompt=$prompt, phase='REQUESTED', native_session_id='', started_ms=$now, \
                        ended_ms=0, last_seq=0, output='', output_truncated=false, exit_json='', \
-                       report_json='', spawn_count=0, executor_epoch=0; \
+                       report_json='', spawn_count=0, executor_epoch=0{set}; \
                      COMMIT TRANSACTION;"
                 ))
+                .bind(Room::vars(room))
                 .bind(command.vars())
                 .bind(("sid", n.sid.to_string()))
                 .bind(("owner", n.owner.to_string()))
@@ -582,6 +717,79 @@ impl Journal {
                 .run()
                 .await?;
             Ok(RegisterOutcome::Created)
+        })
+        .await
+    }
+
+    /// Look for room. `Err` inside = there is none.
+    async fn room(
+        &self,
+        admission: Option<Admission<'_>>,
+    ) -> Result<Result<Option<Room>, Vec<Reason>>, DbError> {
+        let Some(decide) = admission else {
+            return Ok(Ok(None));
+        };
+        let mut resp = self
+            .client
+            .query(format!(
+                "BEGIN TRANSACTION; \
+                 SELECT VALUE rev FROM resource_guard WHERE name = 'host'; \
+                 SELECT attempt_id, phase, res_cpu_milli ?? 0 AS res_cpu_milli, \
+                   res_memory_bytes ?? 0 AS res_memory_bytes, res_pids ?? 0 AS res_pids \
+                   FROM execution_attempt WHERE phase NOT IN [{ENDED_PHASES}]; \
+                 COMMIT TRANSACTION;"
+            ))
+            .run()
+            .await?;
+        let revs: Vec<i64> = resp.take(1)?;
+        let held: Vec<Holder> = resp.take(2)?;
+        let rev = revs.first().copied().unwrap_or(0);
+        Ok(decide(&held).map(|share| Some(Room { rev, share })))
+    }
+
+    /// The reservation of an attempt that was recorded while nothing was known about the host. It is
+    /// not sent before it has one. An attempt that has one already keeps it.
+    pub async fn reserve_for(
+        &self,
+        attempt_id: &str,
+        admission: Admission<'_>,
+    ) -> Result<Result<Reservation, Vec<Reason>>, RegistryError> {
+        let others = |open: &[Holder]| {
+            let rest: Vec<Holder> = open
+                .iter()
+                .filter(|h| h.attempt_id != attempt_id)
+                .cloned()
+                .collect();
+            admission(&rest)
+        };
+        retrying(|| async {
+            let now = self
+                .get_attempt(attempt_id)
+                .await?
+                .ok_or_else(|| RegistryError::NotFound(attempt_id.to_string()))?;
+            if !now.res_policy_rev.is_empty() {
+                return Ok(Ok(Reservation::from(&now)));
+            }
+            let room = match self.room(Some(&others)).await? {
+                Ok(room) => room,
+                Err(reasons) => return Ok(Err(reasons)),
+            };
+            let share = room.as_ref().map(|r| r.share.clone()).unwrap_or_default();
+            let (guard, set) = Room::sql(&room);
+            let set = set.trim_start_matches(", ");
+            self.client
+                .query(format!(
+                    "BEGIN TRANSACTION; {guard} \
+                     LET $done = (UPDATE execution_attempt SET {set} WHERE attempt_id=$aid \
+                       AND phase='REQUESTED' AND (res_policy_rev ?? '') = '' RETURN attempt_id); \
+                     IF array::len($done) != 1 {{ THROW 'REGISTRY_REV_CONFLICT'; }}; \
+                     COMMIT TRANSACTION;"
+                ))
+                .bind(Room::vars(room))
+                .bind(("aid", attempt_id.to_string()))
+                .run()
+                .await?;
+            Ok(Ok(share))
         })
         .await
     }
@@ -682,6 +890,15 @@ impl Journal {
     /// can be open no matter how many requests race; losing the race is a normal outcome.
     /// The session must exist and `attempt_no` must be its next number (R2B F10).
     pub async fn open_attempt(&self, a: &NewAttempt<'_>) -> Result<OpenOutcome, RegistryError> {
+        self.open_attempt_within(a, None).await
+    }
+
+    /// The same, if there is room: the reservation is written with the attempt or not at all.
+    pub async fn open_attempt_within(
+        &self,
+        a: &NewAttempt<'_>,
+        admission: Option<Admission<'_>>,
+    ) -> Result<OpenOutcome, RegistryError> {
         retrying(|| async {
             let agg = self
                 .load_aggregate(a.sid)
@@ -720,6 +937,11 @@ impl Journal {
             if a.attempt_no != expected {
                 return Ok(OpenOutcome::NumberMismatch { expected });
             }
+            let room = match self.room(admission).await? {
+                Ok(room) => room,
+                Err(reasons) => return Ok(OpenOutcome::Refused(reasons)),
+            };
+            let (guard, set) = Room::sql(&room);
             let vars = agg.session_vars(Some(ExecutionState::Starting), &SessionFacts::NONE);
             let (owner, workspace) = (&agg.session.owner_principal, &agg.session.workspace_id);
             let command_hash = command_digest(
@@ -746,7 +968,7 @@ impl Journal {
             };
             self.client
                 .query(format!(
-                    "BEGIN TRANSACTION; {SESSION_GUARD} {CREATE_COMMAND} \
+                    "BEGIN TRANSACTION; {SESSION_GUARD} {guard} {CREATE_COMMAND} \
                      LET $open = (SELECT VALUE attempt_id FROM execution_attempt \
                        WHERE sid=$sid AND phase NOT IN [{ENDED_PHASES}]); \
                      IF array::len($open) > 0 {{ THROW 'UNRESOLVED_ATTEMPT'; }}; \
@@ -757,10 +979,11 @@ impl Journal {
                        prompt=$prompt, phase='REQUESTED', native_session_id=$native, \
                        started_ms=$now, ended_ms=0, last_seq=0, output='', \
                        output_truncated=false, exit_json='', report_json='', spawn_count=0, \
-                       executor_epoch=0; \
+                       executor_epoch=0{set}; \
                      COMMIT TRANSACTION;"
                 ))
                 .bind(vars)
+                .bind(Room::vars(room))
                 .bind(command.vars())
                 .bind(("aid", a.attempt_id.to_string()))
                 .bind(("no", a.attempt_no))

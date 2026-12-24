@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { capacityView } from '../lib/resources';
+import { useCapacity } from '../lib/useCapacity';
 
 interface NewSessionPanelProps {
   /** Name of the registered workspace the session will run in (null => none selected). */
@@ -17,6 +19,8 @@ export function NewSessionPanel({ workspaceName, busy, error, onCreate, onCancel
   const [prompt, setPrompt] = useState('');
   const [scope, setScope] = useState('');
   const [acceptance, setAcceptance] = useState('');
+  const room = useCapacity();
+  const capacity = room && capacityView(room);
   const canStart = Boolean(workspaceName) && prompt.trim().length > 0 && !busy;
   return (
     <div className="flex-1 min-h-0 flex items-center justify-center p-6 bg-hq-deep">
@@ -35,6 +39,12 @@ export function NewSessionPanel({ workspaceName, busy, error, onCreate, onCancel
               ? `Dijalankan oleh Executor di workspace terdaftar “${workspaceName}”. Model: bawaan OpenCode (tanpa override).`
               : 'Pilih workspace terdaftar di bilah atas sebelum memulai sesi.'}
           </p>
+          {capacity && (
+            <p aria-label="Kapasitas server" className="text-[11px] text-hq-muted">
+              {capacity.summary}
+              {capacity.blocked && <span className="block text-hq-platinum">⚠️ {capacity.blocked}</span>}
+            </p>
+          )}
         </div>
         <textarea
           aria-label="Instruksi pekerjaan"

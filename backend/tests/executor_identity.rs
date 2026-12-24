@@ -28,6 +28,7 @@ async fn boot(dir: &Path) -> Child {
         .env("POC01_SPAWN_COUNT_FILE", dir.join("count.txt"))
         .env("POC01_ALLOW_UNVERIFIED_CGROUP", "1")
         .env("POC07_SPOOL_DIR", dir.join("spool"))
+        .env("POC03_WORKSPACE_ROOT", dir.join("ws"))
         .kill_on_drop(true)
         .spawn()
         .expect("executor");
@@ -218,6 +219,29 @@ async fn e0406_a_command_bound_to_another_ledger_is_refused() {
     assert_eq!(v["error_code"], json!("LEDGER_CHANGED"), "{v}");
     assert_eq!(count(&x), before, "nothing ran a second time");
     let q = json!({"type": "QueryState", "payload": {"idempotency_key": "b-1"}});
+    assert_eq!(x.ask(q).await["error_code"], json!("NOT_FOUND"));
+}
+
+/// E04.05, Executor half: a reservation made under another policy starts nothing and claims nothing.
+/// The Executor looks for itself, whatever the Control Plane decided.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e0405_a_reservation_under_another_policy_starts_nothing() {
+    let x = Exec::start().await;
+    let ping = json!({"type": "Ping", "payload": {"admission": true}});
+    let now = x.ask(ping).await["resources"]["policy"]["revision"].clone();
+    assert!(now.as_str().unwrap().starts_with("rp-"), "{now}");
+    let before = count(&x);
+    std::fs::create_dir_all(x.dir.join("ws/w")).unwrap();
+    let v = x
+        .ask(
+            json!({"type": "SpawnRequest", "idempotency_key": "p-1", "session_id": "exec-p1",
+            "payload": {"fixture_mode": "opencode", "prompt": "x", "workdir": "w",
+                        "resources": {"policy_revision": "rp-of-before"}}}),
+        )
+        .await;
+    assert_eq!(v["error_code"], json!("POLICY_CHANGED"), "{v}");
+    assert_eq!(count(&x), before);
+    let q = json!({"type": "QueryState", "payload": {"idempotency_key": "p-1"}});
     assert_eq!(x.ask(q).await["error_code"], json!("NOT_FOUND"));
 }
 
