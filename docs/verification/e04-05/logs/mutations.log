@@ -1,0 +1,12 @@
+guard [--test resources]: TOTAL passed=10 failed=2 t04_t05_t08_t11_reservations_never_exceed_the_budget ... FAILED;t04_a_message_needs_room_too ... FAILED;result: FAILED;
+freed [--test resources]: TOTAL passed=11 failed=1 t14_a_crash_of_the_executor_frees_nothing_by_itself ... FAILED;result: FAILED;
+unknown [--lib]: TOTAL passed=60 failed=1 resources::tests::what_is_unknown_is_neither_nothing_nor_unlimite;result: FAILED;
+policy [--test executor_identity]: TOTAL passed=4 failed=1 e0405_a_reservation_under_another_policy_starts_nothing ... FAILE;result: FAILED;
+required [--test resources]: TOTAL passed=11 failed=1 t07_t08_t09_t10_t15_t19_every_refusal_has_its_reason_and_leaves_n;result: FAILED;
+disk [--test resources]: TOTAL passed=11 failed=1 t07_t08_t09_t10_t15_t19_every_refusal_has_its_reason_and_leaves_n;result: FAILED;
+mixed [--test resources]: TOTAL passed=10 failed=2 t03_the_reservation_comes_before_the_dispatch ... FAILED;t17_usage_belongs_to_its_own_attempt ... FAILED;result: FAILED;
+enter [--test resources]: TOTAL passed=10 failed=2 t01_t02_the_capacity_of_this_environment ... FAILED;t15_no_program_without_its_cgroup ... FAILED;result: FAILED;
+oom [--lib]: TOTAL passed=59 failed=2 liveness::tests::a_crash_a_reported_failure_and_a_refusal_are_tol;liveness::tests::out_of_memory_is_only_said_with_the_kernels_coun;result: FAILED;
+held [--test resources]: TOTAL passed=10 failed=2 t04_t05_t08_t11_reservations_never_exceed_the_budget ... FAILED;t04_a_message_needs_room_too ... FAILED;result: FAILED;
+stale [--test resources]: TOTAL passed=10 failed=2 t14_a_crash_of_the_executor_frees_nothing_by_itself ... FAILED;t18_old_numbers_are_called_old ... FAILED;result: FAILED;
+reserve [--test resources]: TOTAL passed=12 failed=1 t03_nothing_is_sent_without_a_reservation ... FAILED;result: FAILED;

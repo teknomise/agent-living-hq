@@ -1,0 +1,14 @@
+PASS  T01 start to proven end - initializing > starting > running > waiting_permission > running > waiting_permission > running > ended
+PASS  containment is stated as it is - {"cgroup_delegated":false,"cgroup_v2":true,"level":"DEGRADED","missing":["CGROUP_NOT_DELEGATED","NO_CGROUP_BOUNDARY"],"tracking":"child_subreaper"}
+PASS  a second native execution is refused - 409
+PASS  T06 a hanging Executor is shown, nothing has ended
+PASS  T07 it comes back by itself
+PASS  T05 the runtime outlives a Control Plane restart
+PASS  T11 stop - 529 ms forced=false
+PASS  T02 a crash with a tool at work - failed RUNTIME_CRASHED -> failed RUNTIME_CRASHED
+PASS  the Executor ends within its bound
+PASS  an orderly shutdown is handed on - cancelled EXECUTOR_SHUTDOWN
+PASS  T03 a killed Executor ends nothing - running
+PASS  T04/T17 the new Executor is another one and starts nothing - survivors=[]
+PASS  no page errors
+NOT-OK 0
