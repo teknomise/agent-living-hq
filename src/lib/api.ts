@@ -97,6 +97,28 @@ export interface ServerPermission {
   metadata?: { files?: Array<{ file?: string; patch?: string }> } & Record<string, unknown>;
 }
 
+/** E04.02: what is known about the runtime right now. A view; `status` decides what has ended. */
+export interface ServerLifecycle {
+  /** not_started | initializing | starting | running | waiting_permission | stopping | force_stopping | verifying_stop | unverified | ended */
+  runtime_state: string;
+  /** alive | stopped | unverifiable | not_started */
+  runtime_liveness: string;
+  executor: {
+    /** responsive | unresponsive | disconnected | unknown */
+    state: string;
+    since_ms: number | null;
+    last_heartbeat_ms: number | null;
+    instance_id: string | null;
+    /** The runtime was started by an earlier Executor that is gone. */
+    replaced_since_start?: boolean;
+  };
+  freshness: string;
+  termination: { state: string; forced: boolean | null; ended_by: string | null };
+  containment: { level: string; missing?: string[] };
+  failure: { code: string; detail?: string | null; since_ms?: number | null } | null;
+  actions: Record<'stop' | 'send_message' | 'answer_permission', { available: boolean; reason: string | null }>;
+}
+
 export interface ServerSession {
   id: string;
   workspace_id: string;
@@ -117,6 +139,7 @@ export interface ServerSession {
   pending_permissions?: ServerPermission[];
   work_context?: ServerWorkContext | null;
   acceptance?: ServerAcceptance;
+  lifecycle?: ServerLifecycle | null;
 }
 
 export class ApiError extends Error {

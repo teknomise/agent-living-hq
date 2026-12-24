@@ -15,20 +15,25 @@
 
 use agent_hq_backend::a09_procfs;
 use agent_hq_backend::cancellation::{cancel_tree, CancellationReport, TerminalStatus};
+use agent_hq_backend::containment::{self, Containment, Means};
 use agent_hq_backend::events::{EventEnvelope, DURABLE, NATIVE, PTY};
 use agent_hq_backend::framing::{read_frame, write_frame};
 use agent_hq_backend::identity;
-use agent_hq_backend::ledger::{ClaimOutcome, DispatchOutcome, Ledger, RecordState};
+use agent_hq_backend::ledger::{ClaimOutcome, DispatchOutcome, Ledger, LedgerRecord, RecordState};
 use agent_hq_backend::oc_api::Api;
-use agent_hq_backend::session::{is_never_created, DirectExit, OwnedSession};
-use agent_hq_backend::session_state::{COMMAND_VOID, LEDGER_CHANGED, NOT_SPAWNED};
+use agent_hq_backend::procfs::ProcInfo;
+use agent_hq_backend::session::{is_never_created, DirectExit, OwnedSession, Progress};
+use agent_hq_backend::session_state::{
+    COMMAND_VOID, EXECUTOR_CLOSING, LEDGER_CHANGED, NOT_SPAWNED, RUNTIME_BUSY,
+};
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::{UnixListener, UnixStream};
+use tokio::signal::unix::{signal, SignalKind};
 
 #[derive(Debug, Clone)]
 struct Config {
@@ -41,6 +46,10 @@ struct Config {
     ready_file: Option<PathBuf>,
     spawn_count_file: PathBuf,
     allow_unverified_cgroup: bool,
+    /// For tests with harmless runtimes only: see `Shared::native_open`.
+    unsafe_concurrent_native: bool,
+    /// Native executions somebody asked for at a time; how many are allowed: `allowed_slots`.
+    slots: usize,
     // POC03 additions: native OpenCode integration.
     opencode_bin: PathBuf,
     opencode_model: Option<String>,
@@ -98,6 +107,9 @@ impl Config {
             allow_unverified_cgroup: std::env::var("POC01_ALLOW_UNVERIFIED_CGROUP")
                 .map(|v| v == "1")
                 .unwrap_or(false),
+            unsafe_concurrent_native: std::env::var("AHQ_UNSAFE_CONCURRENT_NATIVE")
+                .is_ok_and(|v| v == "1"),
+            slots: parse_ms("AHQ_MAX_CONCURRENT_EXECUTIONS", 1) as usize,
             opencode_bin: env_path(
                 "POC03_OPENCODE_BIN",
                 PathBuf::from("/workspace/poc03run/bin/opencode"),
@@ -143,7 +155,7 @@ struct SessionEntry {
     cached_report: Option<CancellationReport>,
     /// R4: the runtime ended on its own, but processes of the execution may still run. The outcome
     /// is held back until a later look proves they are gone.
-    unsettled: Option<NaturalEnd>,
+    unsettled: Option<End>,
     /// What ended the execution; part of the report.
     ended_by: &'static str,
     next_seq: u64,
@@ -152,15 +164,34 @@ struct SessionEntry {
     driver: Option<DriverState>,
 }
 
-/// How an execution ended without a stop request.
+/// How an execution ends.
 #[derive(Clone)]
-struct NaturalEnd {
+struct End {
     success: bool,
     /// `runtime_exit`: the runtime process ended. `native_outcome`: the runtime reported its result.
+    /// `cancel`: somebody asked for it. `executor_shutdown`: this Executor is being stopped.
     by: &'static str,
     outcome: String,
     native: Value,
 }
+
+impl End {
+    fn stop(by: &'static str) -> Self {
+        End {
+            success: false,
+            by,
+            outcome: by.to_string(),
+            native: Value::Null,
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        matches!(self.by, "cancel" | "executor_shutdown")
+    }
+}
+
+/// How long a runtime may take to end by itself after SIGTERM.
+const GRACE: Duration = Duration::from_millis(2000);
 
 #[derive(Default)]
 struct DriverState {
@@ -171,6 +202,8 @@ struct DriverState {
     model: Option<String>,
     pending: Vec<Value>,
     cancelling: bool,
+    /// The runtime accepted the instruction.
+    prompted: bool,
 }
 
 fn spool_path_for(shared: &Shared, stream_id: &str) -> PathBuf {
@@ -278,6 +311,35 @@ impl SessionEntry {
         }
     }
 
+    /// What the runtime is doing, as seen now. An observation for people; the phase decides.
+    fn runtime_json(&self) -> Value {
+        let settled = self.terminal_recorded && self.unsettled.is_none();
+        let clean = self
+            .cached_report
+            .as_ref()
+            .is_some_and(|r| r.status == TerminalStatus::VerifiedCleanWithinSession);
+        let state = match (&self.driver, self.session.progress().ending()) {
+            _ if settled && clean => "ended",
+            _ if self.terminal_recorded => "unverified",
+            (_, Some(ending)) => ending,
+            (Some(d), None) if d.api.is_none() => "initializing",
+            (Some(d), None) if !d.prompted => "starting",
+            (Some(d), None) if !d.pending.is_empty() => "waiting_permission",
+            _ => "running",
+        };
+        let alive = match state {
+            "ended" => "stopped",
+            "unverified" => "unverifiable",
+            _ => "alive",
+        };
+        json!({
+            "state": state,
+            "alive": alive,
+            "pid": self.session.root_pid,
+            "starttime": self.session.root_starttime,
+        })
+    }
+
     fn driver_json(&self) -> Value {
         match &self.driver {
             Some(d) => {
@@ -310,6 +372,19 @@ impl SessionEntry {
     }
 }
 
+/// Whether two executions are kept from writing into the same workspace. They are not: E04.04.
+const WORKSPACES_PROTECTED: bool = false;
+
+/// Native executions share a user and the host. More than one at a time needs a boundary that is
+/// proven, and workspaces that are kept apart; without either the answer is one, whatever was asked.
+fn allowed_slots(asked: usize, level: Containment, workspaces_protected: bool) -> usize {
+    if level == Containment::Verified && workspaces_protected {
+        asked
+    } else {
+        asked.min(1)
+    }
+}
+
 struct Shared {
     config: Config,
     /// R2B F2: identity of THIS Executor process, drawn at random on every boot and constant until
@@ -322,9 +397,206 @@ struct Shared {
     /// Ids of the commands this process is carrying out right now. A ledger record that says
     /// "attempted" and is not in here was interrupted: its outcome is unknown.
     in_progress: std::sync::Mutex<HashSet<String>>,
+    /// Native executions that are not proven ended.
+    native_open: std::sync::Mutex<BTreeSet<String>>,
+    /// Held while a native execution is admitted and started.
+    native_gate: tokio::sync::Mutex<()>,
+    progress: std::sync::Mutex<HashMap<String, Progress>>,
+    /// Tokens of the executions that have an entry here.
+    tracked: std::sync::Mutex<HashSet<String>>,
+    /// Start of every token given out on this ledger, and of every token of this instance.
+    ledger_scope: String,
+    token_scope: String,
+    /// Set once this Executor is being stopped: nothing new is started.
+    closing: std::sync::atomic::AtomicBool,
+    means: Means,
+    /// How many native executions may be open at a time; `None` = any number (tests only).
+    slots: Option<usize>,
+}
+
+/// The executions that take the native slots, when all of them are taken.
+fn native_busy(shared: &Shared) -> Option<Value> {
+    let slots = shared.slots?;
+    let open = shared.native_open.lock().expect("native mutex poisoned");
+    let open = open.len();
+    let owner = if open >= slots {
+        Some("this_executor")
+    } else {
+        match containment::by_token() {
+            Err(_) => Some("unknown"),
+            Ok(seen) => {
+                let records = shared.ledger.lock().expect("ledger mutex poisoned");
+                let records = records.records();
+                let tracked = shared.tracked.lock().expect("tracked mutex poisoned");
+                let strays = strays(&Marks::of(shared), &seen, &records, &tracked);
+                (open + strays.len() >= slots)
+                    .then(|| strays.values().next().copied().unwrap_or("this_executor"))
+            }
+        }
+    };
+    owner.map(|owner| json!({"owner": owner}))
+}
+
+/// What tells the executions of this Executor from those of others.
+struct Marks<'a> {
+    instance: &'a str,
+    /// Start of every token given out on this ledger, and of every token of this instance.
+    ledger: &'a str,
+    own: &'a str,
+}
+
+impl<'a> Marks<'a> {
+    fn of(shared: &'a Shared) -> Self {
+        Self {
+            instance: &shared.instance_id,
+            ledger: &shared.ledger_scope,
+            own: &shared.token_scope,
+        }
+    }
+}
+
+/// Executions that are alive and in nobody's charge, each with whose it was: left by an earlier
+/// Executor on this ledger, or by a start of this one that went wrong. Read from the processes
+/// themselves, because a start that was interrupted may not have reached the ledger; and from the
+/// ledger, because an Executor before E04.02 marked its processes differently.
+fn strays(
+    marks: &Marks<'_>,
+    seen: &HashMap<String, Vec<ProcInfo>>,
+    records: &[LedgerRecord],
+    tracked: &HashSet<String>,
+) -> BTreeMap<String, &'static str> {
+    let by_token = seen
+        .keys()
+        .filter(|t| t.starts_with(marks.ledger) && !tracked.contains(*t))
+        .map(|t| {
+            let own = t.starts_with(marks.own);
+            (
+                t.clone(),
+                if own {
+                    "this_executor"
+                } else {
+                    "earlier_executor"
+                },
+            )
+        });
+    let by_record = records
+        .iter()
+        .filter(|r| {
+            r.executor_instance_id.as_deref() != Some(marks.instance)
+                && !survivors(r, seen).is_empty()
+        })
+        .map(|r| {
+            (
+                r.anchor_id.clone().unwrap_or_else(|| r.key.clone()),
+                "earlier_executor",
+            )
+        });
+    by_token.chain(by_record).collect()
+}
+
+/// Whether nothing is left of an execution that is not in this Executor's charge. Two clear looks:
+/// a process may be forked while `/proc` is being read. It frees the slot, never the attempt.
+async fn nothing_left(shared: &Shared, record: &LedgerRecord) -> bool {
+    for look in 0..2 {
+        if look > 0 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+        let Ok(seen) = containment::by_token() else {
+            return false;
+        };
+        // A start that was cut off left no name to look for: then any stray may be it.
+        let unnamed = record.anchor_id.is_none() && {
+            let tracked = shared.tracked.lock().expect("tracked mutex poisoned");
+            !strays(&Marks::of(shared), &seen, &[], &tracked).is_empty()
+        };
+        if unnamed || !survivors(record, &seen).is_empty() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Watches over what an execution leaves behind after its end was recorded.
+#[derive(Default)]
+struct Leftovers {
+    clear_looks: u8,
+}
+
+impl Leftovers {
+    /// `Some(true)`: just now found gone. `look` reads all of `/proc`, so it is not asked while the
+    /// execution runs or when its slot is free already. Two clear looks in a row are needed.
+    fn check(
+        &mut self,
+        ended: bool,
+        holds_slot: bool,
+        look: impl FnOnce() -> bool,
+    ) -> Option<bool> {
+        if !ended || !holds_slot {
+            return None;
+        }
+        self.clear_looks = if look() { self.clear_looks + 1 } else { 0 };
+        Some(self.clear_looks >= 2)
+    }
+}
+
+/// The way into a start. `None`: this Executor is being stopped. It is looked at twice: `close`
+/// keeps the gate, so whoever only waited for it would never get an answer.
+async fn enter_gate<'a>(
+    closing: &std::sync::atomic::AtomicBool,
+    gate: &'a tokio::sync::Mutex<()>,
+) -> Option<tokio::sync::MutexGuard<'a, ()>> {
+    let open = || !closing.load(std::sync::atomic::Ordering::SeqCst);
+    if !open() {
+        return None;
+    }
+    let held = gate.lock().await;
+    open().then_some(held)
+}
+
+/// Living processes of an execution another Executor instance started: its root, if that is still
+/// the very same process, and everything that carries its token. For telling, never for signalling.
+fn survivors(record: &LedgerRecord, seen: &HashMap<String, Vec<ProcInfo>>) -> Vec<u32> {
+    let mut pids: Vec<u32> = record
+        .anchor_id
+        .as_ref()
+        .and_then(|token| seen.get(token))
+        .map(|all| all.iter().map(|p| p.pid).collect())
+        .unwrap_or_default();
+    if let (Some(pid), Some(start)) = (record.pid, record.starttime) {
+        let same = a09_procfs::read_stat_optional(pid)
+            .ok()
+            .flatten()
+            .is_some_and(|p| p.starttime == start && p.is_active());
+        if same && !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+    pids.sort_unstable();
+    pids
 }
 
 impl Shared {
+    fn is_native_open(&self, sid: &str) -> bool {
+        let open = self.native_open.lock().expect("native mutex poisoned");
+        open.contains(sid)
+    }
+
+    fn native_ended(&self, sid: &str) {
+        let mut open = self.native_open.lock().expect("native mutex poisoned");
+        open.remove(sid);
+    }
+
+    fn track(&self, sid: &str, session: &OwnedSession) {
+        let mut tokens = self.tracked.lock().expect("tracked mutex poisoned");
+        tokens.insert(session.token().to_string());
+        let mut all = self.progress.lock().expect("progress mutex poisoned");
+        all.insert(sid.to_string(), session.progress());
+    }
+
+    fn is_closing(&self) -> bool {
+        self.closing.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn ledger_facts(&self) -> Value {
         self.ledger.lock().expect("ledger mutex poisoned").facts()
     }
@@ -394,6 +666,14 @@ fn err_response(request_id: &str, code: &str, message: &str) -> Value {
 }
 
 /// The command id was closed before this command arrived: nothing runs, now or later (E04.06).
+fn closing_response(request_id: &str) -> Value {
+    err_response(
+        request_id,
+        EXECUTOR_CLOSING,
+        "this Executor is being stopped and starts nothing any more",
+    )
+}
+
 fn void_response(request_id: &str) -> Value {
     err_response(
         request_id,
@@ -474,7 +754,7 @@ async fn handle_once(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -> 
         return answer;
     }
     let response = if parsed.msg_type == "CancelRequest" {
-        handle_cancel(shared, principal, parsed).await
+        handle_cancel(shared, parsed).await
     } else {
         handle_input(shared, parsed).await
     };
@@ -596,9 +876,11 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
             "void_if_absent",
             "fresh_permissions",
             "ledger_mark",
+            "may_be_busy",
         ],
         "InputRequest" => &["data"],
         "EventFeed" => &["after_seq", "limit"],
+        "Ping" => &["admission"],
         _ => &[],
     };
     for key in payload_obj.keys() {
@@ -776,6 +1058,18 @@ fn spawn_error_code(err: &std::io::Error) -> &'static str {
     }
 }
 
+/// A process was started, and the ledger refused to note it. Nobody could ever find or stop it
+/// again, so it is ended now. The command stays "attempted": what it did meanwhile is unknown.
+async fn end_unrecorded(parsed: &Parsed, mut session: OwnedSession, message: &str) -> Value {
+    let report = cancel_tree(&mut session, GRACE).await;
+    eprintln!(
+        "[poc01-executor] {}: not recorded ({message}); ended again: {:?}",
+        parsed.session_id, report.status
+    );
+    // Whatever is left of it carries a token nobody tracks: `native_busy` finds it.
+    err_response(&parsed.request_id, "LEDGER_ERROR", message)
+}
+
 async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -> Value {
     // Model selection: payload.model, else POC03_MODEL env, else None
     // meaning "OpenCode built-in default model" (no --model flag is
@@ -832,6 +1126,25 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
 
     let canonical = serde_json::to_string(&parsed.payload).unwrap_or_default();
     let hash = agent_hq_backend::ledger::payload_hash(&canonical);
+    let Some(_gate) = enter_gate(&shared.closing, &shared.native_gate).await else {
+        return closing_response(&parsed.request_id);
+    };
+    let known = {
+        let mut ledger = shared.ledger.lock().expect("ledger mutex poisoned");
+        ledger.get(principal, &parsed.idempotency_key).is_some()
+    };
+    // Before anything is recorded: a refused instruction leaves no trace and may be given again.
+    if !known {
+        if let Some(by) = native_busy(shared) {
+            let mut answer = err_response(
+                &parsed.request_id,
+                RUNTIME_BUSY,
+                "another native execution is not proven ended; they do not run side by side",
+            );
+            answer["busy"] = by;
+            return answer;
+        }
+    }
     let claim = {
         let mut ledger = shared.ledger.lock().expect("ledger mutex poisoned");
         ledger.prepare(principal, &parsed.idempotency_key, &hash)
@@ -972,6 +1285,7 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
             );
         }
     };
+    let mut unrecorded = None;
     let (pid, starttime, sid, pgid) = (
         session.root_pid,
         session.root_starttime,
@@ -990,12 +1304,21 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
             starttime,
             sid,
             pgid,
-            None,
-            None,
+            Some("token"),
+            Some(session.token()),
         ) {
-            return err_response(&parsed.request_id, "LEDGER_ERROR", &message);
+            unrecorded = Some(message);
         }
     }
+    if let Some(message) = unrecorded {
+        return end_unrecorded(parsed, session, &message).await;
+    }
+    shared.track(&parsed.session_id, &session);
+    shared
+        .native_open
+        .lock()
+        .expect("native mutex poisoned")
+        .insert(parsed.session_id.clone());
     let spawn_count = shared.bump_spawn_count();
     eprintln!(
         "[poc03-executor] spawned opencode session={} pid={pid} sid={sid} model={model:?} native={:?} spawn_count={spawn_count}",
@@ -1080,6 +1403,9 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
     if mode == "opencode" {
         return handle_spawn_opencode(shared, principal, parsed).await;
     }
+    let Some(_gate) = enter_gate(&shared.closing, &shared.native_gate).await else {
+        return closing_response(&parsed.request_id);
+    };
     let canonical = serde_json::to_string(&parsed.payload).unwrap_or_default();
     let hash = agent_hq_backend::ledger::payload_hash(&canonical);
 
@@ -1190,6 +1516,7 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
             );
         }
     };
+    let mut unrecorded = None;
     let (pid, starttime, sid, pgid) = (
         session.root_pid,
         session.root_starttime,
@@ -1208,12 +1535,16 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
             starttime,
             sid,
             pgid,
-            None,
-            None,
+            Some("token"),
+            Some(session.token()),
         ) {
-            return err_response(&parsed.request_id, "LEDGER_ERROR", &message);
+            unrecorded = Some(message);
         }
     }
+    if let Some(message) = unrecorded {
+        return end_unrecorded(parsed, session, &message).await;
+    }
+    shared.track(&parsed.session_id, &session);
     let spawn_count = shared.bump_spawn_count();
     eprintln!(
         "[poc01-executor] spawned session={} pid={pid} sid={sid} spawn_count={spawn_count}",
@@ -1273,59 +1604,77 @@ async fn handle_spawn(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
     })
 }
 
-/// The one way an execution ends by itself, whoever notices first (poller, query, driver; R4).
-/// The runtime's exit or result is not the end of its tools: the session is cleaned up and the
-/// outcome is only published when nothing of the execution is left. Until then the phase is
-/// `UNKNOWN`, no terminal event is written, and the poller keeps looking.
-async fn settle_natural_end(shared: &Shared, entry: &mut SessionEntry, end: NaturalEnd) {
-    let report = cancel_tree(&mut entry.session, Duration::from_millis(2000)).await;
+/// The one way an execution ends, on every transport and whoever caused or noticed it (R4, E04.02).
+/// What the runtime says or how it exited is not the end of its tools: its processes are ended first
+/// (`cancel_tree`: bounded, SIGTERM, then SIGKILL), and "ended" is only claimed when nothing of the
+/// execution is left. Otherwise:
+///
+/// * after an end of its own the phase is `UNKNOWN`, no terminal event is written, and the poller
+///   keeps looking;
+/// * after a stop the phase names what was found, and only another stop can improve on it.
+async fn finalize(shared: &Shared, entry: &mut SessionEntry, end: End, grace: Duration) {
+    let report = cancel_tree(&mut entry.session, grace).await;
     entry.session.drain_pty();
     entry.capture_pty_chunk(shared);
-    publish_natural_end(shared, entry, end, report);
+    publish_end(shared, entry, end, report);
 }
 
-fn publish_natural_end(
-    shared: &Shared,
-    entry: &mut SessionEntry,
-    end: NaturalEnd,
-    report: CancellationReport,
-) {
+fn publish_end(shared: &Shared, entry: &mut SessionEntry, end: End, report: CancellationReport) {
     let clean = report.status == TerminalStatus::VerifiedCleanWithinSession;
+    let stopped = end.stopped();
     let first = !entry.terminal_recorded;
+    // A stop takes over an end that was not proven yet.
+    let undecided = first || entry.unsettled.take().is_some();
     entry.terminal_recorded = true;
     entry.ended_by = end.by;
     if let Some(d) = entry.driver.as_mut() {
         d.pending.clear();
     }
-    entry.cached_exit = report.direct_exit.clone();
+    let phase = match (clean, stopped, end.success) {
+        (true, true, _) => "CANCELLED".to_string(),
+        (true, false, true) => "COMPLETED".to_string(),
+        (true, false, false) => "FAILED".to_string(),
+        (false, true, _) => format!("{:?}", report.status),
+        (false, false, _) => "UNKNOWN".to_string(),
+    };
+    let exit = report.direct_exit.as_ref().map(exit_json);
     let payload = json!({
-        "exit": report.direct_exit.as_ref().map(exit_json),
+        "exit": exit,
         "root_pid": entry.session.root_pid,
         "native": end.native,
         "server_cleanup": report_json(&report, end.by),
+        "report": stopped.then(|| report_json(&report, end.by)),
     });
-    let phase = match (clean, end.success) {
-        (false, _) => "UNKNOWN",
-        (true, true) => "COMPLETED",
-        (true, false) => "FAILED",
-    };
-    entry.cached_phase = Some(phase.to_string());
     if clean {
-        record_terminal_quiet(
-            shared,
-            &entry.principal,
-            &entry.ledger_key,
-            end.success,
-            &format!("{}; cleanup {:?}", end.outcome, report.status),
-        );
-        let event = if end.success {
-            "execution.completed"
+        shared.native_ended(&entry.stream_id);
+    }
+    if (clean || stopped) && (undecided || (clean && stopped)) {
+        let outcome = if stopped {
+            format!("cancelled:{:?}", report.status)
         } else {
-            "execution.failed"
+            format!("{}; cleanup {:?}", end.outcome, report.status)
+        };
+        let recorded = json!({
+            "phase": phase,
+            "report": report_json(&report, end.by),
+            "direct_exit": exit,
+            "native_session_id": entry.native_view(),
+        });
+        let mut ledger = shared.ledger.lock().expect("ledger mutex poisoned");
+        let done = end.success && !stopped;
+        let (who, key) = (&entry.principal, &entry.ledger_key);
+        if let Err(err) = ledger.record_end(who, key, done, &outcome, recorded) {
+            eprintln!("[poc01-executor] end of {key} not recorded: {err}");
+        }
+    }
+    if undecided && (clean || stopped) {
+        let event = match (stopped, end.success) {
+            (true, _) => "execution.cancelled",
+            (false, true) => "execution.completed",
+            (false, false) => "execution.failed",
         };
         let _ = entry.append_event(shared, event, DURABLE, None, payload);
-        entry.unsettled = None;
-    } else {
+    } else if !clean && !stopped {
         if first {
             eprintln!(
                 "[poc01-executor] {}: ended ({}), but not proven stopped: {:?} escaped={:?} unattributed={:?}",
@@ -1335,11 +1684,13 @@ fn publish_natural_end(
         }
         entry.unsettled = Some(end);
     }
+    entry.cached_phase = Some(phase);
+    entry.cached_exit = report.direct_exit.clone();
     entry.cached_report = Some(report);
 }
 
-fn runtime_exit(entry: &SessionEntry, exit: &DirectExit) -> NaturalEnd {
-    NaturalEnd {
+fn runtime_exit(entry: &SessionEntry, exit: &DirectExit) -> End {
+    End {
         // A server never ends by itself before its result was seen.
         success: exit.success && entry.driver.is_none(),
         by: "runtime_exit",
@@ -1357,6 +1708,7 @@ fn runtime_exit(entry: &SessionEntry, exit: &DirectExit) -> NaturalEnd {
 /// first of poller/query/cancel to observe the exit records it.
 fn spawn_poller(shared: Arc<Shared>, session_id: String) {
     tokio::spawn(async move {
+        let mut leftovers = Leftovers::default();
         loop {
             let Some(entry_arc) = get_entry(&shared, &session_id) else {
                 return;
@@ -1368,7 +1720,7 @@ fn spawn_poller(shared: Arc<Shared>, session_id: String) {
                 if !entry.terminal_recorded {
                     if let Ok(Some(exit)) = entry.session.try_wait_direct() {
                         let end = runtime_exit(&entry, &exit);
-                        settle_natural_end(&shared, &mut entry, end).await;
+                        finalize(&shared, &mut entry, end, GRACE).await;
                     }
                 }
                 if let Some(end) = entry.unsettled.clone() {
@@ -1377,11 +1729,22 @@ fn spawn_poller(shared: Arc<Shared>, session_id: String) {
                         let report = entry.session.refresh_outcome().await;
                         entry.session.drain_pty();
                         entry.capture_pty_chunk(&shared);
-                        publish_natural_end(&shared, &mut entry, end, report);
+                        publish_end(&shared, &mut entry, end, report);
                     }
                 }
+                // After an unverified stop the verdict only changes with another stop. But what it
+                // left behind is watched: it keeps everybody else waiting only while it is there.
+                let ended = entry.terminal_recorded && entry.unsettled.is_none();
+                let gone = leftovers.check(ended, shared.is_native_open(&session_id), || {
+                    entry.session.survey().is_ok_and(|s| s.is_clear())
+                });
+                if gone == Some(true) {
+                    shared.native_ended(&session_id);
+                }
+                let left = gone == Some(false);
                 match (&entry.unsettled, entry.terminal_recorded) {
                     (Some(_), _) => 1000,
+                    (None, true) if left => 1000,
                     (None, true) => return,
                     (None, false) => 50,
                 }
@@ -1550,13 +1913,13 @@ async fn driver_terminal(shared: &Arc<Shared>, sid: &str, success: bool, outcome
     }
     // Server hanya dipakai untuk eksekusi ini: tutup pohon prosesnya dan
     // verifikasi bersih (sama dengan jalur cancel A08).
-    let end = NaturalEnd {
+    let end = End {
         success,
         by: "native_outcome",
         outcome: format!("native {outcome}"),
         native: json!({"outcome": outcome, "session_id": native, "model": model}),
     };
-    settle_natural_end(shared, &mut e, end).await;
+    finalize(shared, &mut e, end, GRACE).await;
 }
 
 fn spawn_driver(
@@ -1720,6 +2083,9 @@ async fn run_driver(
     }
     {
         let mut e = entry_arc.lock().await;
+        if let Some(d) = e.driver.as_mut() {
+            d.prompted = true;
+        }
         let _ = e.append_event(
             shared,
             "opencode.prompt_accepted",
@@ -1907,9 +2273,10 @@ fn report_json(report: &CancellationReport, ended_by: &str) -> Value {
     json!({
         // What "clean" covers: the runtime's session plus every process below the Executor that
         // belongs to this execution, or might (`containment`). It does not cover work handed to a
-        // process outside the Executor; a verified cgroup boundary is not used (E04.02 / E04.05).
+        // process outside the Executor: that needs a kernel boundary (E04.05).
         "boundary": "session+ancestry",
         "tracking": "child_subreaper",
+        "forced": report.forced,
         "ended_by": ended_by,
         "status": format!("{:?}", report.status),
         "direct_child_reaped": report.direct_child_reaped,
@@ -1949,6 +2316,27 @@ fn never_spawned(state: RecordState, outcome: Option<&str>, in_progress: bool) -
 }
 
 async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -> Value {
+    // Whoever only wants to know how it is going does not wait for a stop that is under way.
+    let patient = parsed.payload["may_be_busy"] != true;
+    if !patient {
+        if let Some(entry_arc) = get_entry(shared, &parsed.session_id) {
+            let wait = Duration::from_millis(300);
+            if tokio::time::timeout(wait, entry_arc.lock()).await.is_err() {
+                let progress = shared.progress.lock().expect("progress mutex poisoned");
+                let ending = progress.get(&parsed.session_id).and_then(Progress::ending);
+                return json!({
+                    "protocol_version": 1,
+                    "type": "QueryResponse",
+                    "request_id": parsed.request_id,
+                    "ok": true,
+                    "session_id": parsed.session_id,
+                    "busy": true,
+                    "runtime": {"state": ending.unwrap_or("running"), "alive": "alive"},
+                    "spawn_instance_id": shared.instance_id,
+                });
+            }
+        }
+    }
     // The list kept here follows the runtime's events; after a lost answer only the runtime itself
     // can say what it still waits for.
     if parsed.payload["fresh_permissions"] == true {
@@ -1973,10 +2361,10 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
     }
     if let Some(entry_arc) = get_entry(shared, &parsed.session_id) {
         let mut entry = entry_arc.lock().await;
-        if !entry.terminal_recorded {
+        if !entry.terminal_recorded && patient {
             if let Ok(Some(exit)) = entry.session.try_wait_direct() {
                 let end = runtime_exit(&entry, &exit);
-                settle_natural_end(shared, &mut entry, end).await;
+                finalize(shared, &mut entry, end, GRACE).await;
             }
         }
         entry.session.drain_pty();
@@ -1991,6 +2379,8 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
         // a consistent as-of-head snapshot.
         let head_seq = entry.next_seq.saturating_sub(1);
         if let Some(report) = entry.cached_report.clone() {
+            let mut runtime = entry.runtime_json();
+            runtime["slot_free"] = json!(!shared.is_native_open(&parsed.session_id));
             return json!({
                 "protocol_version": 1,
                 "type": "QueryResponse",
@@ -1999,6 +2389,7 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
                 "session_id": parsed.session_id,
                 "phase": entry.cached_phase.clone().unwrap_or_else(|| "TERMINATED".to_string()),
                 "opencode_session_id": native_session_id,
+                "runtime": runtime,
                 "head_seq": head_seq,
                 "root_pid": entry.session.root_pid,
                 "sid": entry.session.sid,
@@ -2032,6 +2423,7 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
                     "session_id": parsed.session_id,
                     "phase": "RUNNING",
                     "opencode_session_id": native_session_id,
+                    "runtime": entry.runtime_json(),
                     "head_seq": head_seq,
                     "root_pid": entry.session.root_pid,
                     "sid": entry.session.sid,
@@ -2092,33 +2484,41 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
         let Some(record) = record else {
             return err_response(&parsed.request_id, "NOT_FOUND", "no ledger record for key");
         };
-        let (phase, reconciled) = match record.state {
-            RecordState::Executing => {
-                let alive = match (record.pid, record.starttime, record.sid) {
-                    (Some(pid), Some(starttime), Some(sid)) => {
-                        match a09_procfs::read_stat_optional(pid) {
-                            Ok(Some(info)) => {
-                                info.starttime == starttime
-                                    && info.session == sid
-                                    && info.is_active()
-                            }
-                            _ => false,
-                        }
-                    }
-                    _ => false,
-                };
-                if alive {
-                    ("RECONCILED_RUNNING".to_string(), true)
-                } else {
-                    ("UNKNOWN".to_string(), false)
-                }
-            }
-            RecordState::Completed => (record.state.as_str().to_string(), false),
-            RecordState::Unknown | RecordState::Tombstone | RecordState::Purged => {
-                ("UNKNOWN".to_string(), false)
-            }
-            _ => ("UNKNOWN".to_string(), false),
+        // How it ended, if the Executor that owned it saw that and wrote it down.
+        let end = &record.end;
+        let ended = end["phase"].as_str().filter(|_| end["report"].is_object());
+        let left = match containment::by_token() {
+            _ if ended.is_some() || record.session_id.is_none() => Ok(Vec::new()),
+            Ok(seen) => Ok(survivors(&record, &seen)),
+            Err(err) => Err(err.to_string()),
         };
+        let slot_free = !in_progress && nothing_left(shared, &record).await;
+        let root_alive = record
+            .pid
+            .is_some_and(|pid| left.as_ref().is_ok_and(|l| l.contains(&pid)));
+        let reconciled = record.state == RecordState::Executing && root_alive;
+        let phase = match ended {
+            Some(phase) => phase,
+            None if reconciled => "RECONCILED_RUNNING",
+            None if record.state == RecordState::Completed => "COMPLETED",
+            None => "UNKNOWN",
+        };
+        let runtime = json!({
+            "state": if ended == Some("CANCELLED") || ended == Some("COMPLETED") || ended == Some("FAILED") {
+                "ended"
+            } else {
+                "unverified"
+            },
+            // Finding none proves nothing: this Executor was not there when they were started.
+            "alive": match &left {
+                Ok(l) if !l.is_empty() => "alive",
+                _ if ended.is_some_and(|p| ["CANCELLED", "COMPLETED", "FAILED"].contains(&p)) => "stopped",
+                _ => "unverifiable",
+            },
+            "slot_free": slot_free,
+            "survivors": left.as_ref().ok(),
+            "survey_error": left.as_ref().err(),
+        });
         let head_seq = spool_head_seq(shared, &parsed.session_id);
         json!({
             "protocol_version": 1,
@@ -2131,6 +2531,11 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
             "ledger_phase": record.state.as_str(),
             "phase": phase,
             "reconciled": reconciled,
+            "runtime": runtime,
+            "recorded_end": ended.is_some(),
+            "report": end["report"],
+            "direct_exit": end["direct_exit"],
+            "opencode_session_id": end["native_session_id"],
             "pid": record.pid,
             "sid": record.sid,
             "pgid": record.pgid,
@@ -2143,11 +2548,20 @@ async fn handle_query(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) ->
     }
 }
 
+/// Whether an end is beyond the reach of a later stop: it was not a stop itself, and it was proven.
+/// An unproven one (possible while this Executor shuts down) still needs somebody to stop it.
+fn stands(ended_by: &str, status: TerminalStatus) -> bool {
+    ended_by != "cancel" && status == TerminalStatus::VerifiedCleanWithinSession
+}
+
 /// A stop that arrives after the execution ended, proven, on its own changes nothing: that outcome
 /// stands and is what the answer reports (E04.06).
 fn already_ended(shared: &Shared, parsed: &Parsed, entry: &SessionEntry) -> Option<Value> {
-    let ended = entry.terminal_recorded && entry.unsettled.is_none() && entry.ended_by != "cancel";
-    let report = entry.cached_report.as_ref().filter(|_| ended)?;
+    let ended = entry.terminal_recorded && entry.unsettled.is_none();
+    let report = entry
+        .cached_report
+        .as_ref()
+        .filter(|r| ended && stands(entry.ended_by, r.status))?;
     Some(json!({
         "protocol_version": 1,
         "type": "QueryResponse",
@@ -2169,8 +2583,24 @@ fn already_ended(shared: &Shared, parsed: &Parsed, entry: &SessionEntry) -> Opti
     }))
 }
 
-async fn handle_cancel(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -> Value {
+async fn handle_cancel(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
     let Some(entry_arc) = get_entry(shared, &parsed.session_id) else {
+        let started_before = {
+            let ledger = shared.ledger.lock().expect("ledger mutex poisoned");
+            let of = |r: &LedgerRecord| r.session_id.as_deref() == Some(&parsed.session_id);
+            ledger.records().iter().any(of)
+        };
+        if started_before {
+            return with_effect(
+                err_response(
+                    &parsed.request_id,
+                    "RUNTIME_NOT_OWNED",
+                    "an earlier Executor started this execution; this one cannot prove whose its \
+                     processes are, so nothing was signalled",
+                ),
+                "refused",
+            );
+        }
         return with_effect(
             err_response(
                 &parsed.request_id,
@@ -2215,39 +2645,12 @@ async fn handle_cancel(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -
     if let Some(answer) = already_ended(shared, parsed, &entry) {
         return answer;
     }
-    entry.session.drain_pty();
-    let report = cancel_tree(&mut entry.session, Duration::from_millis(grace_ms)).await;
-    entry.session.drain_pty();
-    entry.ended_by = "cancel";
-    // A stop takes over an end that was not proven yet.
-    if entry.unsettled.take().is_some() || !entry.terminal_recorded {
-        record_terminal_quiet(
-            shared,
-            principal,
-            &entry.ledger_key.clone(),
-            false,
-            &format!("cancelled:{:?}", report.status),
-        );
-        entry.capture_pty_chunk(shared);
-        let root_pid = entry.session.root_pid;
-        let _ = entry.append_event(
-            shared,
-            "execution.cancelled",
-            DURABLE,
-            None,
-            json!({"report": report_json(&report, "cancel"), "root_pid": root_pid}),
-        );
-        entry.terminal_recorded = true;
-    }
-    entry.cached_phase = Some(
-        if report.status == TerminalStatus::VerifiedCleanWithinSession {
-            "CANCELLED".to_string()
-        } else {
-            format!("{:?}", report.status)
-        },
-    );
-    entry.cached_exit = report.direct_exit.clone();
-    entry.cached_report = Some(report.clone());
+    let grace = Duration::from_millis(grace_ms);
+    finalize(shared, &mut entry, End::stop("cancel"), grace).await;
+    let report = entry
+        .cached_report
+        .as_ref()
+        .map(|r| report_json(r, "cancel"));
     json!({
         "protocol_version": 1,
         "type": "QueryResponse",
@@ -2262,7 +2665,7 @@ async fn handle_cancel(shared: &Arc<Shared>, principal: &str, parsed: &Parsed) -
                 "driver": entry.driver_json(),
                 "spawn_instance_id": shared.instance_id,
         "spawn_count": shared.spawn_count(),
-        "report": report_json(&report, "cancel"),
+        "report": report,
         "direct_exit": entry.cached_exit.as_ref().map(exit_json),
         "effect": "applied",
     })
@@ -2478,6 +2881,18 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
                 "request_id": parsed.request_id,
                 "ok": true,
                 "pong": true,
+                "native_busy": (parsed.payload["admission"] == true)
+                    .then(|| native_busy(&shared))
+                    .flatten(),
+                "closing": shared.is_closing(),
+                "slots": {"limited": shared.slots.is_some(), "count": shared.slots},
+                "containment": {
+                    "level": shared.means.level().as_str(),
+                    "missing": shared.means.missing(),
+                    "tracking": "child_subreaper",
+                    "cgroup_v2": shared.means.cgroup_v2,
+                    "cgroup_delegated": shared.means.cgroup_delegated,
+                },
                 "principal": peer.principal,
                 "spawn_count": shared.spawn_count(),
                 "ledger_epoch": shared.ledger.lock().expect("ledger mutex poisoned").epoch(),
@@ -2548,6 +2963,47 @@ fn provision_socket(config: &Config) -> std::io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// This Executor is asked to stop. Its runtimes cannot go on without it (it holds their terminals),
+/// so they are ended the same way as by a stop, and how that went is kept in the ledger: the next
+/// Executor can hand it on. Bounded; what is not proven in time stays unproven.
+async fn close(shared: &Arc<Shared>) {
+    shared
+        .closing
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    // A start that is under way is either recorded by now or waited for.
+    // Held until the process is gone: nothing starts any more. A start that takes even longer is left
+    // to the next Executor, which finds its processes.
+    let _gate = tokio::time::timeout(START_BOUND, shared.native_gate.lock()).await;
+    let all: Vec<_> = {
+        let sessions = shared.sessions.lock().expect("sessions mutex poisoned");
+        sessions.values().cloned().collect()
+    };
+    let mut work = tokio::task::JoinSet::new();
+    for entry_arc in all {
+        let shared = Arc::clone(shared);
+        work.spawn(async move {
+            let mut entry = entry_arc.lock().await;
+            let clean = entry
+                .cached_report
+                .as_ref()
+                .is_some_and(|r| r.status == TerminalStatus::VerifiedCleanWithinSession);
+            // Also after a stop that was not proven: this is the last chance to see it through.
+            if !clean {
+                let asked = entry.ended_by == "cancel";
+                let end = End::stop(if asked { "cancel" } else { "executor_shutdown" });
+                finalize(&shared, &mut entry, end, GRACE).await;
+            }
+        });
+    }
+    let everything = async { while work.join_next().await.is_some() {} };
+    let in_time = tokio::time::timeout(CLOSE_BOUND, everything).await.is_ok();
+    eprintln!("[poc01-executor] stopped; everything ended in time: {in_time}");
+    std::process::exit(0);
+}
+
+const CLOSE_BOUND: Duration = Duration::from_secs(40);
+const START_BOUND: Duration = Duration::from_secs(20);
+
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env();
@@ -2567,16 +3023,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|text| text.trim().parse().ok())
         .unwrap_or(0);
+    // R4: before the first execution, so that no orphan is ever missed.
+    containment::start_sweeper()?;
+    let means = Means::probe();
+    let slots = (!config.unsafe_concurrent_native)
+        .then(|| allowed_slots(config.slots, means.level(), WORKSPACES_PROTECTED));
+    let instance_id = new_instance_id()?;
+    let ledger_scope = format!("{}.", ledger.id());
+    let token_scope = format!("{ledger_scope}{instance_id}.");
+    containment::set_scope(&token_scope);
     let shared = Arc::new(Shared {
         config: config.clone(),
-        instance_id: new_instance_id()?,
+        instance_id,
+        ledger_scope,
+        token_scope,
+        tracked: std::sync::Mutex::new(HashSet::new()),
         ledger: std::sync::Mutex::new(ledger),
         sessions: std::sync::Mutex::new(HashMap::new()),
         spawn_count: std::sync::Mutex::new(initial_count),
         in_progress: std::sync::Mutex::new(HashSet::new()),
+        native_open: std::sync::Mutex::new(BTreeSet::new()),
+        native_gate: tokio::sync::Mutex::new(()),
+        progress: std::sync::Mutex::new(HashMap::new()),
+        closing: std::sync::atomic::AtomicBool::new(false),
+        means,
+        slots,
     });
-    // R4: before the first execution, so that no orphan is ever missed.
-    agent_hq_backend::containment::start_sweeper()?;
+    eprintln!(
+        "[poc01-executor] containment={} missing={:?}",
+        means.level().as_str(),
+        means.missing()
+    );
     shared.write_spawn_count_file();
     let listener = provision_socket(&config)?;
     if let Some(ready) = &config.ready_file {
@@ -2598,6 +3075,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         shared.instance_id,
         shared.ledger.lock().expect("ledger mutex poisoned").epoch()
     );
+    let mut term = signal(SignalKind::terminate())?;
+    let mut int = signal(SignalKind::interrupt())?;
+    let asked = Arc::clone(&shared);
+    tokio::spawn(async move {
+        tokio::select! { _ = term.recv() => {}, _ = int.recv() => {} }
+        close(&asked).await;
+    });
     loop {
         match listener.accept().await {
             Ok((stream, _addr)) => {
@@ -2617,6 +3101,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::future::Future;
 
     /// F2 + N1: a spawn that begins or ends during a query. Its records can only change under the
     /// ledger lock, so the lock must be held over both reads.
@@ -2651,11 +3136,165 @@ mod tests {
     }
 
     #[test]
+    fn more_than_one_slot_needs_a_proven_boundary_and_separate_workspaces() {
+        use Containment::{Degraded, Unverified, Verified};
+        assert_eq!(allowed_slots(4, Verified, true), 4);
+        for (level, protected) in [(Verified, false), (Degraded, true), (Unverified, true)] {
+            assert_eq!(allowed_slots(4, level, protected), 1);
+            assert_eq!(allowed_slots(0, level, protected), 0);
+        }
+    }
+
+    /// Review A: `/proc` is read only after the end, and only while the slot is taken.
+    /// Review C: one clear look is not enough, and an unclear one starts over.
+    #[test]
+    fn a_slot_is_given_back_after_two_clear_looks_in_a_row() {
+        let mut l = Leftovers::default();
+        let never = || -> bool { panic!("looked for nothing") };
+        assert_eq!(l.check(false, true, never), None);
+        assert_eq!(l.check(true, false, never), None);
+        let seen = [true, false, true, true].map(|clear| l.check(true, true, || clear));
+        assert_eq!(seen, [Some(false), Some(false), Some(false), Some(true)]);
+    }
+
+    /// Review B: who asks for a start while this Executor closes gets an answer at once, although
+    /// the gate is never opened again; and who was waiting for the gate is not let in.
+    #[tokio::test]
+    async fn a_closing_executor_answers_and_lets_nobody_in() {
+        let closing = std::sync::atomic::AtomicBool::new(false);
+        let gate = tokio::sync::Mutex::new(());
+        assert!(enter_gate(&closing, &gate).await.is_some());
+        let held = gate.lock().await;
+        let mut waiting = std::pin::pin!(enter_gate(&closing, &gate));
+        std::future::poll_fn(|cx| {
+            assert!(waiting.as_mut().poll(cx).is_pending());
+            std::task::Poll::Ready(())
+        })
+        .await;
+        closing.store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut late = std::pin::pin!(enter_gate(&closing, &gate));
+        std::future::poll_fn(|cx| {
+            let answer = late.as_mut().poll(cx);
+            assert!(matches!(answer, std::task::Poll::Ready(None)));
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(held);
+        assert!(waiting.await.is_none());
+    }
+
+    /// A stop is refused as "already ended" only for a proven end that was not a stop.
+    #[test]
+    fn only_a_proven_end_stands_against_a_stop() {
+        use TerminalStatus::{EscapeDetected, VerifiedCleanWithinSession};
+        for by in ["runtime_exit", "native_outcome", "executor_shutdown"] {
+            assert!(stands(by, VerifiedCleanWithinSession));
+            assert!(!stands(by, EscapeDetected), "{by}");
+        }
+        assert!(!stands("cancel", VerifiedCleanWithinSession));
+    }
+
+    /// Review D: what an Executor before E04.02 left behind carries a token of another form. The
+    /// ledger still names it, so it takes a slot.
+    #[test]
+    fn strays_are_found_by_mark_and_by_record() {
+        let marks = Marks {
+            instance: "exi-new",
+            ledger: "led-1.",
+            own: "led-1.exi-new.",
+        };
+        let me = || vec![proc_of(71)];
+        let old = record_of("exi-old", "4711-aa-0");
+        let none = HashSet::new();
+        let mut seen = HashMap::from([
+            ("4711-aa-0".to_string(), me()),
+            ("led-2.exi-z.1".to_string(), me()),
+        ]);
+        let found = strays(&marks, &seen, &[], &none);
+        assert!(found.is_empty(), "nothing says whose these are: {found:?}");
+        let found = strays(&marks, &seen, std::slice::from_ref(&old), &none);
+        assert_eq!(
+            found,
+            BTreeMap::from([("4711-aa-0".into(), "earlier_executor")])
+        );
+        // A record of this instance is looked after elsewhere; a found one is counted once.
+        let own = record_of("exi-new", "4711-aa-0");
+        assert!(strays(&marks, &seen, &[own], &none).is_empty());
+        let marked = "led-1.exi-old.1".to_string();
+        seen.insert(marked.clone(), me());
+        seen.insert("led-1.exi-new.7".into(), me());
+        seen.insert("led-1.exi-new.8".into(), me());
+        let tracked = HashSet::from(["led-1.exi-new.8".to_string()]);
+        let found = strays(&marks, &seen, &[record_of("exi-old", &marked)], &tracked);
+        let want = [
+            (marked, "earlier_executor"),
+            ("led-1.exi-new.7".into(), "this_executor"),
+        ];
+        assert_eq!(found, BTreeMap::from(want));
+    }
+
+    fn proc_of(pid: u32) -> ProcInfo {
+        ProcInfo {
+            pid,
+            state: 'S',
+            ppid: 1,
+            pgrp: 1,
+            session: 1,
+            starttime: 1,
+        }
+    }
+
+    fn record_of(instance: &str, token: &str) -> LedgerRecord {
+        LedgerRecord {
+            principal: "p".into(),
+            key: "k".into(),
+            payload_hash: String::new(),
+            state: RecordState::Executing,
+            session_id: Some("exec-1".into()),
+            generation: 1,
+            pid: None,
+            starttime: None,
+            sid: None,
+            pgid: None,
+            anchor: None,
+            anchor_id: Some(token.into()),
+            outcome: None,
+            end: Value::Null,
+            executor_instance_id: Some(instance.into()),
+            created_ms: 0,
+            updated_ms: 0,
+        }
+    }
+
+    #[test]
     fn what_proves_that_nothing_was_started() {
         assert!(never_spawned(RecordState::Prepared, None, false));
         assert!(!never_spawned(RecordState::Prepared, None, true));
         assert!(never_spawned(RecordState::Voided, None, true));
         assert!(!never_spawned(RecordState::Executing, None, false));
         assert!(!never_spawned(RecordState::DispatchAttempted, None, false));
+    }
+
+    /// T09: the pid of a recorded root now belongs to another process. It is not taken for the root;
+    /// the same pid with the recorded start time is.
+    #[test]
+    fn a_reused_pid_is_not_a_survivor() {
+        let me = std::process::id();
+        let start = a09_procfs::read_stat_optional(me)
+            .unwrap()
+            .unwrap()
+            .starttime;
+        let mut record = record_of("exi-old", "token-1");
+        (record.pid, record.starttime) = (Some(me), Some(start + 1));
+        let mut seen = HashMap::new();
+        assert!(survivors(&record, &seen).is_empty());
+        record.starttime = Some(start);
+        assert_eq!(survivors(&record, &seen), [me]);
+        // What carries the token is found whatever its pid; what carries another is not.
+        record.pid = None;
+        seen.insert("token-2".to_string(), vec![proc_of(70)]);
+        assert!(survivors(&record, &seen).is_empty());
+        seen.insert("token-1".to_string(), vec![proc_of(71), proc_of(72)]);
+        assert_eq!(survivors(&record, &seen), [71, 72]);
     }
 }

@@ -212,9 +212,13 @@ export function CommunicationWorkspace({
               <button
                 type="button"
                 onClick={() => onStopSession(activeSession.id)}
-                disabled={actionBusy}
+                disabled={actionBusy || activeSession.runtime.lifecycle?.canStop === false}
                 aria-label="Stop"
-                title="Hentikan eksekusi (lewat Executor, pohon proses diverifikasi)"
+                title={
+                  activeSession.runtime.lifecycle?.canStop === false
+                    ? 'Penghentian tidak tersedia pada keadaan runtime saat ini'
+                    : 'Hentikan eksekusi (lewat Executor, pohon proses diverifikasi)'
+                }
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#261216] hover:bg-[#341a1f] border border-hq-red/45 text-[11.5px] font-medium text-hq-red transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Square className="w-3.5 h-3.5" />

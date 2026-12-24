@@ -9,6 +9,7 @@ import type {
 import type { ServerAttempt, ServerSession } from './api';
 import type { LiveStreamState } from './liveStream';
 import { parseOpenCodeOutput } from './opencodeEvents';
+import { lifecycleText, lifecycleView } from './lifecycle';
 
 export const UNVERIFIED = 'UNVERIFIED';
 
@@ -89,6 +90,7 @@ export function runtimeIdentity(session: ServerSession): RuntimeIdentity {
       session.acceptance?.status === 'NOT_ASSESSED' || !session.acceptance
         ? 'belum dinilai (menunggu manusia)'
         : session.acceptance.status,
+    lifecycle: lifecycleView(session.lifecycle),
     pendingPermissions: running
       ? (session.pending_permissions ?? []).map((p) => ({
           id: p.id,
@@ -146,7 +148,8 @@ export function toAgentSession(
     const body: string[] = [...parsed.texts];
     for (const e of parsed.errors) body.push(`⚠️ Runtime melaporkan galat: ${e}`);
     if (parsed.rawLines.length > 0) body.push('```\n' + parsed.rawLines.join('\n') + '\n```');
-    const note = terminalNote(attempt);
+    const why = attempt === attempts[attempts.length - 1] ? lifecycleText(session.lifecycle) : null;
+    const note = why ?? terminalNote(attempt);
     if (note) body.push(note);
     if (attempt.terminal && attempt.output_truncated) {
       body.push('ⓘ Transkrip tersimpan tidak lengkap (batas retensi/ukuran).');
@@ -169,7 +172,11 @@ export function toAgentSession(
   let workingLabel: string | undefined;
   if (running) {
     workingLabel =
-      ident.pendingPermissions.length > 0
+      ident.lifecycle?.problem
+        ? ident.lifecycle.problem
+        : ['stopping', 'force_stopping', 'verifying_stop'].includes(session.lifecycle?.runtime_state ?? '')
+        ? `${ident.lifecycle?.runtime}…`
+        : ident.pendingPermissions.length > 0
         ? 'OpenCode menunggu keputusan izin Anda (kartu izin di bawah).'
         : session.status === 'running'
         ? 'OpenCode sedang mengeksekusi (proses aktif terverifikasi oleh Executor).'

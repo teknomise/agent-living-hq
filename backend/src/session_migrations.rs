@@ -1,4 +1,4 @@
-//! Session registry schema (versions 2-7) and repair of historical rows.
+//! Session registry schema (versions 2-9) and repair of historical rows.
 //!
 //! Every step runs at EVERY Control Plane start and is idempotent; `schema_version` only records
 //! when a version was first applied. An interrupted start is therefore completed by the next one.
@@ -75,7 +75,11 @@ impl Journal {
         // E04.06: the command ledger (`command_ledger`).
         let first_time = !self.version_recorded(8).await?;
         self.migrate_v8(first_time).await?;
-        self.record_version(8).await
+        self.record_version(8).await?;
+        // E04.02: why an attempt cannot be observed or proven. Older rows have none.
+        let field = "DEFINE FIELD disturbance_json ON execution_attempt TYPE option<string>;";
+        self.define(9, &[field.to_string()]).await?;
+        self.record_version(9).await
     }
 
     /// Apply schema statements that may have been applied before. Anything but "already exists"

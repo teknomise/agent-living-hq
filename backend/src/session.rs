@@ -154,6 +154,23 @@ fn verify_posture(pid: u32) -> io::Result<(i32, i32, u64)> {
     }
 }
 
+/// Where a session is in its life, readable while somebody else works on it (E04.02): a stop holds
+/// the session for up to half a minute, and it must not look like a runtime that hangs.
+#[derive(Clone, Default)]
+pub struct Progress(std::sync::Arc<std::sync::atomic::AtomicU8>);
+
+impl Progress {
+    /// `None`: nothing is being ended.
+    pub fn ending(&self) -> Option<&'static str> {
+        match self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            1 => Some("stopping"),
+            2 => Some("force_stopping"),
+            3 => Some("verifying_stop"),
+            _ => None,
+        }
+    }
+}
+
 pub struct OwnedSession {
     pub root_pid: u32,
     pub pgid: i32,
@@ -161,6 +178,7 @@ pub struct OwnedSession {
     pub root_starttime: u64,
     pub transport: Transport,
     pub state: LifecycleState,
+    progress: Progress,
     pub io_timeout: Duration,
     handle: RootHandle,
     // Retained as the pinned identity handle for the root. Signalling
@@ -234,6 +252,7 @@ impl OwnedSession {
             root_starttime: starttime,
             transport: Transport::Tokio,
             state: LifecycleState::Running,
+            progress: Progress::default(),
             io_timeout: Duration::from_secs(10),
             handle,
             root_pidfd,
@@ -339,6 +358,7 @@ impl OwnedSession {
             root_starttime: starttime,
             transport: Transport::Pty,
             state: LifecycleState::Running,
+            progress: Progress::default(),
             io_timeout: Duration::from_secs(10),
             handle,
             root_pidfd,
@@ -351,6 +371,29 @@ impl OwnedSession {
             io_end_cached: false,
             io_joined_cached: false,
         })
+    }
+
+    pub(crate) fn enter(&mut self, state: LifecycleState) {
+        self.state = state;
+        let step = match state {
+            LifecycleState::Running => 0,
+            LifecycleState::TerminatingGrace => 1,
+            LifecycleState::TerminatingForce => 2,
+            LifecycleState::Verifying => 3,
+            LifecycleState::Terminal(_) => 4,
+        };
+        self.progress
+            .0
+            .store(step, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn progress(&self) -> Progress {
+        self.progress.clone()
+    }
+
+    /// The mark every process of this execution inherits.
+    pub fn token(&self) -> &str {
+        self.owner.token()
     }
 
     /// Living processes of this execution, and orphans that might be (`containment`).

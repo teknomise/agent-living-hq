@@ -235,6 +235,8 @@ export interface RuntimeIdentity {
   evidence: { added: { path: string; sha256: string }[]; modified: { path: string; sha256: string }[]; removed: string[]; unchangedCount: number } | null;
   /** Penerimaan pekerjaan oleh manusia; selesai eksekusi bukan penerimaan. */
   acceptanceLabel: string;
+  /** Status lifecycle dari server (E04.02), siap ditampilkan; null = server tidak mengirimnya. */
+  lifecycle: { runtime: string; executor: string; heartbeatMs: number | null; termination: string; containment: string; problem: string | null; canStop: boolean } | null;
 }
 
 export interface AgentSession {

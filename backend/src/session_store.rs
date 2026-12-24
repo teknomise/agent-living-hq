@@ -102,6 +102,9 @@ pub struct AttemptOut {
     /// R2B F2: Executor instance (boot) that spawned this attempt's process. Set once, with the
     /// first dispatch acknowledgement. Empty = unknown (row older than R2B); never guessed.
     pub executor_instance_id: String,
+    /// E04.02: the last thing that kept HQ from observing or proving this attempt:
+    /// `{code, detail, since_ms, cleared_ms}`. An explanation, never evidence. Empty = none.
+    pub disturbance_json: String,
 }
 
 impl AttemptOut {
@@ -408,7 +411,8 @@ const ATTEMPT_COLS: &str = "attempt_id, sid, attempt_no, executor_session_id, co
     client_request_id, prompt, phase, native_session_id, started_ms, ended_ms, last_seq, output, \
     output_truncated, exit_json, report_json, spawn_count, baseline_json ?? '' AS baseline_json, \
     evidence_json ?? '' AS evidence_json, executor_epoch ?? 0 AS executor_epoch, \
-    executor_instance_id ?? '' AS executor_instance_id";
+    executor_instance_id ?? '' AS executor_instance_id, \
+    disturbance_json ?? '' AS disturbance_json";
 
 impl Journal {
     pub async fn set_attempt_baseline(
@@ -438,6 +442,45 @@ impl Journal {
             ),
             attempt_id,
             json,
+        )
+        .await
+    }
+
+    /// Why this attempt cannot be observed or proven right now (`code`), or that this is over
+    /// (`None`). Written only when it changes, so a lasting outage is one write, not one per look. It
+    /// touches no state, no claim and no revision, and an ended attempt keeps what it had.
+    pub async fn note_disturbance(
+        &self,
+        attempt: &AttemptOut,
+        code: Option<&str>,
+        detail: &str,
+    ) -> Result<(), RegistryError> {
+        let mut now: serde_json::Value =
+            serde_json::from_str(&attempt.disturbance_json).unwrap_or_default();
+        let active = now["cleared_ms"].is_null();
+        let stamp = crate::events::now_ms();
+        match code {
+            Some(c) if active && now["code"] == c && now["detail"] == detail => return Ok(()),
+            Some(c) => {
+                let since = if active && now["code"] == c {
+                    now["since_ms"].clone()
+                } else {
+                    stamp.into()
+                };
+                now = serde_json::json!({
+                    "code": c, "detail": detail, "since_ms": since, "cleared_ms": null
+                });
+            }
+            None if !now.is_object() || !active => return Ok(()),
+            None => now["cleared_ms"] = stamp.into(),
+        }
+        self.set_attempt_text(
+            &format!(
+                "UPDATE execution_attempt SET disturbance_json=$j \
+                 WHERE attempt_id=$aid AND phase NOT IN [{ENDED_PHASES}] RETURN NONE;"
+            ),
+            &attempt.attempt_id,
+            &now.to_string(),
         )
         .await
     }

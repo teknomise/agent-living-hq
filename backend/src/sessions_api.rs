@@ -28,10 +28,11 @@ use agent_hq_backend::command_ledger::{
     CommandKind, CommandOut, CommandState, NewCommand, Opened, PERMISSION_DECISIONS, STILL_PENDING,
 };
 use agent_hq_backend::db::DbError;
+use agent_hq_backend::liveness::{lifecycle, retry_pause_ms, Facts, Link, Slots};
 use agent_hq_backend::request_identity::{clip, task_text, RequestPayload};
 use agent_hq_backend::session_state::{
     AttemptPhase, EvidenceSource, Freshness, RegistryError, TerminalEvidence,
-    LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED,
+    LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED, RUNTIME_BUSY,
 };
 use agent_hq_backend::session_store::{
     AgentSessionOut, AttemptOut, AttemptReport, NewAttempt, NewSession, Observation, OpenOutcome,
@@ -180,9 +181,16 @@ fn str_of<'a>(v: &'a Value, key: &str) -> &'a str {
 
 /// Identity of an Executor answer, exactly as the Executor stated it (absent = empty = unknown).
 fn reporter_of<'a>(resp: &'a Value, executor_sid: &'a str) -> Reporter<'a> {
+    // An end that was written into the ledger is the word of the Executor that owned the process and
+    // saw it end; whoever reads it out adds nothing to it (E04.02).
+    let word = if resp["recorded_end"] == true {
+        "spawn_instance_id"
+    } else {
+        "executor_instance_id"
+    };
     Reporter {
         executor_session_id: executor_sid,
-        instance_id: str_of(resp, "executor_instance_id"),
+        instance_id: str_of(resp, word),
         spawn_instance_id: str_of(resp, "spawn_instance_id"),
     }
 }
@@ -648,6 +656,67 @@ fn pending_of(sid: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// What the Executor last said about the runtime of an attempt (`runtime` object). Like the pending
+/// requests: a view, lost on a restart and rebuilt by the next look.
+fn observed_cache() -> &'static Mutex<std::collections::HashMap<String, Value>> {
+    static O: OnceLock<Mutex<std::collections::HashMap<String, Value>>> = OnceLock::new();
+    O.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn set_observed(attempt_id: &str, runtime: &Value) {
+    let mut map = observed_cache().lock().expect("observed cache poisoned");
+    if runtime.is_object() {
+        map.insert(attempt_id.to_string(), runtime.clone());
+    } else {
+        map.remove(attempt_id);
+    }
+}
+
+fn observed_of(attempt_id: &str) -> Value {
+    let map = observed_cache().lock().expect("observed cache poisoned");
+    map.get(attempt_id).cloned().unwrap_or(Value::Null)
+}
+
+/// Keep the reason of a disturbance with the attempt. Failing to is no reason to stop.
+async fn disturb(
+    journal: &agent_hq_backend::journal::Journal,
+    attempt: &AttemptOut,
+    code: Option<&str>,
+    detail: &str,
+) {
+    if let Err(e) = journal.note_disturbance(attempt, code, detail).await {
+        eprintln!(
+            "[agent-hq-server] {}: disturbance {code:?} not stored: {e}",
+            attempt.attempt_id
+        );
+    }
+}
+
+/// What an answer about an unresolved attempt says about why it is unresolved.
+fn disturbance_in(attempt: &AttemptOut, resp: &Value) -> Option<(&'static str, String)> {
+    let bound = attempt.executor_instance_id.as_str();
+    let speaking = str_of(resp, "executor_instance_id");
+    if resp["recorded_end"] != true && !bound.is_empty() && speaking != bound {
+        let left = resp["runtime"]["survivors"].as_array().map_or(0, Vec::len);
+        return Some((
+            "EXECUTOR_REPLACED",
+            format!(
+                "started by Executor {bound}, which is gone; {left} process(es) of it still found"
+            ),
+        ));
+    }
+    let report = resp.get("report").filter(|r| r.is_object())?;
+    TerminalEvidence::report_is_verified_clean(report)
+        .err()
+        .map(|why| {
+            let code = match str_of(report, "ended_by") {
+                "cancel" | "executor_shutdown" => "STOP_NOT_VERIFIED",
+                _ => "RUNTIME_END_UNVERIFIED",
+            };
+            (code, why)
+        })
+}
+
 fn watchers() -> &'static Mutex<HashSet<String>> {
     static W: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     W.get_or_init(|| Mutex::new(HashSet::new()))
@@ -699,7 +768,7 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
     //    the Executor ledger by the command id. NEVER spawn from here.
     let mut executor_sid = attempt.executor_session_id.clone();
     if executor_sid.is_empty() {
-        let (never_spawned, in_progress);
+        let (never_spawned, in_progress, runtime);
         let mut q = json!({
             "protocol_version": 1,
             "type": "QueryState",
@@ -713,6 +782,7 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
                 executor_sid = str_of(&resp, "session_id").to_string();
                 never_spawned = resp["never_spawned"] == true;
                 in_progress = resp["in_progress"] == true;
+                runtime = resp["runtime"].clone();
                 if !executor_sid.is_empty() {
                     journal
                         .attempt_mark_dispatched(
@@ -734,7 +804,12 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
             Ok(resp) if str_of(&resp, "error_code") == "NOT_FOUND" => {
                 return resolve_never_dispatched(state, &journal, &attempt, q, &resp).await;
             }
-            _ => return Ok(Recon::Live),
+            Ok(_) => return Ok(Recon::Live),
+            Err(m) => {
+                let link = super::executor_seen(state).link;
+                disturb(&journal, &attempt, Some(link.disturbance()), "").await;
+                return Err(m);
+            }
         }
         if executor_sid.is_empty() && never_spawned {
             // The refusal answer was lost, but the Executor recorded that nothing was created.
@@ -753,6 +828,9 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
                 return Ok(Recon::Live);
             }
             // The Executor stopped between "attempted" and "started": a process may exist.
+            set_observed(&attempt.attempt_id, &runtime);
+            let why = "the Executor stopped while it was starting the runtime";
+            disturb(&journal, &attempt, Some("START_INTERRUPTED"), why).await;
             return mark_unknown(&journal, &attempt).await;
         }
     }
@@ -761,13 +839,15 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
         "protocol_version": 1,
         "type": "QueryState",
         "session_id": executor_sid,
-        "payload": {},
+        "payload": {"idempotency_key": attempt.command_id, "may_be_busy": true},
     });
     let resp = match ipc_call(state, q).await {
         Ok(resp) => resp,
         Err(message) => {
             // HQ cannot reach the Executor: say so in the registry (connection state), do not
             // guess an execution outcome.
+            let link = super::executor_seen(state).link;
+            disturb(&journal, &attempt, Some(link.disturbance()), "").await;
             let _ = journal
                 .record_observation(
                     sid,
@@ -779,9 +859,36 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
             return Err(message);
         }
     };
+    if str_of(&resp, "error_code") == "NOT_FOUND" {
+        // It was started, and the ledger that knew of it is gone. Nobody else can say how it is.
+        let why = "the ledger that knew this execution is not there any more";
+        disturb(&journal, &attempt, Some("LEDGER_NOT_COMPARABLE"), why).await;
+        if was == AttemptPhase::CancelUnverified {
+            return observe_only(&journal, sid, &attempt.attempt_id, basis).await;
+        }
+        return mark_unknown(&journal, &attempt).await;
+    }
     if resp.get("ok").and_then(|v| v.as_bool()) != Some(true) {
         return Err(format!("executor query failed: {resp}"));
     }
+    set_observed(&attempt.attempt_id, &resp["runtime"]);
+    if resp["busy"] == true {
+        // Somebody is ending it right now; how that went comes with a later answer.
+        superseded_ok(
+            journal
+                .record_observation(sid, &attempt.attempt_id, Some(basis), Observation::Executor)
+                .await,
+        )?;
+        return Ok(Recon::Live);
+    }
+    let disturbance = disturbance_in(&attempt, &resp);
+    disturb(
+        &journal,
+        &attempt,
+        disturbance.as_ref().map(|d| d.0),
+        disturbance.as_ref().map_or("", |d| &d.1),
+    )
+    .await;
     mirror_new_events(state, &executor_sid).await;
     let reporter = reporter_of(&resp, &executor_sid);
     let phase = resp
@@ -869,6 +976,7 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
         let why = match journal.apply_report(&ended).await {
             Ok(()) => {
                 set_pending(sid, Vec::new());
+                set_observed(&attempt.attempt_id, &Value::Null);
                 return Ok(Recon::Terminal);
             }
             Err(e @ (RegistryError::EvidenceRejected(_) | RegistryError::StaleReport(_))) => e,
@@ -1002,13 +1110,18 @@ async fn resolve_never_dispatched(
     mut query: Value,
     absent: &Value,
 ) -> Result<Recon, String> {
+    let not_comparable = || async {
+        let why = "the ledger that could tell whether this ran is not there any more";
+        disturb(journal, attempt, Some("LEDGER_NOT_COMPARABLE"), why).await;
+        mark_unknown(journal, attempt).await
+    };
     let Some(command) = journal.command(&attempt.command_id).await? else {
-        return mark_unknown(journal, attempt).await;
+        return not_comparable().await;
     };
     let state_now = command.command_state();
     let unsent = matches!(state_now, CommandState::Accepted | CommandState::Rejected);
     if !unsent && !absence_is_proof(&command, &absent["ledger"]) {
-        return mark_unknown(journal, attempt).await;
+        return not_comparable().await;
     }
     let age = (agent_hq_backend::events::now_ms() as i64) - attempt.started_ms;
     if age <= LEDGER_ABSENT_GRACE_MS {
@@ -1065,8 +1178,8 @@ fn watcher_pause(outcome: Option<&Recon>, errors: u32) -> Option<Duration> {
         Some(Recon::Terminal | Recon::Gone) => return None,
         // Needs evidence, not frequency: do not hammer the registry every 400 ms.
         Some(Recon::Unresolved) => 2_000,
-        None if errors > 150 => 10_000,
-        Some(Recon::Live) | None => 400,
+        Some(Recon::Live) => 400,
+        None => retry_pause_ms(errors),
     };
     Some(Duration::from_millis(ms))
 }
@@ -1095,7 +1208,13 @@ fn spawn_watcher(state: AppState, sid: String, attempt_no: i64) {
             let Some(pause) = watcher_pause(outcome.as_ref().ok(), errors) else {
                 break;
             };
-            tokio::time::sleep(pause).await;
+            if outcome.is_err() {
+                // Not every interval, but at once when the Executor is back.
+                let back = state.executor_back.notified();
+                let _ = tokio::time::timeout(pause, back).await;
+            } else {
+                tokio::time::sleep(pause).await;
+            }
         }
         watchers().lock().expect("watchers poisoned").remove(&key);
     });
@@ -1321,6 +1440,80 @@ async fn dispatch_attempt(
     Err((status, Json(body)))
 }
 
+/// Asked before an instruction is stored, so that a refusal leaves nothing behind. Two answers count:
+/// that of the Executor (what runs on the host; it checks again when the instruction arrives), and
+/// that of the registry (what was started and is not accounted for). The second also holds when the
+/// Executor and its ledger are both gone.
+async fn runtime_busy(state: &AppState) -> Option<ApiResult> {
+    if let Ok(answer) = super::ping_executor(state, true).await {
+        let by = &answer["native_busy"];
+        if by.is_object() {
+            return Some(busy(by["owner"].as_str().unwrap_or("unknown")));
+        }
+    }
+    let Slots::Limited(slots) = super::executor_seen(state).slots else {
+        return None;
+    };
+    let open = match journal_of(state) {
+        Ok(j) => j.list_open_attempts().await,
+        Err(e) => return Some(e),
+    };
+    let open = match open {
+        Ok(open) => open,
+        Err(m) => return Some(journal_failure(m)),
+    };
+    let mut held = open.len();
+    let mut unresolved = false;
+    for a in &open {
+        if held < slots {
+            return None;
+        }
+        let mut free = slot_free(&a.attempt_id);
+        if !free {
+            // The last answer about it may be old.
+            let now = reconcile_attempt(state, &a.sid, a.attempt_no).await;
+            free = matches!(now, Ok(Recon::Terminal | Recon::Gone)) || slot_free(&a.attempt_id);
+            unresolved |= !free && matches!(now, Ok(Recon::Unresolved));
+        }
+        if free {
+            held -= 1;
+        }
+    }
+    (held >= slots).then(|| {
+        busy(if unresolved {
+            "unresolved_execution"
+        } else {
+            "this_executor"
+        })
+    })
+}
+
+/// Whether an Executor that has the attempt on its ledger found nothing left of it. That gives the
+/// slot back, not the session.
+fn slot_free(attempt_id: &str) -> bool {
+    observed_of(attempt_id)["slot_free"] == true
+}
+
+/// Whose the other execution is, is not told: it may belong to somebody else.
+fn busy(owner: &str) -> ApiResult {
+    let (status, Json(mut v)) = err(
+        StatusCode::CONFLICT,
+        RUNTIME_BUSY,
+        "another native execution is not proven ended; they do not run side by side yet",
+    );
+    v["owner"] = json!(owner);
+    (status, Json(v))
+}
+
+/// A refusal, unless the very same instruction was accepted in the meantime: given twice at the same
+/// time it is one instruction, and the host may be busy with it.
+async fn refused_unless_accepted(
+    refusal: ApiResult,
+    earlier: impl std::future::Future<Output = Option<ApiResult>>,
+) -> ApiResult {
+    earlier.await.unwrap_or(refusal)
+}
+
 /// The command was sent and what came of it could not be stored. Never a 4xx: those say that nothing
 /// happened, and the browser would give the next try a new id (E04.06 N2).
 fn unstored(e: &RegistryError) -> ApiResult {
@@ -1409,7 +1602,45 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
                 .collect(),
         );
     }
+    v["lifecycle"] = lifecycle_of(state, &s, &attempts, &v);
     Ok(v)
+}
+
+/// The runtime of the attempt the session speaks for, as far as it is known (`liveness`).
+fn lifecycle_of(
+    state: &AppState,
+    s: &AgentSessionOut,
+    attempts: &[AttemptOut],
+    view: &Value,
+) -> Value {
+    let open = attempts.iter().find(|a| !is_terminal(a));
+    let Some(a) = open.or(attempts.last()) else {
+        return Value::Null;
+    };
+    let parsed = |text: &str| serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
+    let (report, exit) = (parsed(&a.report_json), parsed(&a.exit_json));
+    // `{terminal_evidence}` alone is not a report of the Executor.
+    let report = if report["status"].is_string() {
+        report
+    } else {
+        Value::Null
+    };
+    lifecycle(
+        &Facts {
+            phase: a.attempt_phase(),
+            executor_session_id: &a.executor_session_id,
+            bound_instance_id: &a.executor_instance_id,
+            native_known: !s.native_session_id.is_empty(),
+            report: &report,
+            exit: &exit,
+            disturbance: &parsed(&a.disturbance_json),
+            observed: &observed_of(&a.attempt_id),
+            pending_permissions: pending_of(&s.sid).len(),
+            blocked: view["identity"]["new_execution_blocked"] == true,
+        },
+        &super::executor_seen(state),
+        view["freshness"].as_str().unwrap_or("unknown"),
+    )
 }
 
 async fn replayed_view(state: &AppState, sid: &str) -> ApiResult {
@@ -1550,6 +1781,19 @@ async fn create_session_now(
         Ok(d) => d,
         Err(e) => return e,
     };
+    if let Some(e) = runtime_busy(&state).await {
+        return refused_unless_accepted(e, async {
+            match journal
+                .earlier_registration(&principal, &req.client_request_id, &payload)
+                .await
+            {
+                Ok(None) => None,
+                Ok(Some(earlier)) => Some(earlier_answer(&state, earlier).await),
+                Err(m) => Some(journal_failure(m)),
+            }
+        })
+        .await;
+    }
     let sid = format!("ses-{}", random_hex(10));
     let title: String = prompt.chars().take(60).collect();
     let attempt_id = format!("{sid}-a1");
@@ -1766,6 +2010,9 @@ async fn post_message_now(
             "no native OpenCode session id was observed for this session; resume is refused",
         );
     }
+    if let Some(e) = runtime_busy(&state).await {
+        return refused_unless_accepted(e, replay()).await;
+    }
     let no = last.attempt_no + 1;
     let attempt_id = format!("{sid}-a{no}");
     let command_id = format!("hq-{sid}-a{no}");
@@ -1874,10 +2121,16 @@ pub async fn get_session(
         return e;
     }
     // Refresh from the Executor so a reload never shows stale "running".
+    // Not while the Executor is known not to answer: the watcher keeps trying, the reader would
+    // only wait.
+    let silent = matches!(
+        super::executor_seen(&state).link,
+        Link::Unresponsive | Link::Disconnected
+    );
     if let Ok(journal) = journal_of(&state) {
         if let Ok(attempts) = journal.list_attempts(&sid).await {
             if let Some(last) = attempts.last() {
-                if !is_terminal(last) {
+                if !is_terminal(last) && !silent {
                     let _ = reconcile_attempt(&state, &sid, last.attempt_no).await;
                 }
             }
@@ -2329,6 +2582,9 @@ async fn cancel_session_now(
     };
     if response.get("error_code").is_some() {
         settle_by_effect(&state, &c.command_id, &Value::Null, &response).await;
+        if response["error_code"] == "RUNTIME_NOT_OWNED" {
+            return super::ipc_error_status(&response);
+        }
         return (StatusCode::BAD_GATEWAY, Json(response));
     }
     if response["already_ended"] == true {

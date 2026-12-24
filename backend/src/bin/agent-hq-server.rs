@@ -12,6 +12,7 @@ use agent_hq_backend::events::{EventEnvelope, DURABLE};
 use agent_hq_backend::framing::{read_frame, write_frame};
 use agent_hq_backend::journal::Journal;
 use agent_hq_backend::ledger::payload_hash;
+use agent_hq_backend::liveness::{retry_pause_ms, ExecutorSeen, Link};
 use agent_hq_backend::procfs;
 use argon2::password_hash::SaltString;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
@@ -72,6 +73,12 @@ struct AppState {
     queue_cap: usize,
     query_timeout: Duration,
     command_timeout: Duration,
+    heartbeat_every: Duration,
+    heartbeat_timeout: Duration,
+    /// The one place that knows whether the Executor answers. Every exchange with it reports here.
+    executor: Arc<Mutex<ExecutorSeen>>,
+    /// Rung when the Executor answers again, or another one answers: whoever waits looks at once.
+    executor_back: Arc<tokio::sync::Notify>,
     /// May revoke accounts. (There are no roles yet.)
     operator: String,
     drop_spawn_ack: bool,
@@ -432,9 +439,110 @@ async fn ipc_call(state: &AppState, value: Value) -> Result<Value, String> {
     } else {
         state.query_timeout
     };
-    tokio::time::timeout(limit, ipc_exchange(state, value))
-        .await
-        .unwrap_or_else(|_| Err(format!("executor did not answer within {limit:?}")))
+    let started = Instant::now();
+    match tokio::time::timeout(limit, ipc_exchange(state, value)).await {
+        Ok(Ok(answer)) => {
+            note_answer(state, &answer);
+            Ok(answer)
+        }
+        Ok(Err(m)) => {
+            // A full queue of waiting connections: somebody holds the socket and does not serve it.
+            let full = m.starts_with(IPC_CONNECT) && m.contains("(os error 11)");
+            let link = if full {
+                Link::Unresponsive
+            } else {
+                Link::Disconnected
+            };
+            note_failure(state, link, &m, started);
+            Err(m)
+        }
+        Err(_) => {
+            let m = format!("executor did not answer within {limit:?}");
+            // A command may simply take long; only an unanswered question says something.
+            if !effectful {
+                note_failure(state, Link::Unresponsive, &m, started);
+            }
+            Err(m)
+        }
+    }
+}
+
+const IPC_CONNECT: &str = "executor ipc connect";
+
+fn executor_seen(state: &AppState) -> ExecutorSeen {
+    state.executor.lock().expect("executor mutex").clone()
+}
+
+fn note_answer(state: &AppState, answer: &Value) {
+    let mut seen = state.executor.lock().expect("executor mutex");
+    if seen.answered(answer, now_ms()) {
+        eprintln!(
+            "[agent-hq-server] executor {} is responsive (before: {})",
+            seen.instance_id, seen.previous_instance_id
+        );
+        drop(seen);
+        state.executor_back.notify_waiters();
+    }
+}
+
+fn note_failure(state: &AppState, link: Link, why: &str, asked: Instant) {
+    let mut seen = state.executor.lock().expect("executor mutex");
+    if seen.failed(link, why, asked, now_ms()) {
+        eprintln!("[agent-hq-server] executor is {}: {why}", link.as_str());
+    }
+}
+
+/// One question at a time, at a fixed distance, and only when nothing else was answered meanwhile.
+/// It never does anything about what it finds.
+fn spawn_heartbeat(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            let seen = executor_seen(&state);
+            let quiet = seen
+                .answered_at
+                .is_none_or(|t| t.elapsed() >= state.heartbeat_every);
+            // Only this question is answered with the means of the Executor.
+            if quiet || !seen.containment.is_object() {
+                ping_executor(&state, false).await.ok();
+            }
+            tokio::time::sleep(state.heartbeat_every).await;
+        }
+    });
+}
+
+async fn ping_executor(state: &AppState, admission: bool) -> Result<Value, String> {
+    let started = Instant::now();
+    let mut ping = json!({"protocol_version": 1, "type": "Ping"});
+    if admission {
+        ping["payload"] = json!({"admission": true});
+    }
+    let limit = state.heartbeat_timeout;
+    match tokio::time::timeout(limit, ipc_call(state, ping)).await {
+        Ok(answer) => answer,
+        Err(_) => {
+            let m = format!("no heartbeat within {limit:?}");
+            note_failure(state, Link::Unresponsive, &m, started);
+            Err(m)
+        }
+    }
+}
+
+/// State of the one Executor behind this Control Plane, for everybody who is logged in.
+async fn executor_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    match authenticate_request(&state, &headers).await {
+        Ok((principal, _)) if !is_revoked(&state, &principal) => {}
+        Ok(_) => return sessions_api::err(StatusCode::FORBIDDEN, "REVOKED", "principal revoked"),
+        Err(e) => return auth_error(e),
+    }
+    let seen = executor_seen(&state);
+    let mut v = seen.view();
+    v["containment"] = seen.containment_view();
+    v["heartbeat_ms"] = json!(state.heartbeat_every.as_millis() as u64);
+    v["heartbeat_timeout_ms"] = json!(state.heartbeat_timeout.as_millis() as u64);
+    (StatusCode::OK, Json(v))
 }
 
 async fn ipc_exchange(state: &AppState, mut value: Value) -> Result<Value, String> {
@@ -446,7 +554,7 @@ async fn ipc_exchange(state: &AppState, mut value: Value) -> Result<Value, Strin
     }
     let mut stream = UnixStream::connect(&state.socket_path)
         .await
-        .map_err(|err| format!("executor ipc connect: {err}"))?;
+        .map_err(|err| format!("{IPC_CONNECT}: {err}"))?;
     write_frame(&mut stream, &value)
         .await
         .map_err(|err| format!("executor ipc write: {err}"))?;
@@ -464,7 +572,12 @@ fn ipc_error_status(response: &Value) -> (StatusCode, Json<Value>) {
         .unwrap_or("EXECUTOR_ERROR");
     let status = match code {
         "NOT_FOUND" => StatusCode::NOT_FOUND,
-        "IDEMPOTENCY_CONFLICT" | "COMMAND_VOID" | "LEDGER_CHANGED" => StatusCode::CONFLICT,
+        "IDEMPOTENCY_CONFLICT"
+        | "COMMAND_VOID"
+        | "LEDGER_CHANGED"
+        | "RUNTIME_BUSY"
+        | "RUNTIME_NOT_OWNED" => StatusCode::CONFLICT,
+        "EXECUTOR_CLOSING" => StatusCode::SERVICE_UNAVAILABLE,
         "INVALID_REQUEST" => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_GATEWAY,
     };
@@ -1782,7 +1895,18 @@ async fn handle_subscriber(
     let poller = tokio::spawn(async move {
         let mut dropped: u64 = 0;
         let mut last_heartbeat = Instant::now();
+        let mut misses = 0u32;
+        // A stream that starts normally carries no such frame.
+        let mut told = (Link::Responsive, String::new());
         loop {
+            let seen = executor_seen(&poller_state);
+            let now = (seen.link, seen.instance_id.clone());
+            let news = told.0 != now.0 || (!told.1.is_empty() && told.1 != now.1);
+            let frame = json!({"kind": "lifecycle", "executor": seen.view()});
+            // What did not fit into the queue is said again.
+            if !news || seen.link == Link::Unknown || tx.try_send(frame.to_string()).is_ok() {
+                told = now;
+            }
             if is_revoked(&poller_state, &poller_principal) {
                 let _ = tokio::time::timeout(
                     Duration::from_millis(250),
@@ -1793,6 +1917,7 @@ async fn handle_subscriber(
             }
             match executor_feed(&poller_state, &poller_session, poller_cursor, 200).await {
                 Ok(feed) => {
+                    misses = 0;
                     let head = feed
                         .get("head_seq")
                         .and_then(|v| v.as_u64())
@@ -1895,7 +2020,13 @@ async fn handle_subscriber(
                     mirror_new_events(&poller_state, &poller_session).await;
                 }
                 Err(_) => {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    misses = misses.saturating_add(1);
+                    let pause = retry_pause_ms(misses).min(2_000);
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(pause),
+                        poller_state.executor_back.notified(),
+                    )
+                    .await;
                 }
             }
             if last_heartbeat.elapsed() >= Duration::from_secs(1) {
@@ -2100,6 +2231,20 @@ async fn main() {
         query_timeout: limit("AHQ_EXECUTOR_QUERY_TIMEOUT_MS", 15_000),
         // A stop may take its grace period and a clean-up.
         command_timeout: limit("AHQ_EXECUTOR_COMMAND_TIMEOUT_MS", 60_000),
+        heartbeat_every: Duration::from_millis(
+            env_any(&["AHQ_EXECUTOR_HEARTBEAT_MS"])
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(10_000)
+                .clamp(500, 60_000),
+        ),
+        heartbeat_timeout: Duration::from_millis(
+            env_any(&["AHQ_EXECUTOR_HEARTBEAT_TIMEOUT_MS"])
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(3_000)
+                .clamp(200, 30_000),
+        ),
+        executor: Arc::default(),
+        executor_back: Arc::default(),
         operator: env_any(&["AHQ_INITIAL_OWNER_PRINCIPAL"]).unwrap_or_default(),
         socket_path,
         counter: Arc::new(AtomicU64::new(1)),
@@ -2120,10 +2265,12 @@ async fn main() {
         workspace_root,
         login_attempts: Arc::new(Mutex::new(HashMap::new())),
     };
+    spawn_heartbeat(state.clone());
     sessions_api::reconcile_open_attempts_on_start(&state).await;
     commands_api::resolve_open_commands_on_start(&state).await;
     let app = Router::new()
         .route("/healthz", get(healthz))
+        .route("/executor/status", get(executor_status))
         .route("/executions", post(create_execution))
         .route("/executions/by-command/{command_id}", get(query_by_command))
         .route("/executions/{id}", get(query_execution))

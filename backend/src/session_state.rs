@@ -284,14 +284,22 @@ pub const LEDGER_ABSENT_GRACE_MS: i64 = 30_000;
 /// authorisation, Executor request validation). Every other error code — ledger errors, IPC
 /// errors, a lost ACK — is ambiguous: the process may exist, so the attempt stays `UNKNOWN` and is
 /// resolved only by Executor evidence (or by the ledger-absence window).
-pub const NEVER_SPAWNED_CODES: [&str; 6] = [
+pub const NEVER_SPAWNED_CODES: [&str; 8] = [
     "FORBIDDEN",
     "REVOKED",
     "INVALID_REQUEST",
     NOT_SPAWNED,
     COMMAND_VOID,
     LEDGER_CHANGED,
+    RUNTIME_BUSY,
+    EXECUTOR_CLOSING,
 ];
+
+/// Another native execution is not proven ended; the instruction was refused before it was recorded.
+pub const RUNTIME_BUSY: &str = "RUNTIME_BUSY";
+
+/// The Executor is being stopped and starts nothing any more.
+pub const EXECUTOR_CLOSING: &str = "EXECUTOR_CLOSING";
 
 /// The Executor refused a command whose id had been closed: it never ran (E04.06).
 pub const COMMAND_VOID: &str = "COMMAND_VOID";

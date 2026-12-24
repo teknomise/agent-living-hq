@@ -29,11 +29,13 @@ export function useAttemptStream(
     const apply = (frame: unknown) => {
       const next = reduceLive(current, frame);
       if (next === current) return;
+      // The Executor went away or came back: ask the server for the whole picture.
+      const executorChanged = current.executorState !== next.executorState;
       const becameTerminal = !current.terminalEvent && next.terminalEvent;
       current = next;
       headSeq = next.headSeq;
       setState(next);
-      if (becameTerminal) terminalRef.current();
+      if (becameTerminal || executorChanged) terminalRef.current();
     };
 
     const connect = () => {

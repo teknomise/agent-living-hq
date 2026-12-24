@@ -24,6 +24,8 @@ export interface LiveStreamState {
   duplicatesIgnored: number;
   /** Set when the snapshot baseline may not hold the whole transcript. */
   baselineTruncated: boolean;
+  /** Executor state named by the last lifecycle frame (E04.02); null = nothing unusual was told. */
+  executorState: string | null;
 }
 
 export function initialLiveState(executorSessionId: string): LiveStreamState {
@@ -41,6 +43,7 @@ export function initialLiveState(executorSessionId: string): LiveStreamState {
     gaps: 0,
     duplicatesIgnored: 0,
     baselineTruncated: false,
+    executorState: null,
   };
 }
 
@@ -97,6 +100,8 @@ export function reduceLive(state: LiveStreamState, frame: unknown): LiveStreamSt
       }
       return next;
     }
+    case 'lifecycle':
+      return typeof msg.executor?.state === 'string' ? { ...state, executorState: msg.executor.state } : state;
     case 'gap':
       return { ...state, gaps: state.gaps + 1 };
     default:

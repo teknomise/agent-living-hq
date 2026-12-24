@@ -343,6 +343,64 @@ no native work for anybody (`USE_SESSIONS_API`) and takes no id of the shape `hq
 and length file together) to the exact moment a command was sent is not recognised. The browser forgets its
 ids when the page is reloaded. `/admin/revoke` lasts until the Control Plane restarts.
 
+## Runtime lifecycle (E04.02, schema v9)
+
+The Executor is the only supervisor of runtimes. There is no second one, and no second state machine: what
+the attempt *is* stands in the registry (E04.01), what was asked stands in the command ledger (E04.06). The
+`lifecycle` object of the API is computed from the registry phase, the last observation of the Executor and
+the connection to it. Only a disturbance is stored (`execution_attempt.disturbance_json`: code, detail, when
+it began and was cleared), and only when it changes.
+
+**Connection.** Every answer of the Executor is a heartbeat. The Control Plane asks actively (`Ping`) only
+when nothing was heard for one interval. `unresponsive` (connected, no answer in time) and `disconnected`
+(no connection) are told apart. Neither ends an attempt, frees a claim or starts anything.
+
+| `runtime_state` | Meaning |
+|---|---|
+| `initializing`, `starting`, `running`, `waiting_permission` | as observed |
+| `stopping`, `force_stopping`, `verifying_stop` | a stop under way: SIGTERM, SIGKILL after the grace period, looking for what is left |
+| `unverified` | it cannot be told; the claim is held |
+| `ended`, `not_started` | proven; the only two that free the claim |
+
+| Event | What happens | Shown as |
+|---|---|---|
+| The runtime exits or crashes | what it started is ended too, then `FAILED` | `RUNTIME_CRASHED`, `RUNTIME_ENDED_EARLY` |
+| Something it started is still alive | `UNKNOWN`, claim held; ends by itself when that is gone | `RUNTIME_END_UNVERIFIED` |
+| A stop that is not proven | `CANCEL_UNVERIFIED`, claim held until a repeated stop proves it | `STOP_NOT_VERIFIED` |
+| The Executor hangs or is not reachable | nothing changes; asked again after 0.4 s up to 10 s | `EXECUTOR_UNRESPONSIVE`, `EXECUTOR_DISCONNECTED` |
+| The Executor was replaced | what is left is looked for and reported, never signalled; the attempt stays held, except when the earlier instance recorded a proven end | `EXECUTOR_REPLACED` |
+| The Executor was lost during a start | no second start | `START_INTERRUPTED`, `LEDGER_NOT_COMPARABLE` |
+| The Executor gets SIGTERM / SIGINT | takes no new work, ends every runtime (at most 40 s), records the proof, exits | `EXECUTOR_SHUTDOWN` |
+
+**Identity.** A runtime is known by Executor instance, attempt, pid + start time + pidfd, and a token in the
+environment of all its processes, which begins with the ledger and the instance. A pid alone is never
+believed. An instance cannot speak about an attempt bound to another one.
+
+**One native execution at a time.** A second one is refused with 409 `RUNTIME_BUSY` before anything is
+recorded. Two accounts count. The Executor's: any living process of a native execution on this ledger, also
+one left by an earlier Executor. The registry's: an open attempt keeps its slot until it ended with proof,
+or until an Executor that has it on its ledger twice found nothing left of it (`slot_free`; that frees the
+slot, not the session). If the ledger is lost, nobody can say that any more and the slot stays taken
+(recovery: E04.09). `AHQ_MAX_CONCURRENT_EXECUTIONS` asks for more slots; it stays one until containment is
+`VERIFIED` and workspaces are protected (E04.04). `AHQ_UNSAFE_CONCURRENT_NATIVE=1` lifts the limit for tests
+with harmless runtimes and must not be set otherwise.
+
+**Containment** is measured at start and stated, never assumed: `VERIFIED` (a delegated cgroup the runtime
+cannot leave), `DEGRADED` (child subreaper, token and ancestry only) or `UNVERIFIED`. `VERIFIED` is not
+reachable yet: it needs a host administrator (E04.05). Under `DEGRADED` a process that clears its
+environment *and* detaches can escape notice while its parent is not watched.
+
+| API | |
+|---|---|
+| `lifecycle` in a session | `runtime_state`, `runtime_liveness`, `survivors`, `executor` (state, last heartbeat, instance), `freshness`, `termination`, `containment`, `failure`, `actions` (each with the reason when not available) |
+| `GET /executor/status` | the connection and the containment, for a signed-in user |
+| WebSocket `{"kind":"lifecycle","executor":…}` | on the existing stream, when the connection changes |
+| 409 `RUNTIME_BUSY`, 409 `RUNTIME_NOT_OWNED`, 503 `EXECUTOR_CLOSING` | see above; `RUNTIME_NOT_OWNED`: a stop for a runtime of an earlier Executor |
+
+**Limits.** Survivors of a killed Executor are shown, but nobody can stop them through Agent HQ, and while
+they live no native work starts; the attempt stays held afterwards (operator recovery: E04.09). If the
+ledger is lost too, its tokens are unknown. A refused start is not queued (E04.03).
+
 ## Environment (CP)
 
 | Variable | Meaning |
@@ -356,6 +414,7 @@ ids when the page is reloaded. `/admin/revoke` lasts until the Control Plane res
 | `AHQ_INITIAL_OWNER_PRINCIPAL` | Default `owner` |
 | `AHQ_WORKSPACE_ROOT` | Canonicalized at startup; workspace endpoints 503 until set/valid |
 | `AHQ_EXECUTOR_QUERY_TIMEOUT_MS` / `AHQ_EXECUTOR_COMMAND_TIMEOUT_MS` | Deadline of a question / a command to the Executor (15000 / 60000; 500 to 300000) |
+| `AHQ_EXECUTOR_HEARTBEAT_MS` / `AHQ_EXECUTOR_HEARTBEAT_TIMEOUT_MS` | Interval / deadline of the heartbeat (10000 / 3000; 500 to 60000 / 200 to 30000) |
 | `AHQ_COOKIE_SECURE` | `1` adds the `Secure` cookie attribute |
 
 ## Local development (no Docker)

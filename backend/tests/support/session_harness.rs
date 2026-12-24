@@ -129,7 +129,9 @@ def run(sid, prompt):
     beat = 'while true; do date +%s%N >> heartbeat.log; sleep 0.1; done'
     quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if 'TOOL' in prompt:
-        t = subprocess.Popen(['bash', '-c', "trap '' HUP; " + beat], start_new_session='DETACH' in prompt, **quiet)
+        # STUBBORN (E04.02): it does not listen to SIGTERM either.
+        deaf = "trap '' HUP TERM; " if 'STUBBORN' in prompt else "trap '' HUP; "
+        t = subprocess.Popen(['bash', '-c', deaf + beat], start_new_session='DETACH' in prompt, **quiet)
         open('tool.pid', 'w').write(str(t.pid))
     if 'DAEMON' in prompt:
         subprocess.run(['bash', '-c', 'bash -c "%s" & echo $! > tool.pid' % beat], start_new_session=True, **quiet)
@@ -246,6 +248,9 @@ struct Harness {
     surreal: Option<Child>,
     executor: Option<Child>,
     server: Option<Child>,
+    /// Extra settings of the Executor, from its next start on. The suites from before E04.02 run
+    /// several harmless fake runtimes at once and say so here.
+    executor_env: Vec<(&'static str, String)>,
     /// Extra settings of the Control Plane, from its next start on.
     server_env: Vec<(&'static str, String)>,
 }
@@ -354,6 +359,7 @@ impl Harness {
             surreal: Some(surreal),
             executor: None,
             server: None,
+            executor_env: vec![("AHQ_UNSAFE_CONCURRENT_NATIVE", "1".into())],
             server_env: Vec::new(),
         };
         // Server first: it writes the identity pin the Executor verifies.
@@ -390,6 +396,7 @@ impl Harness {
                 }),
             )
             .env("POC03_WORKSPACE_ROOT", &self.workspace_root)
+            .envs(self.executor_env.iter().map(|(k, v)| (*k, v.as_str())))
             .stdout(std::process::Stdio::from(log))
             .stderr(std::process::Stdio::from(err))
             .spawn()

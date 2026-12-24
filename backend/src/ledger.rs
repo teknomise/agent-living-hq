@@ -88,6 +88,9 @@ pub struct LedgerRecord {
     pub anchor: Option<String>,
     pub anchor_id: Option<String>,
     pub outcome: Option<String>,
+    /// E04.02: phase, report and exit as the Executor that owned the process saw them at the end.
+    /// `Null` = never recorded. A successor can hand this on; it cannot make one up.
+    pub end: Value,
     /// R2B F2: Executor instance (boot) that spawned the process. `None` = recorded before
     /// instances existed, or never spawned: unknown, never guessed.
     pub executor_instance_id: Option<String>,
@@ -646,6 +649,11 @@ impl Ledger {
         Ok(ledger)
     }
 
+    /// This ledger, whatever its epoch.
+    pub fn id(&self) -> &str {
+        &self.ledger_id
+    }
+
     /// Names this ledger including its rollback epoch. A command is bound to it before it is sent.
     pub fn reference(&self) -> String {
         format!("{}/{}", self.ledger_id, self.epoch)
@@ -744,6 +752,7 @@ impl Ledger {
                         anchor: None,
                         anchor_id: None,
                         outcome: None,
+                        end: Value::Null,
                         executor_instance_id: None,
                         created_ms: value.get("ts_ms").and_then(|v| v.as_u64()).unwrap_or(0),
                         updated_ms: value.get("ts_ms").and_then(|v| v.as_u64()).unwrap_or(0),
@@ -821,6 +830,7 @@ impl Ledger {
                         .get("outcome")
                         .and_then(|v| v.as_str())
                         .map(|s| s.to_string());
+                    record.end = value.get("end").cloned().unwrap_or(Value::Null);
                     record.updated_ms = value
                         .get("ts_ms")
                         .and_then(|v| v.as_u64())
@@ -921,6 +931,7 @@ impl Ledger {
             anchor: None,
             anchor_id: None,
             outcome: None,
+            end: Value::Null,
             executor_instance_id: None,
             created_ms: now,
             updated_ms: now,
@@ -1064,11 +1075,25 @@ impl Ledger {
         completed: bool,
         outcome: &str,
     ) -> Result<LedgerRecord, String> {
+        self.record_end(principal, key, completed, outcome, Value::Null)
+    }
+
+    pub fn record_end(
+        &mut self,
+        principal: &str,
+        key: &str,
+        completed: bool,
+        outcome: &str,
+        end: Value,
+    ) -> Result<LedgerRecord, String> {
         self.append(Self::event(
             if completed { "completed" } else { "unknown" },
             principal,
             key,
-            vec![("outcome", Value::String(outcome.to_string()))],
+            vec![
+                ("outcome", Value::String(outcome.to_string())),
+                ("end", end.clone()),
+            ],
         ))?;
         let map_key = (principal.to_string(), key.to_string());
         let entry = self
@@ -1081,6 +1106,7 @@ impl Ledger {
             RecordState::Unknown
         };
         entry.outcome = Some(outcome.to_string());
+        entry.end = end;
         entry.updated_ms = now_ms();
         Ok(entry.clone())
     }

@@ -41,12 +41,16 @@ export class RequestIds {
 const NOT_ABOUT_THE_COMMAND = new Set([401, 403, 408, 429]);
 
 /** Server errors that prove that nothing ran: the next try is a new command. */
-const NO_EFFECT = new Set(['NOT_SPAWNED', 'WORKSPACE_NOT_FOUND', 'COMMAND_VOID', 'LEDGER_CHANGED']);
+const NO_EFFECT = new Set(['NOT_SPAWNED', 'WORKSPACE_NOT_FOUND', 'COMMAND_VOID', 'LEDGER_CHANGED', 'RUNTIME_BUSY', 'EXECUTOR_CLOSING']);
 
 const TEXTS: Record<string, string> = {
   COMMAND_UNCERTAIN: 'Belum bisa dipastikan apakah perintah ini sudah dijalankan. Perintah tidak dikirim ulang otomatis.',
   STILL_PENDING: 'Keputusan belum sampai ke agen. Permintaan izin masih menunggu; kirim keputusan yang sama lagi.',
   PERMISSION_ALREADY_DECIDED: 'Permintaan izin ini sudah diputuskan. Keputusan pertama yang berlaku.',
+  RUNTIME_BUSY: 'Runtime sedang dipakai sesi lain. Instruksi ini belum dijalankan; kirim lagi setelah sesi itu selesai.',
+  RUNTIME_NOT_OWNED: 'Eksekusi ini dimulai oleh Executor sebelumnya. Executor sekarang tidak dapat menghentikannya.',
+  EXECUTOR_CLOSING: 'Executor sedang dimatikan. Instruksi ini tidak dijalankan.',
+  EXECUTOR_UNREACHABLE: 'Executor tidak dapat dihubungi. Perintah belum terkirim.',
   STALE_COMMAND: 'Perintah ini untuk instruksi sebelumnya, jadi tidak diterapkan.',
 };
 

@@ -88,6 +88,22 @@ pub struct Ownership {
     root_starttime: u64,
 }
 
+fn become_subreaper() -> io::Result<()> {
+    // SAFETY: plain prctl on the calling process; idempotent and process-wide.
+    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1 as libc::c_ulong) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// What every token of this process starts with. The Executor sets it to its ledger and its own
+/// instance, so that what is left of an earlier one can be told from what belongs to somebody else.
+static SCOPE: OnceLock<String> = OnceLock::new();
+
+pub fn set_scope(scope: &str) {
+    let _ = SCOPE.set(scope.to_string());
+}
+
 fn new_token() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
@@ -95,7 +111,8 @@ fn new_token() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     format!(
-        "{}-{nanos:x}-{}",
+        "{}{}-{nanos:x}-{}",
+        SCOPE.get().map_or("", String::as_str),
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     )
@@ -106,10 +123,7 @@ impl Ownership {
     /// the child and its pid. Orphans are not reaped meanwhile, so a child that ends at once is left
     /// to its handle. Without the subreaper nothing is started.
     pub fn spawn<T>(spawn: impl FnOnce(&str) -> io::Result<(T, u32)>) -> io::Result<(T, Self)> {
-        // SAFETY: plain prctl on the calling process; idempotent and process-wide.
-        if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1 as libc::c_ulong) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
+        become_subreaper()?;
         let token = new_token();
         let mut s = state();
         let (child, root_pid) = spawn(&token)?;
@@ -142,6 +156,10 @@ impl Ownership {
             .insert((self.root_pid, starttime), self.token.clone());
     }
 
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
     /// Look at every process below this Executor now.
     pub fn survey(&self) -> Result<Survey, ProcError> {
         let seen = look(&mut state())?;
@@ -161,6 +179,112 @@ impl Ownership {
     }
 }
 
+/// How far "all processes are gone" can be trusted (E04.02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Containment {
+    /// A kernel boundary the runtime cannot leave.
+    Verified,
+    /// Every descendant is tracked while this Executor lives. Work handed to a process outside it,
+    /// or hidden on purpose, is not seen.
+    Degraded,
+    /// Not even that: nothing may be called stopped.
+    Unverified,
+}
+
+impl Containment {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "VERIFIED",
+            Self::Degraded => "DEGRADED",
+            Self::Unverified => "UNVERIFIED",
+        }
+    }
+}
+
+/// What this Executor found about its own means. Facts, not settings.
+#[derive(Debug, Clone, Copy)]
+pub struct Means {
+    pub subreaper: bool,
+    pub sweeper: bool,
+    pub proc_readable: bool,
+    /// The host has one cgroup v2 hierarchy.
+    pub cgroup_v2: bool,
+    /// The Executor's own cgroup was handed to its (non-root) user.
+    pub cgroup_delegated: bool,
+    /// Each execution runs in a cgroup of its own, and as a user who cannot move it out again.
+    pub cgroup_boundary: bool,
+}
+
+impl Means {
+    pub fn level(&self) -> Containment {
+        if !(self.subreaper && self.sweeper && self.proc_readable) {
+            Containment::Unverified
+        } else if self.cgroup_boundary {
+            Containment::Verified
+        } else {
+            Containment::Degraded
+        }
+    }
+
+    /// Why it is not VERIFIED.
+    pub fn missing(&self) -> Vec<&'static str> {
+        [
+            (self.subreaper, "NO_CHILD_SUBREAPER"),
+            (self.sweeper, "NO_SWEEPER"),
+            (self.proc_readable, "PROC_NOT_READABLE"),
+            (self.cgroup_v2, "NO_CGROUP_V2"),
+            (self.cgroup_delegated, "CGROUP_NOT_DELEGATED"),
+            (self.cgroup_boundary, "NO_CGROUP_BOUNDARY"),
+        ]
+        .into_iter()
+        .filter_map(|(there, code)| (!there).then_some(code))
+        .collect()
+    }
+
+    /// Looks only; it creates and changes nothing. A boundary is never claimed here: using one needs
+    /// a delegated cgroup and a separate user for the runtime, which only an administrator can give.
+    pub fn probe() -> Self {
+        use std::os::unix::fs::MetadataExt;
+        let mut on: libc::c_int = 0;
+        // SAFETY: writes one int into `on`.
+        let asked = unsafe { libc::prctl(libc::PR_GET_CHILD_SUBREAPER, &mut on as *mut _) };
+        let root = std::path::Path::new("/sys/fs/cgroup");
+        let own = crate::a09_procfs::cgroup_path_of(std::process::id()).unwrap_or_default();
+        // SAFETY: no arguments, cannot fail.
+        let me = unsafe { libc::geteuid() };
+        let owned_by_me = |p: &std::path::Path| std::fs::metadata(p).is_ok_and(|m| m.uid() == me);
+        let dir = root.join(own.trim_start_matches('/'));
+        Self {
+            subreaper: asked == 0 && on == 1,
+            sweeper: SWEEPING.load(Ordering::SeqCst),
+            proc_readable: procfs::read_stat(std::process::id()).is_ok()
+                && procfs::all_processes().is_ok(),
+            cgroup_v2: root.join("cgroup.controllers").is_file(),
+            cgroup_delegated: me != 0 && !own.is_empty() && owned_by_me(&dir),
+            cgroup_boundary: false,
+        }
+    }
+}
+
+/// Every living process on this host that carries an execution token, by token. Also those that are
+/// not below this Executor any more: what an earlier Executor left behind. For looking only.
+pub fn by_token() -> Result<HashMap<String, Vec<ProcInfo>>, ProcError> {
+    let mut out: HashMap<String, Vec<ProcInfo>> = HashMap::new();
+    // SAFETY: no arguments, cannot fail.
+    let me = unsafe { libc::geteuid() };
+    for p in procfs::all_processes()? {
+        use std::os::unix::fs::MetadataExt;
+        let mine = std::fs::metadata(format!("/proc/{}", p.pid)).is_ok_and(|m| m.uid() == me);
+        if !mine || !p.is_active() {
+            continue;
+        }
+        if let Some(token) = token_of(p.pid) {
+            out.entry(token).or_default().push(p);
+        }
+    }
+    Ok(out)
+}
+
 impl Drop for Ownership {
     fn drop(&mut self) {
         let mut s = state();
@@ -177,6 +301,7 @@ impl Drop for Ownership {
 /// Keep attributing processes while they still have a parent, and reap adopted orphans. For the
 /// Executor only: it has no children besides its executions, so every other zombie is an orphan's.
 pub fn start_sweeper() -> io::Result<()> {
+    become_subreaper()?;
     if SWEEPING.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
@@ -384,6 +509,35 @@ mod tests {
         assert_eq!(owner_of(&all, &s, 600), Some(Some("b".into())));
         assert_eq!(owner_of(&all, &s, 700), Some(None));
         assert_eq!(owner_of(&all, &s, 701), Some(None));
+    }
+
+    #[test]
+    fn containment_is_never_called_better_than_its_means() {
+        let all = Means {
+            subreaper: true,
+            sweeper: true,
+            proc_readable: true,
+            cgroup_v2: true,
+            cgroup_delegated: true,
+            cgroup_boundary: true,
+        };
+        assert_eq!(all.level(), Containment::Verified);
+        assert!(all.missing().is_empty());
+        // Delegation alone is no boundary.
+        let mut m = all;
+        m.cgroup_boundary = false;
+        assert_eq!(m.level(), Containment::Degraded);
+        assert_eq!(m.missing(), ["NO_CGROUP_BOUNDARY"]);
+        for broken in [
+            |m: &mut Means| m.subreaper = false,
+            |m: &mut Means| m.sweeper = false,
+            |m: &mut Means| m.proc_readable = false,
+        ] {
+            let mut m = all;
+            broken(&mut m);
+            assert_eq!(m.level(), Containment::Unverified, "even with a boundary");
+        }
+        assert_ne!(Means::probe().level(), Containment::Verified);
     }
 
     #[test]

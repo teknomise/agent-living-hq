@@ -826,6 +826,20 @@ export function SessionContextContent({
                 ['Workspace', session.runtime.workspaceName],
                 ['Runtime state (evidence)', session.statusLabel ?? session.status],
                 ['Executor phase', session.runtime.latestPhase ?? '—'],
+                ...(session.runtime.lifecycle
+                  ? [
+                      ['Runtime', session.runtime.lifecycle.runtime],
+                      ['Executor', session.runtime.lifecycle.executor],
+                      [
+                        'Detak terakhir',
+                        session.runtime.lifecycle.heartbeatMs
+                          ? new Date(session.runtime.lifecycle.heartbeatMs).toLocaleTimeString()
+                          : 'belum ada',
+                      ],
+                      ['Penghentian', session.runtime.lifecycle.termination],
+                      ['Containment', session.runtime.lifecycle.containment],
+                    ]
+                  : []),
                 ['Provider', session.runtimeProvider],
                 ['Model', session.runtime.model ?? 'UNVERIFIED'],
                 ['Event cursor', String(session.runtime.eventCursor)],

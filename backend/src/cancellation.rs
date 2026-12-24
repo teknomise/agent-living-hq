@@ -39,6 +39,8 @@ pub struct CancellationReport {
     pub unattributed: Vec<u32>,
     pub zombies: Vec<u32>,
     pub elapsed: Duration,
+    /// The grace period was not enough: SIGKILL was used.
+    pub forced: bool,
 }
 
 const FORCE_BOUND: Duration = Duration::from_secs(5);
@@ -125,6 +127,7 @@ async fn conclude(
         unattributed,
         zombies,
         elapsed: started.elapsed(),
+        forced: false,
     }
 }
 
@@ -179,8 +182,9 @@ impl OwnedSession {
         };
         let io = self.finish_io().await;
         // An earlier failure to signal does not matter once everything is proven gone.
-        let report = conclude(self, direct_exit, io, None, started).await;
-        self.state = LifecycleState::Terminal(report.status);
+        let mut report = conclude(self, direct_exit, io, None, started).await;
+        report.forced = self.last_report.as_ref().is_some_and(|r| r.forced);
+        self.enter(LifecycleState::Terminal(report.status));
         self.last_report = Some(report.clone());
         report
     }
@@ -225,9 +229,10 @@ pub async fn cancel_tree(session: &mut OwnedSession, grace: Duration) -> Cancell
         _ => {}
     }
     let started = std::time::Instant::now();
-    session.state = LifecycleState::TerminatingGrace;
+    session.enter(LifecycleState::TerminatingGrace);
     let mut hard_fail: Option<String> = None;
     let mut direct_exit: Option<DirectExit> = None;
+    let mut forced = session.last_report.as_ref().is_some_and(|r| r.forced);
     let mut term_signalled: HashSet<u32> = HashSet::new();
 
     // --- Grace phase: SIGTERM every active session member (verified
@@ -285,7 +290,7 @@ pub async fn cancel_tree(session: &mut OwnedSession, grace: Duration) -> Cancell
             }
         };
         if remaining {
-            session.state = LifecycleState::TerminatingForce;
+            session.enter(LifecycleState::TerminatingForce);
             let force_deadline = std::time::Instant::now() + FORCE_BOUND;
             let mut kill_signalled: HashSet<u32> = HashSet::new();
             'force: loop {
@@ -308,6 +313,7 @@ pub async fn cancel_tree(session: &mut OwnedSession, grace: Duration) -> Cancell
                         }
                         for member in &active {
                             if kill_signalled.insert(member.pid) {
+                                forced = true;
                                 let result = session.signal_member(member, libc::SIGKILL);
                                 note_signal_result(
                                     result,
@@ -365,7 +371,7 @@ pub async fn cancel_tree(session: &mut OwnedSession, grace: Duration) -> Cancell
         }
     }
 
-    session.state = LifecycleState::Verifying;
+    session.enter(LifecycleState::Verifying);
     // Session emptiness: bounded census poll. Zombies are no longer running, but they get the same
     // chance to be reaped before the last look counts them.
     let deadline = std::time::Instant::now() + VERIFY_BOUND;
@@ -392,8 +398,9 @@ pub async fn cancel_tree(session: &mut OwnedSession, grace: Duration) -> Cancell
     if let Some(detail) = &hard_fail {
         eprintln!("[a08-cancel] hard_fail: {detail}");
     }
-    let report = conclude(session, direct_exit, io, hard_fail, started).await;
-    session.state = LifecycleState::Terminal(report.status);
+    let mut report = conclude(session, direct_exit, io, hard_fail, started).await;
+    report.forced = forced;
+    session.enter(LifecycleState::Terminal(report.status));
     session.last_report = Some(report.clone());
     report
 }
