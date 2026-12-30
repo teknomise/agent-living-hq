@@ -623,3 +623,17 @@ Control Plane that has just started): no action is offered and an answer is refu
 
 For E05 (Needs You, notifications): `counts.active` and the items with `active: true` are the whole contract.
 The browser polls; there is no push yet.
+
+## Checkpoint and recovery (E04.08, E04.09, schema v13)
+
+`src/checkpoint.rs` (what a checkpoint holds, its digest), `src/recovery.rs` (facts to conditions, actions,
+continuity; pure), `src/continuity_api.rs` (when a checkpoint is taken, comparison of the workspace, API).
+Matrix and limits: `docs/verification/e04-09/README.md`.
+
+| API | |
+|---|---|
+| `GET /sessions/{sid}/continuity` | latest checkpoint and history, conditions, actions that exist now, continuity mode, workspace changes, audit |
+| `POST /sessions/{sid}/recovery` `{action, attempt_id, phase, seen}` | `check_again`, `stop_leftovers`, `review_workspace` (needs `seen` = `workspace.digest`), `start_from_checkpoint` |
+
+The Control Plane takes a last checkpoint when it is stopped with SIGINT or SIGTERM. The Executor reports
+the host's boot id: after another boot, what was unresolved is ended (the processes cannot be alive).

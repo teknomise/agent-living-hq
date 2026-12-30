@@ -1,0 +1,15 @@
+PASS  1-2 a technical task, a first checkpoint - [1,"accepted"]
+PASS  3 it waits for permission, written down - [5,"reconnect"]
+PASS  4 after a browser reload the panel shows it
+PASS  5-6 after a Control Plane restart identity and context are back - [5,"attention_requested"]
+PASS  7 one request pending, as before
+PASS  8-10 decided, finished, result and checkpoint agree - ["unchanged","follow_up_native"]
+PASS  10b a change by hand is named - [{"by":"external","change":"added","path":"mine.txt"}]
+PASS  10c reviewed, file untouched
+PASS  11 the follow-up stays on the same native session
+PASS  12 one execution per instruction - spawns=2
+PASS  13a executor gone: not shown as finished, only another look
+PASS  13b replaced executor: leftovers named, workspace held, nothing restarted - ["UNKNOWN",["EXECUTOR_REPLACED","LEFTOVER_PROCESSES","WORKSPACE_HELD","RESOURCE_HELD"],["check_again","stop_leftovers"]]
+PASS  14 leftovers ended from the page, outcome still unknown - ["0 0","UNKNOWN",["EXECUTOR_REPLACED","WORKSPACE_HELD"]]
+PASS  no page errors
+NOT-OK 0

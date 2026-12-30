@@ -1,0 +1,13 @@
+[agent-hq-server] WARNING: static tokens empty; cookie-session auth only
+[agent-hq-server] initial owner provisioned principal=owner
+[agent-hq-server] journal connected url=ws://127.0.0.1:18002 ns=r4 db=r4
+[agent-hq-server] executor exi-5c14a10af3dd4c93a448c6d14304bd5b is responsive (before: )
+[agent-hq-server] listening http://127.0.0.1:18080 pid=45
+[agent-hq-server] WARNING: static tokens empty; cookie-session auth only
+[agent-hq-server] journal connected url=ws://127.0.0.1:18002 ns=r4 db=r4
+[agent-hq-server] executor exi-5c14a10af3dd4c93a448c6d14304bd5b is responsive (before: )
+[agent-hq-server] reconciling open attempt ses-e80e1572b9217afb5ff5#1 phase=RUNNING
+[agent-hq-server] listening http://127.0.0.1:18080 pid=219
+[agent-hq-server] executor is disconnected: executor ipc connect: Connection refused (os error 111)
+[agent-hq-server] reconcile ses-e80e1572b9217afb5ff5#3: executor ipc connect: Connection refused (os error 111)
+[agent-hq-server] executor exi-6709bdf35b6aff1a766ba24374ce1026 is responsive (before: exi-5c14a10af3dd4c93a448c6d14304bd5b)

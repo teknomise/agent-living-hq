@@ -1,0 +1,22 @@
+PASS  1-2 a technical task, a first checkpoint - [1,"accepted"]
+PASS  3 it waits for permission, written down - [5,"reconnect"]
+PASS  4 after a browser reload the panel shows it
+PASS  5-6 after a Control Plane restart identity and context are back - [5,"attention_requested"]
+PASS  7 one request pending, as before
+PASS  8-10 decided, finished, result and checkpoint agree - ["unchanged","follow_up_native"]
+PASS  10b a change by hand is named - [{"by":"external","change":"added","path":"mine.txt"}]
+PASS  10c reviewed, file untouched
+PASS  11 the follow-up stays on the same native session
+PASS  12 one execution per instruction - spawns=2
+PASS  13a executor gone: not shown as finished, only another look
+DBG view ["UNKNOWN",["EXECUTOR_REPLACED","WORKSPACE_HELD"],["check_again"]]
+DBG procs 681     675     675      40 /bin2/agent-hq-executor
+DBG ledger 798611288840}
+{"checksum":"02801e2c72b148e4","epoch":1,"key":"hq-ses-beac8ad4c8fcb86bc514-a3","kind":"prepared","payload_hash":"d35ebe8827d4debd","principal":"agent-hq-cp","ts_ms":1798611289706}
+{"anchor":null,"anchor_id":null,"checksum":"1f13df840c859fa1","epoch":1,"key":"hq-ses-beac8ad4c8fcb86bc514-a3","kind":"dispatch_attempted","principal":"agent-hq-cp","ts_ms":1798611289706}
+{"anchor":"token","anchor_id":"led-782157a2052dbd18bc12ecb0b2183728.exi-7d136b15423b2871a2ca85f56bc524fc.54-18f5f37043f8e6da-2","checksum":"69288d06f6c32854","epoch":1,"executor_instance_id":"exi-7d136b15423b2871a2ca85f56bc524fc","generation":1,"key":"hq-ses-beac8ad4c8fcb86bc514-a3","kind":"executing","pgid":532,"pid":532,"principal":"agent-hq-cp","session_id":"exec-75b263cfc16cf94671f5c8ba","sid":532,"starttime":271838388,"ts_ms":1798611289708}
+{"checksum":"391265aa7bdd6e4b","epoch":1,"key":"hq-ses-beac8ad4c8fcb86bc514-a3-perm-per_2c596584b001TF469PS3qlBoOE-1","kind":"prepared","payload_hash":"097841ca2020b77a","principal":"agent-hq-cp","ts_ms":1798611301850}
+{"anchor":null,"anchor_id":null,"checksum":"62657b3be72368aa","epoch":1,"key":"hq-ses-beac8ad4c8fcb86bc514-a3-perm-per_2c596584b001TF469PS3qlBoOE-1","kind":"dispatch_attempted","principal":"agent-hq-cp","ts_ms":1798611301850}
+{"checksum":"064eda046bc214e0","end":null,"epoch":1,"key":"hq-ses-beac8ad4c8fcb86bc514-a3-perm-per_2c596584b001TF469PS3qlBoOE-1","kind":"completed","outcome":"applied:once","principal":"agent-hq-cp","ts_ms":1798611301856}
+NOT-OK  script - Error: timeout replaced
+NOT-OK 1
