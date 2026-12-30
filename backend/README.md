@@ -382,8 +382,14 @@ one left by an earlier Executor. The registry's: an open attempt keeps its slot 
 or until an Executor that has it on its ledger twice found nothing left of it (`slot_free`; that frees the
 slot, not the session). If the ledger is lost, nobody can say that any more and the slot stays taken
 (recovery: E04.09). `AHQ_MAX_CONCURRENT_EXECUTIONS` asks for more slots; it stays one until containment is
-`VERIFIED` and workspaces are protected (E04.04). `AHQ_UNSAFE_CONCURRENT_NATIVE=1` lifts the limit for tests
-with harmless runtimes and must not be set otherwise.
+`VERIFIED` and workspaces are protected (E04.04). `AHQ_UNSAFE_CONCURRENT_NATIVE=1` lifts the limit for fake runtimes,
+only in a binary built with the `test-support` feature (which `cargo test` switches on and `cargo build` never
+has); any other Executor refuses to start when it is set.
+
+**Refused at dispatch.** `RUNTIME_BUSY`, `CAPACITY_INSUFFICIENT`, `POLICY_CHANGED`, `EXECUTOR_CLOSING` and
+`LEDGER_CHANGED` are given before the Executor records anything, so the instruction goes back to its place in the
+queue and is tried again after `AHQ_QUEUE_BACKOFF_MS` (2 s), doubling up to 30 s. Nobody behind it goes first
+meanwhile. Every other definite refusal fails the attempt; an unclear answer is looked up, never sent again.
 
 **Containment** is measured at start and stated, never assumed: `VERIFIED` (a delegated cgroup the runtime
 cannot leave), `DEGRADED` (child subreaper, token and ancestry only) or `UNVERIFIED`. `VERIFIED` is not
@@ -584,3 +590,36 @@ Mirror of the POC07 runbook pattern (image
 Synthetic credentials (SurrealDB root pass for the disposable
 instance, initial-owner password supplied via env by the operator)
 exist only inside the disposable volume/container and vanish with it.
+
+## Attention Manager (E04.07, schema v12)
+
+`src/attention.rs` (registry), `src/attention_api.rs` (rules and API). One row per thing a human has to
+decide or look at, keyed by what it is about, so an event seen twice adds nothing.
+
+| Kind | Made from | Actions | Closed by |
+|---|---|---|---|
+| `permission` | the runtime's own list, `perm:{attempt}:{request}` | `approve_once`, `reject` | a completed decision in the command ledger; the runtime, asked afresh, no longer asking; the end of the attempt |
+| `recovery` | an attempt `CANCEL_UNVERIFIED`, or `UNKNOWN` longer than the grace time | – | evidence that moves the attempt on |
+| `blocked` | a queued instruction whose workspace cannot be used | `cancel_queue` | the instruction leaving the queue, or the condition ending |
+| `resource` | a queue reason only an operator can remove, after the grace time | `cancel_queue` | the same |
+| `failure` | a `FAILED` attempt nobody turned down | `dismiss` | a human, or a newer instruction |
+
+Waiting for a slot or a workspace is not attention. The runtime offers no free-form input request, so there
+is no kind for it.
+
+States: `OPEN` → `ACKNOWLEDGED` (seen, not answered) → `RESOLVED` | `REJECTED` | `EXPIRED` | `CANCELLED` |
+`SUPERSEDED`. `UNVERIFIED` = still open, but the runtime could not be asked (Executor unreachable, or a
+Control Plane that has just started): no action is offered and an answer is refused
+(`ATTENTION_UNVERIFIED`). `EXPIRED` opens again only if the runtime itself still asks.
+`AHQ_ATTENTION_GRACE_MS` (30 s) is the grace time.
+
+| API | |
+|---|---|
+| `GET /attention` | the caller's active items, then the last 100 closed ones, and `counts` (`active`, `open`, `acknowledged`, `unverified`) |
+| `GET /attention/{id}` | one item: kind, source, state, reason, detail, actions, session, native session, attempt, Executor instance, native request, owner, agent profile, times, resolver, decision, evidence |
+| `POST /attention/{id}/acknowledge` | seen |
+| `POST /attention/{id}/respond` `{action}` | the same command as `POST /sessions/{id}/permissions/{rid}/reply`: one per request. Repeating the same answer returns the item; another answer is `ATTENTION_CLOSED` |
+| `GET /requests/{client_request_id}` | whether the caller's request was taken in (E0403-R2) |
+
+For E05 (Needs You, notifications): `counts.active` and the items with `active: true` are the whole contract.
+The browser polls; there is no push yet.

@@ -148,17 +148,25 @@ def run(sid, prompt):
             time.sleep(0.1)
         return
     if 'ASK' in prompt and m:
-        rid = 'per_' + secrets.token_hex(6)
-        req = {'id': rid, 'sessionID': sid, 'action': 'edit', 'resources': [m.group(1)], 'save': ['*'], 'metadata': {}}
-        pending[rid] = {'req': req, 'decision': None, 'prompt': prompt}
-        emit(sid, 'permission.asked', req)
+        def ask(target):
+            rid = 'per_' + secrets.token_hex(6)
+            req = {'id': rid, 'sessionID': sid, 'action': 'edit', 'resources': [target], 'save': ['*'], 'metadata': {}}
+            pending[rid] = {'req': req, 'decision': None, 'prompt': prompt}
+            emit(sid, 'permission.asked', req)
+            return rid
+        # PAIR: a second request while the first one is still open.
+        waiting = [ask(m.group(1))] + ([ask('OTHER.txt')] if 'PAIR' in prompt else [])
+        answers = []
         for _ in range(1200):
-            if pending[rid]['decision'] or sid in interrupted: break
+            for rid in list(waiting):
+                if pending[rid]['decision']:
+                    decision = pending.pop(rid)['decision']
+                    waiting.remove(rid); answers.append(decision)
+                    emit(sid, 'permission.replied', {'requestID': rid, 'reply': decision})
+            if not waiting or sid in interrupted: break
             time.sleep(0.05)
         if sid in interrupted: return
-        decision = pending.pop(rid)['decision']
-        emit(sid, 'permission.replied', {'requestID': rid, 'reply': decision})
-        if decision == 'reject':
+        if 'reject' in answers:
             emit(sid, 'session.execution.failed', {'reason': 'permission rejected'})
             return
     if m:

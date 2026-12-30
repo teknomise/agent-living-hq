@@ -8,6 +8,7 @@
 
 pub mod a09_pidfd;
 pub mod a09_procfs;
+pub mod attention;
 pub mod cancellation;
 pub mod cgroup;
 pub mod command_ledger;

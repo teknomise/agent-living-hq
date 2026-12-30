@@ -98,12 +98,17 @@ pub struct QueueOut {
     pub need_cpu_milli: i64,
     pub need_memory_bytes: i64,
     pub need_pids: i64,
+    /// How often the Executor refused it for a while, and until when it is not tried again.
+    pub tries: i64,
+    pub not_before_ms: i64,
+    pub refused_code: String,
 }
 
 const QUEUE_COLS: &str = "entry_id, seq, attempt_id, hq_session_id, command_id, workspace_id, \
     principal, profile_principal, profile_revision, priority, enqueued_ms, state, reasons_json, \
     checked_ms, decided_ms, cancelled_by, cancel_request_id, need_cpu_milli, need_memory_bytes, \
-    need_pids";
+    need_pids, tries ?? 0 AS tries, not_before_ms ?? 0 AS not_before_ms, \
+    refused_code ?? '' AS refused_code";
 
 #[derive(Debug, Clone, SurrealValue)]
 pub struct WriterOut {
@@ -221,6 +226,17 @@ impl Journal {
         }
         self.define(11, &sql).await?;
         self.reserve_for_open_attempts().await
+    }
+
+    /// E0403-R1.
+    pub(crate) async fn migrate_v12(&self) -> Result<(), String> {
+        let sql = [
+            "DEFINE FIELD tries ON work_queue TYPE int DEFAULT 0;",
+            "DEFINE FIELD not_before_ms ON work_queue TYPE int DEFAULT 0;",
+            "DEFINE FIELD refused_code ON work_queue TYPE string DEFAULT '';",
+        ];
+        self.define(12, &sql.map(String::from)).await?;
+        self.migrate_attention().await
     }
 
     /// What was let go by a version without reservations holds its workspace like everything else.
@@ -445,6 +461,58 @@ impl Journal {
                 .bind(agg.session_vars(Some(ExecutionState::Queued), &SessionFacts::NONE))
                 .bind(("cmd", cur.command_id.clone()))
                 .bind(("aid", attempt_id.to_string()))
+                .run()
+                .await?;
+            Ok(true)
+        })
+        .await
+    }
+
+    /// Put back what the Executor refused for a while (`TRANSIENT_REFUSALS`): the refusal proves that
+    /// this delivery had no effect, so the command counts as not sent again. It gives back everything
+    /// it was given, keeps its place, and is not tried before `not_before_ms`. False = it is not such
+    /// an attempt.
+    pub async fn requeue_refused(
+        &self,
+        attempt_id: &str,
+        code: &str,
+        not_before_ms: i64,
+    ) -> Result<bool, RegistryError> {
+        retrying(|| async {
+            let (agg, cur) = self.load_for_attempt(attempt_id).await?;
+            let entry = self.queue_entry(attempt_id).await?;
+            let command = self.command(&cur.command_id).await?;
+            let refused = command.is_some_and(|c| c.command_state() == CommandState::Dispatched);
+            if cur.attempt_phase() != AttemptPhase::Requested || entry.is_none() || !refused {
+                return Ok(false);
+            }
+            self.client
+                .query(format!(
+                    "BEGIN TRANSACTION; {SESSION_GUARD} \
+                     LET $unsent = (UPDATE command_intent SET state='ACCEPTED', send_count=0, \
+                       ledger_ref='', updated_ms=$now \
+                       WHERE command_id=$cmd AND state='DISPATCHED' RETURN VALUE command_id); \
+                     LET $back = (UPDATE execution_attempt SET phase='QUEUED', res_cpu_milli=0, \
+                       res_memory_bytes=0, res_pids=0, res_policy_rev='', res_instance_id='' \
+                       WHERE attempt_id=$aid AND phase='REQUESTED' RETURN VALUE attempt_id); \
+                     IF array::len($unsent) != 1 OR array::len($back) != 1 {{ THROW 'REGISTRY_REV_CONFLICT'; }}; \
+                     UPDATE work_queue SET state='WAITING', decided_ms=0, tries=(tries ?? 0) + 1, \
+                       not_before_ms=$until, refused_code=$code, checked_ms=$now, \
+                       reasons_json=$why WHERE attempt_id=$aid; \
+                     UPDATE workspace_writer SET state='RELEASED', released_ms=$now, \
+                       release_reason='NOT_SENT', held_key=string::concat('released:', attempt_id) \
+                       WHERE attempt_id=$aid AND state='HELD'; \
+                     COMMIT TRANSACTION;"
+                ))
+                .bind(agg.session_vars(Some(ExecutionState::Queued), &SessionFacts::NONE))
+                .bind(("cmd", cur.command_id.clone()))
+                .bind(("aid", attempt_id.to_string()))
+                .bind(("until", not_before_ms))
+                .bind(("code", code.to_string()))
+                .bind((
+                    "why",
+                    serde_json::json!([{"code": code, "resource": "executor"}]).to_string(),
+                ))
                 .run()
                 .await?;
             Ok(true)

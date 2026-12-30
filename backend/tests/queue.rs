@@ -731,3 +731,166 @@ async fn the_order_and_an_owner_without_access() {
     assert!(e.reasons_json.contains("OWNER_REVOKED"), "{e:?}");
     assert_eq!((lab.h.spawn_count(), lab.sent_to("their-ws", ONE)), (3, 0));
 }
+
+// ------------------------------------------------------------------ E0403-R1: refusals at dispatch
+
+/// The Executor refuses every spawn with the code in this file, before it records anything, and
+/// notes each refusal (test builds only).
+struct Refuse(std::path::PathBuf);
+
+impl Refuse {
+    async fn lab(name: &str) -> (Refuse, Lab) {
+        let file = std::env::temp_dir().join(format!("ahq-refuse-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let _ = std::fs::remove_file(file.with_extension("log"));
+        let path = file.to_str().unwrap().to_string();
+        let lab = lab_with(&[("AHQ_TEST_REFUSE_FILE", &path)]).await;
+        (Refuse(file), lab)
+    }
+
+    fn with(&self, code: &str) {
+        std::fs::write(&self.0, code).unwrap();
+    }
+
+    fn stop(&self) {
+        std::fs::remove_file(&self.0).unwrap();
+    }
+
+    fn times(&self) -> usize {
+        let log = std::fs::read_to_string(self.0.with_extension("log")).unwrap_or_default();
+        log.lines().count()
+    }
+}
+
+const TRANSIENT: [&str; 4] = [
+    "RUNTIME_BUSY",
+    "CAPACITY_INSUFFICIENT",
+    "POLICY_CHANGED",
+    "EXECUTOR_CLOSING",
+];
+
+/// A refusal that will pass leaves the work in the queue, with its identity and its context, holding
+/// nothing; it is tried again at growing intervals and runs exactly once when the refusal ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn r1_a_refusal_that_will_pass_keeps_the_work() {
+    let (refuse, lab) = Refuse::lab("transient").await;
+    for (i, code) in TRANSIENT.iter().enumerate() {
+        refuse.with(code);
+        let before = (refuse.times(), lab.h.spawn_count());
+        let ws = lab.workspace(&format!("ws-r1-{i}")).await;
+        let prompt = format!("Create R{i}.txt containing exactly R_OK.");
+        let crid = format!("req-r1-000{i}");
+        let answer = lab.try_create(&ws, &prompt, &crid).await;
+        assert_eq!(answer.0, 202, "{}", answer.1);
+        let sid = waits(&answer, &[code]);
+        let v = lab.get(&sid).await;
+        assert_eq!(v["attempts"][0]["phase"], "QUEUED", "{v}");
+        assert_eq!(v["workspace_reservation"]["state"], "released", "{v}");
+        let context = v["work_context"].clone();
+        let aid = format!("{sid}-a1");
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let tried = refuse.times() - before.0;
+        assert!((2..=5).contains(&tried), "{code}: {tried} tries in 3 s");
+        assert_eq!(lab.h.spawn_count(), before.1);
+        assert!(lab.holders().await.is_empty());
+        refuse.stop();
+        let v = lab.completed(&sid).await;
+        assert_eq!(v["work_context"], context);
+        assert_eq!(v["attempts"].as_array().unwrap().len(), 1);
+        assert_eq!(v["attempts"][0]["attempt_id"], aid.as_str());
+        assert_eq!(lab.h.spawn_count(), before.1 + 1);
+        assert_eq!(lab.sent_to(&format!("ws-r1-{i}"), &prompt), 1);
+        assert!(lab.holders().await.is_empty());
+    }
+}
+
+/// The one that was refused stays first; nobody behind it goes past while it backs off, and it can
+/// still be cancelled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn r1_backing_off_keeps_the_order_and_can_be_cancelled() {
+    let (refuse, lab) = Refuse::lab("order").await;
+    let (wb, wc) = (lab.workspace("ws-b").await, lab.workspace("ws-c").await);
+    refuse.with("RUNTIME_BUSY");
+    let first = waits(
+        &lab.try_create(&lab.wid, HOLD, "req-r1o-0001").await,
+        &["RUNTIME_BUSY"],
+    );
+    let second = lab.try_create(&wb, ONE, "req-r1o-0002").await;
+    let second = waits(&second, &["RUNTIME_BUSY"]);
+    let third = lab.try_create(&wc, ONE, "req-r1o-0003").await.1["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(lab.get(&second).await["queue"]["position"], 2);
+    lab.cancel(&third).await;
+    refuse.stop();
+    lab.running(&first).await;
+    assert_eq!(lab.get(&second).await["status"], "queued");
+    assert_eq!(lab.h.spawn_count(), 1);
+    lab.cancel(&first).await;
+    lab.completed(&second).await;
+    assert_eq!(lab.get(&third).await["status"], "cancelled");
+    assert_eq!(lab.h.spawn_count(), 2);
+    assert!(lab.holders().await.is_empty());
+}
+
+/// A refusal that will not pass ends the attempt and is not tried again; one that proves nothing is
+/// looked up, never sent again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn r1_a_permanent_or_unclear_refusal_is_not_repeated() {
+    let (refuse, lab) = Refuse::lab("permanent").await;
+    refuse.with("INVALID_REQUEST");
+    let (s, v) = lab.try_create(&lab.wid, ONE, "req-r1p-0001").await;
+    assert!(s >= 400, "{s} {v}");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(refuse.times(), 1);
+    let (_, list) = lab.h.call(&lab.cookie, "GET", "/sessions", None).await;
+    assert_eq!(list["sessions"][0]["status"], "failed", "{list}");
+    assert!(lab.holders().await.is_empty());
+
+    refuse.with("LEDGER_ERROR");
+    let ws = lab.workspace("ws-u").await;
+    lab.try_create(&ws, ONE, "req-r1p-0002").await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(refuse.times(), 2);
+    refuse.stop();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(lab.h.spawn_count(), 0, "nothing is sent again on a guess");
+}
+
+// ------------------------------------------------------------------ E0403-R2: request continuity
+
+/// An answer that never arrived: the browser finds the request by the id it kept, sending it again is
+/// the same request, and the same words under a new id are a new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn r2_a_request_is_found_again_by_its_id() {
+    let mut lab = lab().await;
+    let sid = lab.create(HOLD, "req-r2c-0001").await;
+    lab.running(&sid).await;
+    lab.h.restart_server_sigkill().await;
+    lab.cookie = lab.h.login().await;
+    let find = |cookie: String, id: &'static str| {
+        let h = &lab.h;
+        async move {
+            h.call(&cookie, "GET", &format!("/requests/{id}"), None)
+                .await
+        }
+    };
+    let (s, v) = find(lab.cookie.clone(), "req-r2c-0001").await;
+    assert_eq!(
+        (s, &v["found"], &v["session_id"]),
+        (200, &json!(true), &json!(sid)),
+        "{v}"
+    );
+    let (s, v) = find(lab.cookie.clone(), "req-r2c-9999").await;
+    assert_eq!((s, &v["found"]), (200, &json!(false)), "{v}");
+    let other = r2c_other_login(&lab.h, "mallory").await;
+    let (_, v) = find(other, "req-r2c-0001").await;
+    assert_eq!(v["found"], false, "{v}");
+    let (s, v) = lab.try_create(&lab.wid, HOLD, "req-r2c-0001").await;
+    assert_eq!((s, &v["id"]), (200, &json!(sid)), "{v}");
+    assert_eq!(lab.h.spawn_count(), 1);
+    let (s, v) = lab.try_create(&lab.wid, HOLD, "req-r2c-0002").await;
+    assert_eq!(s, 202, "{v}");
+    assert_ne!(v["id"], json!(sid));
+}

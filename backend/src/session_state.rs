@@ -317,6 +317,17 @@ pub const NEVER_SPAWNED_CODES: [&str; 11] = [
     LIMIT_NOT_APPLIED,
 ];
 
+/// Refusals that will pass (E0403-R1). Each is given by the Executor before it records or starts
+/// anything, so the instruction goes back to the queue instead of failing. All are about the host or
+/// the Executor, never about one instruction.
+pub const TRANSIENT_REFUSALS: [&str; 5] = [
+    RUNTIME_BUSY,
+    EXECUTOR_CLOSING,
+    CAPACITY_INSUFFICIENT,
+    POLICY_CHANGED,
+    LEDGER_CHANGED,
+];
+
 /// The host has no room for it; `reason` says of what (E04.05).
 pub const CAPACITY_INSUFFICIENT: &str = "CAPACITY_INSUFFICIENT";
 

@@ -42,6 +42,8 @@ use std::time::{Duration, Instant};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
+#[path = "../attention_api.rs"]
+mod attention_api;
 #[path = "../commands_api.rs"]
 mod commands_api;
 #[path = "../queue_api.rs"]
@@ -53,7 +55,7 @@ use agent_hq_backend::command_ledger::{
     command_digest, input_comparable, input_digest, CommandKind, CommandOut, CommandState,
     NewCommand,
 };
-use agent_hq_backend::session_state::NEVER_SPAWNED_CODES;
+use agent_hq_backend::session_state::{NEVER_SPAWNED_CODES, TRANSIENT_REFUSALS};
 use commands_api::{
     command_problem, command_view, detached, find_execution, joined, send_once, settle,
     settle_by_effect, spawn_resolver, Sent,
@@ -82,6 +84,10 @@ struct AppState {
     /// Rung when the Executor answers again, or another one answers: whoever waits looks at once.
     executor_back: Arc<tokio::sync::Notify>,
     /// Set by the operator: the queue takes everything in and lets nothing go.
+    /// How long something stays unclear before a human is asked (E04.07).
+    attention_grace: Duration,
+    /// First pause before a refused instruction is tried again (E0403-R1).
+    queue_backoff_ms: i64,
     queue_paused: bool,
     /// May revoke accounts. (There are no roles yet.)
     operator: String,
@@ -925,7 +931,13 @@ async fn send_spawn(
         } else {
             CommandState::Uncertain
         };
-        settle(state, command_id, to, code, &Value::Null, &response).await;
+        // A refusal that will pass leaves a queued instruction's command open: it goes back to the
+        // queue (`dispatch_attempt`).
+        let queued = TRANSIENT_REFUSALS.contains(&code)
+            && matches!(journal.command(command_id).await, Ok(Some(c)) if !c.attempt_id.is_empty());
+        if !queued {
+            settle(state, command_id, to, code, &Value::Null, &response).await;
+        }
         return ipc_error_status(&response);
     }
     let execution = response["session_id"].as_str().unwrap_or("").to_string();
@@ -2258,6 +2270,15 @@ async fn main() {
         ),
         executor: Arc::default(),
         executor_back: Arc::default(),
+        attention_grace: Duration::from_millis(
+            env_any(&["AHQ_ATTENTION_GRACE_MS"])
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30_000),
+        ),
+        queue_backoff_ms: env_any(&["AHQ_QUEUE_BACKOFF_MS"])
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(2000)
+            .clamp(100, 30_000),
         queue_paused: env_any(&["AHQ_QUEUE_PAUSED"]).is_some_and(|v| v == "1"),
         operator: env_any(&["AHQ_INITIAL_OWNER_PRINCIPAL"]).unwrap_or_default(),
         socket_path,
@@ -2282,6 +2303,12 @@ async fn main() {
     spawn_heartbeat(state.clone());
     // First of all: what was let go and never sent goes back to its place.
     queue_api::spawn_scheduler(state.clone()).await;
+    // Nothing is confirmed yet: what was asked before is offered again once the runtime says so.
+    if let Some(journal) = &state.journal {
+        if let Err(e) = journal.distrust_all_attention().await {
+            eprintln!("[agent-hq-server] attention: {e}");
+        }
+    }
     sessions_api::reconcile_open_attempts_on_start(&state).await;
     commands_api::resolve_open_commands_on_start(&state).await;
     let app = Router::new()
@@ -2309,6 +2336,14 @@ async fn main() {
             "/sessions",
             get(sessions_api::list_sessions).post(sessions_api::create_session),
         )
+        .route("/requests/{id}", get(sessions_api::find_request))
+        .route("/attention", get(attention_api::list))
+        .route("/attention/{id}", get(attention_api::get))
+        .route(
+            "/attention/{id}/acknowledge",
+            post(attention_api::acknowledge),
+        )
+        .route("/attention/{id}/respond", post(attention_api::respond))
         .route("/sessions/{id}", get(sessions_api::get_session))
         .route("/sessions/{id}/commands", get(sessions_api::list_commands))
         .route("/sessions/{id}/messages", post(sessions_api::post_message))

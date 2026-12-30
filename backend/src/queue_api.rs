@@ -13,6 +13,7 @@
 //!
 //! It never sends anything again. What was let go and certainly not sent goes back to its place.
 
+use super::attention_api;
 use super::sessions_api::{
     dispatch_attempt, holders_changed, resolve_workspace_dir, ApiResult, Room,
 };
@@ -20,7 +21,7 @@ use super::{is_revoked, AppState};
 use agent_hq_backend::journal::Journal;
 use agent_hq_backend::queue_store::{Admitted, QueueOut, WriterOut};
 use agent_hq_backend::resources::Reason;
-use agent_hq_backend::session_state::AttemptPhase;
+use agent_hq_backend::session_state::{AttemptPhase, TRANSIENT_REFUSALS};
 use agent_hq_backend::session_store::Holder;
 use agent_hq_backend::workspace::Place;
 use serde_json::{json, Value};
@@ -35,6 +36,24 @@ const TURN: Duration = Duration::from_secs(5);
 /// Between two looks without a bell: while something waits, and otherwise.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const IDLE: Duration = Duration::from_secs(15);
+
+/// The longest pause between two tries of what the Executor refuses.
+const BACKOFF_MAX_MS: i64 = 30_000;
+
+/// Doubles with every refusal of the same entry, up to `BACKOFF_MAX_MS`.
+pub(super) fn backoff_ms(state: &AppState, tries: i64) -> i64 {
+    let doubled = state.queue_backoff_ms << tries.clamp(0, 16);
+    doubled.clamp(state.queue_backoff_ms, BACKOFF_MAX_MS)
+}
+
+/// What the Executor said when it refused an entry that now waits to be tried again.
+fn backing_off(e: &QueueOut) -> Option<Reason> {
+    if e.not_before_ms <= agent_hq_backend::events::now_ms() as i64 {
+        return None;
+    }
+    let code = TRANSIENT_REFUSALS.iter().find(|c| **c == e.refused_code)?;
+    Some(reason(code, "executor"))
+}
 
 /// Something ended or was cancelled: look now.
 pub(super) fn ring() {
@@ -157,6 +176,10 @@ async fn round(
     let mut writers = journal.held_writers().await?;
     let mut ahead: Vec<Place> = Vec::new();
     for e in &entries {
+        // Its place is its own while it backs off; what refused it would refuse the others too.
+        if let Some(refused) = backing_off(e) {
+            host = Host::Closed(vec![refused]);
+        }
         let why = match place_of(state, journal, e).await? {
             Err(hold) => vec![hold],
             Ok((dir, place)) => {
@@ -191,12 +214,20 @@ async fn round(
                             }
                             // It could not be sent and is back at its place.
                             ahead.push(place);
-                            vec![reason("EXECUTOR_UNAVAILABLE", "executor")]
+                            let back = journal.queue_entry(&e.attempt_id).await?;
+                            match back.as_ref().and_then(backing_off) {
+                                Some(refused) => {
+                                    host = Host::Closed(vec![refused.clone()]);
+                                    vec![refused]
+                                }
+                                None => vec![reason("EXECUTOR_UNAVAILABLE", "executor")],
+                            }
                         }
                     }
                 }
             }
         };
+        attention_api::queue_waits(state, journal, e, &why).await;
         out.waiting += 1;
         journal.note_waiting(e, &json!(why).to_string()).await?;
         if asked == Some(e.attempt_id.as_str()) {
@@ -328,6 +359,7 @@ pub(super) async fn spawn_scheduler(state: AppState) {
                     LOOK_AGAIN
                 }
             };
+            attention_api::sweep(&state).await;
             tokio::select! {
                 () = BELL.notified() => {}
                 () = state.executor_back.notified() => {}

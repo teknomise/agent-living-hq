@@ -397,6 +397,18 @@ impl Journal {
         Ok(found.into_iter().next())
     }
 
+    /// What one owner asked for under this id of theirs (E0403-R2). Oldest first.
+    pub async fn requests_of(
+        &self,
+        principal: &str,
+        request_id: &str,
+    ) -> Result<Vec<CommandOut>, DbError> {
+        let all = self.commands_where("request_id=$v AND request_id != ''", request_id);
+        let mut all = all.await?;
+        all.retain(|c| c.principal == principal);
+        Ok(all)
+    }
+
     /// The command history of one HQ session, oldest first.
     pub async fn session_commands(&self, sid: &str) -> Result<Vec<CommandOut>, DbError> {
         self.commands_where("hq_session_id=$v AND hq_session_id != ''", sid)

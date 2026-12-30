@@ -25,6 +25,7 @@ async fn lab_with(env: &[(&'static str, &str)]) -> Lab {
         ("AHQ_EXECUTOR_HEARTBEAT_MS", "500".into()),
         ("AHQ_EXECUTOR_HEARTBEAT_TIMEOUT_MS", "700".into()),
         ("AHQ_EXECUTOR_QUERY_TIMEOUT_MS", "2000".into()),
+        ("AHQ_QUEUE_BACKOFF_MS", "500".into()),
     ];
     h.restart_server_sigkill().await;
     h.spawn_executor().await;

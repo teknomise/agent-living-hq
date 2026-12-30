@@ -893,7 +893,7 @@ async fn shapes_from(version: i64) {
         .await
         .unwrap();
     let versions: Vec<i64> = r.take(0).unwrap();
-    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "{ctx}");
+    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "{ctx}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

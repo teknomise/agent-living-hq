@@ -84,7 +84,9 @@ impl Journal {
         self.record_version(10).await?;
         // E04.03, E04.04: the queue and the workspace reservations (`queue_store`).
         self.migrate_v11().await?;
-        self.record_version(11).await
+        self.record_version(11).await?;
+        self.migrate_v12().await?;
+        self.record_version(12).await
     }
 
     /// E04.05: what an attempt was given, and the row every admission has to pass. Older attempts

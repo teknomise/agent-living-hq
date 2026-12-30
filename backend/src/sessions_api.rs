@@ -16,6 +16,7 @@
 //! * follow-up = a new Executor spawn carrying the verified native id (`--session`); recovery
 //!   only ever QUERIES the Executor, it never re-dispatches.
 
+use super::attention_api;
 use super::commands_api::{
     command_problem, command_view, detached, joined, send_once, settle, settle_by_effect, Sent,
 };
@@ -37,7 +38,7 @@ use agent_hq_backend::resources::{
 };
 use agent_hq_backend::session_state::{
     AttemptPhase, EvidenceSource, Freshness, RegistryError, TerminalEvidence,
-    LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED,
+    LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED, TRANSIENT_REFUSALS,
 };
 use agent_hq_backend::session_store::{
     AgentSessionOut, AttemptOut, AttemptReport, Holder, NewAttempt, NewSession, Observation,
@@ -750,6 +751,15 @@ enum Recon {
 /// which applies it to attempt, session and claim in one transaction (R2B F3/F4). The Executor is
 /// always asked OUTSIDE any transaction. Never dispatches.
 async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Result<Recon, String> {
+    let outcome = reconcile_once(state, sid, attempt_no).await;
+    if matches!(outcome, Err(_) | Ok(Recon::Unresolved)) {
+        attention_api::unconfirmed(state, sid, attempt_no).await;
+    }
+    attention_api::settle(state, sid).await;
+    outcome
+}
+
+async fn reconcile_once(state: &AppState, sid: &str, attempt_no: i64) -> Result<Recon, String> {
     let journal = state
         .journal
         .clone()
@@ -1056,6 +1066,10 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
         .await
     {
         Ok(()) => {
+            // Recorded before it is shown, so that whoever sees a card can answer it.
+            if to != AttemptPhase::Unknown {
+                attention_api::observed(state, sid, &attempt, &pending).await;
+            }
             set_pending(sid, pending);
             if asks {
                 set_observed(&attempt.attempt_id, &resp["runtime"]);
@@ -1456,6 +1470,19 @@ pub(super) async fn dispatch_attempt(
             unstored(&m)
         });
     }
+    if !accepted && TRANSIENT_REFUSALS.contains(&code) {
+        let tried = journal.queue_entry(&attempt.attempt_id).await;
+        if let Ok(Some(entry)) = tried {
+            let until = agent_hq_backend::events::now_ms() as i64
+                + queue_api::backoff_ms(state, entry.tries);
+            if let Ok(true) = journal
+                .requeue_refused(&attempt.attempt_id, code, until)
+                .await
+            {
+                return Ok(());
+            }
+        }
+    }
     if !accepted && NEVER_SPAWNED_CODES.contains(&code) {
         let exit = json!({"error": body.get("error"), "error_code": code, "dispatch": "rejected"});
         let by = str_of(&body, "executor_instance_id");
@@ -1467,6 +1494,7 @@ pub(super) async fn dispatch_attempt(
             );
             watch();
         }
+        attention_api::settle(state, &session.sid).await;
         return Err((status, Json(body)));
     }
     // Delivery uncertain, or an error that does not prove the process was never created (e.g. a
@@ -2431,6 +2459,44 @@ async fn view_with_pending(state: &AppState, sid: &str) -> Result<Value, ApiResu
     Ok(v)
 }
 
+/// Whether an instruction a browser sent and got no answer for was taken in (E0403-R2). Only the
+/// caller's own ids are looked at.
+pub async fn find_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    let principal = match authenticate(&state, &headers, false).await {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    if !valid_request_id(&id) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_REQUEST_ID",
+            "client_request_id must be 8-64 chars [A-Za-z0-9_-]",
+        );
+    }
+    let journal = match journal_of(&state) {
+        Ok(j) => j,
+        Err(e) => return e,
+    };
+    match journal.requests_of(&principal, &id).await {
+        Ok(all) => {
+            let c = all.first();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "found": c.is_some(),
+                    "session_id": c.map(|c| &c.hq_session_id),
+                    "command": c.map(command_view),
+                })),
+            )
+        }
+        Err(m) => journal_failure(m),
+    }
+}
+
 /// E04.06: what was asked of this session, whether it was sent, and what came of it.
 pub async fn list_commands(
     State(state): State<AppState>,
@@ -2491,6 +2557,22 @@ pub async fn reply_permission(
     Path((sid, rid)): Path<(String, String)>,
     Json(req): Json<PermissionReply>,
 ) -> ApiResult {
+    detached(reply_permission_now(state, headers, sid, rid, req)).await
+}
+
+/// The same route for an answer given from the attention list: one command per request.
+pub(super) async fn reply_permission_for(
+    state: AppState,
+    headers: HeaderMap,
+    sid: String,
+    rid: String,
+    decision: &str,
+    attempt_id: String,
+) -> ApiResult {
+    let req = PermissionReply {
+        decision: decision.to_string(),
+        attempt_id: Some(attempt_id),
+    };
     detached(reply_permission_now(state, headers, sid, rid, req)).await
 }
 
@@ -2566,6 +2648,14 @@ async fn reply_permission_now(
         digest: &digest,
     };
     let running = !is_terminal(&last) && !last.executor_session_id.is_empty();
+    // For an execution that is over the ledger says so itself (NOT_RUNNING).
+    if running {
+        if let Some(refused) =
+            attention_api::refuses_answer(&journal, &sid, &last.attempt_id, &rid).await
+        {
+            return refused;
+        }
+    }
     let mut opened = journal.open_command(&command, running).await;
     if let Ok(Opened::Conflict(earlier)) = &opened {
         // The earlier decision stands in the way only if it may have been applied.
