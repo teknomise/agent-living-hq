@@ -1,0 +1,11 @@
+backend (dua kelompok, release akhir):
+TOTAL passed=243 failed=0
+TOTAL passed=125 failed=0
+frontend:
+FMT-OK
+BIN-OK
+# pass 141
+# fail 0
+TypeScript: No errors found
+✓ built in 703ms
+DIFF-OK
