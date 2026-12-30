@@ -76,9 +76,13 @@ Ganti boot server disimulasikan (build uji membaca boot id dari berkas). Server 
 | 6 | potret workspace rusak tetap dipakai | sidik diverifikasi; yang rusak diganti |
 | 7 | suntingan manusia sesudah reboot dicatat sebagai karya agen | tidak ada bukti susulan; dinyatakan `undetermined`, perlu diperiksa |
 | 8 | "tidak berubah" padahal tidak bisa tahu | berkas besar dan folder terlalu dalam → `undetermined` |
+| 9 (tambahan) | checkpoint baru menyerap perubahan luar, layar menulis "tidak berubah" walau belum diperiksa | perubahan tetap ditampilkan sampai diperiksa |
 
-Sesudah itu satu cacat lagi ditemukan uji yang tidak stabil: checkpoint baru menyerap perubahan luar, lalu layar
-menulis "tidak berubah" walau belum diperiksa. Kini perubahan itu tetap ditampilkan sampai diperiksa.
+Semua sembilan temuan: **diperbaiki**. Pencegah eksekusi ganda dari checkpoint dijaga `t26_a_new_execution_from_a_checkpoint`
+(mutan F1 tertangkap).
+
+Penutupan (PM): layar tidak lagi menyatakan seluruh workspace tidak berubah. Ia menyebut bahwa hanya berkas yang
+diperiksa yang dibandingkan, dan bagian mana yang tidak diperiksa (`tests/continuity.test.ts`).
 
 ## Walkthrough nyata (Chrome + OpenCode 2.5.1 asli, model gratis, satu workspace sekali pakai)
 
@@ -122,6 +126,9 @@ ganda, asal perubahan yang tidak bisa dipastikan). Sesudah uji ditambah, keduany
 | R3-04 | tertutup: tampilan sesi dibaca dalam satu transaksi; R3 15/15 |
 
 ## Kemampuan yang masih terbatas
+
+Membutuhkan boot ulang host (tidak ada jalan lain dari UI): attempt `UNKNOWN` sesudah Executor mati atau diganti,
+workspace dan jatah host yang ditahannya, serta `CANCEL_UNVERIFIED` yang tidak pernah terbukti.
 
 - Pekerjaan yang tidak bisa dibuktikan berakhir tetap ditahan sampai host boot ulang.
 - Sisa pekerjaan (`remaining`) tidak pernah diketahui.
