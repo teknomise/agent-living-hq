@@ -58,7 +58,7 @@ export const panelButtons = (view: ServerContinuity): { action: string; label: s
 export function workspaceLine(w: WorkspaceChanges): string {
   switch (w.status) {
     case 'unchanged':
-      return 'Tidak berubah sejak checkpoint.';
+      return 'Tidak ada perubahan pada berkas yang diperiksa sejak checkpoint. Berkas titik, node_modules, target, __pycache__, dan symlink tidak diperiksa.';
     case 'agent':
       return `${w.changed_count} berkas berubah oleh pekerjaan agen.`;
     case 'external':

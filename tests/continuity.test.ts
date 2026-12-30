@@ -33,7 +33,9 @@ test('nothing is offered that the server did not offer', () => {
 test('an unknown workspace state is never called unchanged', () => {
   const line = (status: string, count = 0) =>
     workspaceLine({ status, changed_count: count, changes: [], needs_review: status === 'external' });
-  assert.match(line('unchanged'), /Tidak berubah/);
+  // Never a claim about the whole workspace: parts of it are not looked at.
+  assert.match(line('unchanged'), /berkas yang diperiksa/);
+  assert.match(line('unchanged'), /node_modules.*tidak diperiksa/);
   assert.match(line('external', 2), /2 berkas berubah di luar/);
   assert.match(line('undetermined'), /Tidak bisa dipastikan/);
   assert.match(line('unavailable'), /tidak tersedia/);
