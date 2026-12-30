@@ -35,7 +35,10 @@ import {
   WorkspaceTab,
 } from '../types/agentHq';
 import { NeedsYouButton } from './NeedsYouButton';
-import { AttentionCenterPopover } from './AttentionCenterPopover';
+import { AttentionCenterPopover, type AttentionAction } from './AttentionCenterPopover';
+import type { ReactNode } from 'react';
+import type { ServerCounts } from '../lib/api';
+import type { WorkspaceState } from '../lib/workspaceStream';
 import { ApprovalsDropdown } from './ApprovalsDropdown';
 import { PrecisionCorners, WorkspaceModeSwitcher } from './ui/IndustrialPrimitives';
 import { ManagementMenu } from './ManagementMenu';
@@ -76,6 +79,15 @@ interface UnifiedHUDProps {
   onCloseAttention: () => void;
   onSelectAttentionRequest: (req: AttentionRequest) => void;
   onViewAllRequests: () => void;
+  onAttentionAction?: (requestId: string, action: AttentionAction) => void;
+  attentionBusy?: boolean;
+  attentionFooter?: ReactNode;
+  /** Counted by the server over all sessions; absent = only what is listed is known. */
+  counts?: ServerCounts | null;
+  /** The state stream: anything but `live` means the numbers may be old. */
+  link?: WorkspaceState['link'];
+  /** Tasks and formal reviews are not built yet: show that, not a zero. */
+  workUnavailable?: boolean;
   workItems: WorkItem[];
   onSelectWorkItem: (workItem: WorkItem) => void;
   tasks: TaskItem[];
@@ -150,6 +162,12 @@ export function UnifiedHUD({
   onCloseAttention,
   onSelectAttentionRequest,
   onViewAllRequests,
+  onAttentionAction,
+  attentionBusy,
+  attentionFooter,
+  counts,
+  link,
+  workUnavailable,
   workItems,
   onSelectWorkItem,
   tasks,
@@ -259,7 +277,7 @@ export function UnifiedHUD({
   return (
     <header
       ref={barRef}
-      className="relative z-40 h-14 w-full hq-surface-header hq-brushed-overlay border-b border-hq-gunmetal/70 px-2 sm:px-2.5 min-[1360px]:px-3 flex items-center justify-between gap-1.5 min-[1360px]:gap-1.5 select-none shrink-0 shadow-[0_6px_24px_rgba(3,8,15,0.5)]"
+      className="relative z-40 h-14 w-full hq-surface-header hq-brushed-overlay border-b border-hq-gunmetal/70 px-2 sm:px-2.5 min-[1800px]:px-3 flex items-center justify-between gap-1.5 min-[1800px]:gap-1.5 select-none shrink-0 shadow-[0_6px_24px_rgba(3,8,15,0.5)]"
     >
       {/* Subtle bottom metallic hairline */}
       <span
@@ -268,7 +286,7 @@ export function UnifiedHUD({
       />
 
       {/* LEFT: Group A (Identity) + Group B (Workspace Switcher) + Group C (Management Menu) */}
-      <div className="flex items-center gap-1.5 min-[1360px]:gap-2.5 shrink-0">
+      <div className="flex items-center gap-1.5 min-[1800px]:gap-2.5 shrink-0">
         {/* Group A — Application Identity */}
         <button
           type="button"
@@ -279,7 +297,7 @@ export function UnifiedHUD({
           }}
           aria-label="Agent HQ — Return to Command Center Office"
           title="AGENT HQ — Industrial Intelligence"
-          className="flex items-center gap-1.5 min-[1360px]:gap-2 pr-1.5 min-[1360px]:pr-2.5 border-r border-hq-gunmetal/55 shrink-0 group rounded-sm cursor-pointer active:scale-[0.99] transition-transform duration-150"
+          className="flex items-center gap-1.5 min-[1800px]:gap-2 pr-1.5 min-[1800px]:pr-2.5 border-r border-hq-gunmetal/55 shrink-0 group rounded-sm cursor-pointer active:scale-[0.99] transition-transform duration-150"
         >
           <div className="w-7 h-7 rounded-md bg-gradient-to-b from-hq-elevated to-hq-canvas border border-hq-gunmetal flex items-center justify-center shadow-[inset_0_1px_0_rgba(213,223,229,0.14)] group-hover:border-hq-gold-warm transition-colors duration-150 shrink-0">
             <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" aria-hidden="true">
@@ -331,7 +349,7 @@ export function UnifiedHUD({
             title={`Management & navigation menu (Current: ${
               topSection === 'organization' ? 'Organization' : 'Command Center'
             })`}
-            className={`${level3ButtonBase} px-2 min-[1360px]:px-2.5 ${
+            className={`${level3ButtonBase} px-2 min-[1800px]:px-2.5 ${
               openDropdown === 'menu' || topSection === 'organization' ? level3Open : level3Idle
             }`}
           >
@@ -371,7 +389,7 @@ export function UnifiedHUD({
       </div>
 
       {/* RIGHT: Group D (Observed LIVE Status) + Group E (Operational HUD) + Group F (View & Account) */}
-      <div className="flex items-center gap-1 min-[1360px]:gap-2 shrink-0">
+      <div className="flex items-center gap-1 min-[1800px]:gap-2 shrink-0">
         {/* Group D — Status indicators with distinct meanings (AHQ-E02.1-R1 FIX-03):
             - BACKEND: Control Plane + database health (never an agent/session claim)
             - LIVE: shown ONLY while at least one native session is actually connected */}
@@ -379,13 +397,46 @@ export function UnifiedHUD({
           role="status"
           aria-label={BACKEND_STATUS_META[backendStatus].aria}
           title={BACKEND_STATUS_META[backendStatus].title}
-          className={`flex items-center gap-1 min-[1360px]:gap-1.5 px-1.5 min-[1360px]:px-2.5 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 ${BACKEND_STATUS_META[backendStatus].classes}`}
+          className={`flex items-center gap-1 min-[1800px]:gap-1.5 px-1.5 min-[1800px]:px-2.5 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 ${BACKEND_STATUS_META[backendStatus].classes}`}
         >
           <span className={`w-1.5 h-1.5 rounded-full ${BACKEND_STATUS_META[backendStatus].dot}`} />
-          <span className="hidden min-[1160px]:inline">{BACKEND_STATUS_META[backendStatus].label}</span>
+          {/* A healthy backend is the dot alone where room is short; trouble is always named. */}
+          <span className={backendStatus === 'ok' ? 'hidden min-[1800px]:inline' : 'hidden min-[1160px]:inline'}>
+            {BACKEND_STATUS_META[backendStatus].label}
+          </span>
         </div>
 
-        {activeSessionsCount > 0 && (
+        {link && link !== 'live' && (
+          <div
+            role="status"
+            title="Aliran keadaan terputus: angka dan status yang tampil mungkin sudah lama."
+            className="flex items-center gap-1.5 px-2 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 bg-[#1B160C] border-hq-gold-warm/60 text-hq-gold-primary"
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-hq-gold-primary" />
+            <span>{link === 'connecting' ? 'MENYAMBUNG' : 'DATA LAMA'}</span>
+          </div>
+        )}
+
+        {counts && (
+          <div
+            role="status"
+            aria-label={`${counts.working} bekerja, ${counts.queued} mengantre, ${counts.disturbed} gangguan`}
+            title="Dihitung server dari semua sesi Anda."
+            className="hidden min-[1280px]:grid min-[1800px]:flex grid-flow-col grid-rows-2 content-center items-center gap-x-1.5 min-[1800px]:gap-x-2 px-2 min-[1800px]:px-2.5 h-9 rounded-lg border border-hq-gunmetal/65 bg-hq-canvas/90 text-[9.5px] min-[1800px]:text-[11px] leading-[1.2] font-mono font-semibold text-hq-platinum tabular-nums whitespace-nowrap shrink-0"
+          >
+            <span>{counts.working} kerja</span>
+            <span className="text-hq-muted">{counts.queued} antre</span>
+            {counts.disturbed > 0 && (
+              <span className="row-span-2 text-red-300">
+                {counts.disturbed}
+                <span className="hidden min-[1800px]:inline"> gangguan</span>
+                <span className="min-[1800px]:hidden"> !</span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {(counts ? link === 'live' && counts.working > 0 : activeSessionsCount > 0) && (
           <button
             type="button"
             onClick={() => {
@@ -394,7 +445,7 @@ export function UnifiedHUD({
             }}
             title="Observed live workspace runtime stream — active"
             aria-label="Live runtime stream active — focus Waiting Area"
-            className="flex items-center gap-1 min-[1360px]:gap-1.5 px-1.5 min-[1360px]:px-2.5 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-[#0B1E19] border-hq-green/35 text-hq-green hover:border-hq-green/65"
+            className="flex items-center gap-1 min-[1800px]:gap-1.5 px-1.5 min-[1800px]:px-2.5 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-[#0B1E19] border-hq-green/35 text-hq-green hover:border-hq-green/65"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-hq-green" />
             <span>LIVE</span>
@@ -402,7 +453,7 @@ export function UnifiedHUD({
         )}
 
         {/* Group E — Operational HUD */}
-        <div className="flex items-center gap-1 min-[1360px]:gap-1.5">
+        <div className="flex items-center gap-1 min-[1800px]:gap-1.5">
           {/* Level 1 Priority: Needs You */}
           <div className="relative">
             <NeedsYouButton
@@ -421,28 +472,31 @@ export function UnifiedHUD({
                 onSelectRequest={onSelectAttentionRequest}
                 onClose={onCloseAttention}
                 onViewAllRequests={onViewAllRequests}
+                onAction={onAttentionAction}
+                busy={attentionBusy}
+                footer={attentionFooter}
               />
             )}
           </div>
 
-          {/* Claude Code Runtime Sessions */}
+          {/* Runtime Sessions */}
           <div className="relative hidden md:block">
             <button
               type="button"
               onClick={() => toggleMenu('sessions')}
               aria-expanded={openDropdown === 'sessions'}
-              aria-label={`Claude Code sessions (${activeSessionsCount} connected)`}
-              title={`Active Claude Code runtime sessions: ${activeSessionsCount} connected (${sessions.length} total discovered)`}
-              className={`${level3ButtonBase} px-2 min-[1360px]:px-2.5 ${
+              aria-label={`Sesi runtime (${counts?.total ?? activeSessionsCount})`}
+              title={`Sesi runtime yang tercatat: ${counts?.total ?? sessions.length}`}
+              className={`${level3ButtonBase} px-2 min-[1800px]:px-2.5 ${
                 openDropdown === 'sessions' ? level3Open : level3Idle
               }`}
             >
               <Terminal className="w-4 h-4 text-hq-muted shrink-0" />
               <span className="hidden min-[1160px]:inline">Sessions</span>
               <span className="font-mono text-[12px] font-semibold text-hq-platinum tabular-nums">
-                {activeSessionsCount}
+                {counts?.total ?? activeSessionsCount}
               </span>
-              <ChevronDown className="w-3 h-3 text-hq-muted hidden min-[1380px]:inline" />
+              <ChevronDown className="w-3 h-3 text-hq-muted hidden min-[1800px]:inline" />
             </button>
 
             {openDropdown === 'sessions' && (
@@ -451,10 +505,12 @@ export function UnifiedHUD({
                 <div className="px-3.5 py-2 border-b border-hq-gunmetal/45 flex items-center justify-between">
                   <div>
                     <div className="font-display text-[12px] font-bold text-hq-platinum">
-                      Claude Code Sessions
+                      Sesi Runtime
                     </div>
                     <div className="text-[10.5px] font-mono text-hq-muted">
-                      {activeSessionsCount} active · {sessions.length} discovered
+                      {counts
+                        ? `${counts.working} bekerja · ${counts.queued} antre · ${counts.total} total`
+                        : `${activeSessionsCount} active · ${sessions.length} discovered`}
                     </div>
                   </div>
                   <button
@@ -524,16 +580,16 @@ export function UnifiedHUD({
               type="button"
               onClick={() => toggleMenu('tasks')}
               aria-expanded={openDropdown === 'tasks'}
-              aria-label={`Tasks (${tasks.length} active engineering tasks)`}
-              title={`Active engineering tasks tracked across rooms (${tasks.length})`}
-              className={`${level3ButtonBase} px-2 min-[1360px]:px-2 ${
+              aria-label={workUnavailable ? 'Tasks (belum tersedia)' : `Tasks (${tasks.length} active engineering tasks)`}
+              title={workUnavailable ? 'Daftar tugas belum dibuat di Agent HQ.' : `Active engineering tasks tracked across rooms (${tasks.length})`}
+              className={`${level3ButtonBase} px-2 min-[1800px]:px-2 ${
                 openDropdown === 'tasks' ? level3Open : level3Idle
               }`}
             >
               <ListTodo className="w-4 h-4 text-hq-muted shrink-0" />
-              <span className="hidden min-[1160px]:inline">Tasks</span>
+              <span className={workUnavailable ? 'hidden min-[1440px]:inline' : 'hidden min-[1160px]:inline'}>Tasks</span>
               <span className="font-mono text-[12px] font-semibold text-hq-cyan tabular-nums">
-                {tasks.length}
+                {workUnavailable ? '—' : tasks.length}
               </span>
             </button>
 
@@ -542,11 +598,14 @@ export function UnifiedHUD({
                 <PrecisionCorners colorClass="border-hq-gold-warm/70" sizeClass="w-2.5 h-2.5" />
                 <div className="flex items-center justify-between mb-2">
                   <span className="font-display text-[12px] font-bold text-hq-platinum">
-                    Active Tasks ({tasks.length})
+                    Active Tasks ({workUnavailable ? '—' : tasks.length})
                   </span>
                   <span className="text-[10.5px] font-mono text-hq-muted">Workspace scope</span>
                 </div>
                 <div className="space-y-2">
+                  {workUnavailable && (
+                    <p className="text-[11.5px] text-hq-muted">Belum tersedia: daftar tugas belum dibuat di Agent HQ.</p>
+                  )}
                   {tasks.map((t) => (
                     <button
                       key={t.id}
@@ -582,14 +641,15 @@ export function UnifiedHUD({
               onToggle={() => toggleMenu('approvals')}
               onClose={() => setOpenDropdown(null)}
               onSelectWorkItem={onSelectWorkItem}
+              unavailable={workUnavailable}
             />
           </div>
         </div>
 
-        <span aria-hidden="true" className="hidden min-[1360px]:block w-[1px] h-5 bg-hq-gunmetal/55 mx-0.5" />
+        <span aria-hidden="true" className="hidden min-[1800px]:block w-[1px] h-5 bg-hq-gunmetal/55 mx-0.5" />
 
         {/* Group F — Contextual Utilities: View Layout + Account */}
-        <div className="flex items-center gap-1 min-[1360px]:gap-1.5">
+        <div className="flex items-center gap-1 min-[1800px]:gap-1.5">
           {/* Contextual View / Layout Control */}
           <div className="relative">
             <button
@@ -598,12 +658,12 @@ export function UnifiedHUD({
               aria-expanded={openDropdown === 'view'}
               aria-label={`View layout options (${getViewSummary()})`}
               title={`Workspace layout controls (${getViewSummary()})`}
-              className={`${level3ButtonBase} px-2 min-[1360px]:px-1.5 ${
+              className={`${level3ButtonBase} px-2 min-[1800px]:px-1.5 ${
                 openDropdown === 'view' ? level3Open : level3Idle
               }`}
             >
               <SlidersHorizontal className="w-4 h-4 text-hq-gold-warm shrink-0" />
-              <span className="font-display hidden min-[1160px]:inline">View</span>
+              <span className="font-display hidden min-[1440px]:inline">View</span>
               <span className="hidden 2xl:inline text-[11px] font-mono text-hq-muted">
                 · {getViewSummary()}
               </span>
@@ -883,7 +943,7 @@ export function UnifiedHUD({
               aria-expanded={openDropdown === 'account'}
               aria-label={`Account menu (${account.personName})`}
               title={`${account.personName} (${account.role})`}
-              className={`${level3ButtonBase} px-2 min-[1360px]:px-2.5 ${
+              className={`${level3ButtonBase} px-2 min-[1800px]:px-2.5 ${
                 openDropdown === 'account' ? level3Open : level3Idle
               }`}
             >
@@ -1003,10 +1063,10 @@ export function UnifiedHUD({
                 >
                   <span className="flex items-center gap-2">
                     <Terminal className="w-4 h-4 text-hq-muted" />
-                    <span>Claude Code Sessions</span>
+                    <span>Sesi Runtime</span>
                   </span>
                   <span className="font-mono text-[11px] text-hq-platinum tabular-nums">
-                    {activeSessionsCount}
+                    {counts?.total ?? activeSessionsCount}
                   </span>
                 </button>
                 <button
@@ -1041,7 +1101,7 @@ export function UnifiedHUD({
                 >
                   <span className="flex items-center gap-2">
                     <ListTodo className="w-4 h-4 text-hq-cyan" />
-                    <span>Active Tasks</span>
+                    <span>Active Tasks{workUnavailable ? ' (belum tersedia)' : ''}</span>
                   </span>
                   <span className="font-mono text-[11px] text-hq-cyan tabular-nums">
                     {tasks.length}

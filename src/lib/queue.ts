@@ -36,7 +36,12 @@ export function workLabel(session: ServerSession): string {
   if (session.status === 'unknown' || session.status === 'cancel_unverified') return 'Unknown';
   if (session.status === 'starting' || session.status === 'running') {
     if (STOPPING.includes(session.lifecycle?.runtime_state ?? '')) return 'Stopping';
-    if ((session.pending_permissions ?? []).length > 0) return 'Needs attention';
+    if (
+      (session.pending_permissions ?? []).length > 0 ||
+      session.attention?.some((i) => i.kind === 'permission')
+    ) {
+      return 'Needs attention';
+    }
     return session.status === 'starting' ? 'Starting' : 'Running';
   }
   return session.status;

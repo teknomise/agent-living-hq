@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Shield, X, ChevronRight, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { AttentionRequest } from '../types/agentHq';
 import {
@@ -15,63 +15,127 @@ interface AttentionCenterPopoverProps {
   onSelectRequest: (req: AttentionRequest) => void;
   onClose: () => void;
   onViewAllRequests: () => void;
+  onAction?: (requestId: string, action: AttentionAction) => void;
+  busy?: boolean;
+  /** Below the list: notification settings. */
+  footer?: ReactNode;
+}
+
+export type AttentionAction = 'approve_once' | 'reject' | 'acknowledge' | 'dismiss' | 'retry_now';
+
+const ACTION_LABEL: Record<Exclude<AttentionAction, 'acknowledge'>, string> = {
+  approve_once: 'Izinkan sekali',
+  reject: 'Tolak',
+  retry_now: 'Coba lagi',
+  dismiss: 'Tandai sudah ditangani',
+};
+
+function validity(request: AttentionRequest): string {
+  if (request.status === 'unknown') return 'Belum bisa dipastikan masih berlaku';
+  return request.acknowledged ? 'Sudah dilihat, belum dijawab' : 'Menunggu Anda';
 }
 
 function AttentionRequestItem({
   request,
   isSelected,
   onSelect,
+  onAction,
+  busy,
 }: {
   request: AttentionRequest;
   isSelected: boolean;
   onSelect: () => void;
+  onAction?: (requestId: string, action: AttentionAction) => void;
+  busy?: boolean;
 }) {
   const typeMeta = getRequestTypeMeta(request.type);
+  const offered =
+    request.status === 'pending'
+      ? (Object.keys(ACTION_LABEL) as (keyof typeof ACTION_LABEL)[]).filter((a) =>
+          request.actions?.includes(a),
+        )
+      : [];
+  const button =
+    'rounded-md border border-hq-gunmetal/70 px-2 py-1 text-[11.5px] font-medium text-hq-platinum hover:bg-hq-steel disabled:opacity-50 cursor-pointer';
 
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={`w-full text-left p-2.5 rounded-lg border transition-all duration-150 flex items-center justify-between gap-2.5 cursor-pointer ${
+    <div
+      role="group"
+      aria-label={`${request.title} · ${request.agentLabel} · ${request.shortTag}`}
+      data-attention-id={request.id}
+      className={`rounded-lg border transition-all duration-150 ${
         isSelected
           ? 'bg-gradient-to-b from-[#2A2213] to-[#1A150B] border-hq-gold-warm shadow-[inset_0_1px_0_rgba(255,200,61,0.16)]'
-          : 'bg-[#0F1E2D] border-hq-gunmetal/55 hover:bg-[#16293B] hover:border-hq-muted/70'
+          : 'bg-[#0F1E2D] border-hq-gunmetal/55 hover:border-hq-muted/70'
       }`}
     >
-      <div className="flex items-start gap-2.5 min-w-0">
-        <div
-          className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${
-            isSelected
-              ? 'bg-[#2E2514] border-hq-gold-warm'
-              : 'bg-[#122232] border-hq-gunmetal/70'
-          }`}
-        >
-          {typeMeta.icon}
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-label={`Buka sesi ${request.shortTag}: ${request.title}`}
+        className="w-full text-left p-2.5 flex items-center justify-between gap-2.5 cursor-pointer"
+      >
+        <div className="flex items-start gap-2.5 min-w-0">
+          <div
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${
+              isSelected ? 'bg-[#2E2514] border-hq-gold-warm' : 'bg-[#122232] border-hq-gunmetal/70'
+            }`}
+          >
+            {typeMeta.icon}
+          </div>
+
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[12.5px] font-semibold text-hq-platinum truncate">
+                {request.agentLabel}
+              </span>
+              <span className="text-[10.5px] font-mono text-hq-muted shrink-0">{request.shortTag}</span>
+            </div>
+            <p className="text-[11.5px] text-hq-platinum/85 break-words line-clamp-2">
+              {request.description}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-hq-muted">
+              <ExplicitImpactBadge impact={request.impact} />
+              <span className="text-hq-platinum/90 font-medium">{typeMeta.label}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">{request.timestamp}</span>
+              <span aria-hidden="true">·</span>
+              <span>{validity(request)}</span>
+            </div>
+          </div>
         </div>
 
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[12.5px] font-semibold text-hq-platinum truncate">
-              {request.agentLabel}
-            </span>
-          </div>
-          <p className="text-[11.5px] text-hq-platinum/85 truncate">{request.description}</p>
-          <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-hq-muted">
-            <ExplicitImpactBadge impact={request.impact} />
-            <span className="text-hq-platinum/90 font-medium">{typeMeta.label}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono">{request.timestamp}</span>
-          </div>
-        </div>
-      </div>
+        <ChevronRight
+          className={`w-4 h-4 shrink-0 ${isSelected ? 'text-hq-gold-primary' : 'text-hq-muted'}`}
+        />
+      </button>
 
-      <div className="flex flex-col items-end gap-1 shrink-0">
-        <ChevronRight className={`w-4 h-4 ${isSelected ? 'text-hq-gold-primary' : 'text-hq-muted'}`} />
-        <span className="text-[9.5px] font-mono text-hq-muted uppercase tracking-wide">
-          {request.status.replace('_', ' ')}
-        </span>
-      </div>
-    </button>
+      {onAction && (offered.length > 0 || !request.acknowledged) && (
+        <div className="flex flex-wrap gap-1.5 px-2.5 pb-2.5">
+          {offered.map((action) => (
+            <button
+              key={action}
+              type="button"
+              disabled={busy}
+              className={button}
+              onClick={() => onAction(request.id, action)}
+            >
+              {ACTION_LABEL[action]}
+            </button>
+          ))}
+          {!request.acknowledged && request.status === 'pending' && (
+            <button
+              type="button"
+              disabled={busy}
+              className={button}
+              onClick={() => onAction(request.id, 'acknowledge')}
+            >
+              Sudah saya lihat
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -79,7 +143,11 @@ function AttentionRequestList({
   items,
   selectedRequestId,
   onSelectRequest,
+  onAction,
+  busy,
 }: {
+  onAction?: (requestId: string, action: AttentionAction) => void;
+  busy?: boolean;
   items: AttentionRequest[];
   selectedRequestId: string | null;
   onSelectRequest: (req: AttentionRequest) => void;
@@ -104,6 +172,8 @@ function AttentionRequestList({
           request={req}
           isSelected={selectedRequestId === req.id}
           onSelect={() => onSelectRequest(req)}
+          onAction={onAction}
+          busy={busy}
         />
       ))}
     </div>
@@ -164,6 +234,9 @@ export function AttentionCenterPopover({
   onSelectRequest,
   onClose,
   onViewAllRequests,
+  onAction,
+  busy,
+  footer,
 }: AttentionCenterPopoverProps) {
   const [tab, setTab] = useState<'requests' | 'history'>('requests');
 
@@ -256,6 +329,8 @@ export function AttentionCenterPopover({
               items={unresolved}
               selectedRequestId={selectedRequestId}
               onSelectRequest={onSelectRequest}
+              onAction={onAction}
+              busy={busy}
             />
           ) : (
             <AttentionHistory items={history} onSelectRequest={onSelectRequest} />
@@ -273,6 +348,7 @@ export function AttentionCenterPopover({
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
+        {footer}
       </div>
     </div>
   );

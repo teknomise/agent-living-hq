@@ -895,7 +895,7 @@ async fn shapes_from(version: i64) {
     let versions: Vec<i64> = r.take(0).unwrap();
     assert_eq!(
         versions,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
         "{ctx}"
     );
 }

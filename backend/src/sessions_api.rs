@@ -16,6 +16,7 @@
 //! * follow-up = a new Executor spawn carrying the verified native id (`--session`); recovery
 //!   only ever QUERIES the Executor, it never re-dispatches.
 
+use super::app_stream::{self, Which};
 use super::attention_api;
 use super::commands_api::{
     command_problem, command_view, detached, joined, send_once, settle, settle_by_effect, Sent,
@@ -47,12 +48,13 @@ use agent_hq_backend::session_store::{
     OpenOutcome, RegisterOutcome, Reporter, Reservation, SessionRows,
 };
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     Json,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -325,7 +327,7 @@ fn attempt_view(a: &AttemptOut) -> Value {
     })
 }
 
-fn session_summary(s: &AgentSessionOut) -> Value {
+pub(super) fn session_summary(s: &AgentSessionOut) -> Value {
     json!({
         "id": s.sid,
         "workspace_id": s.workspace_id,
@@ -768,6 +770,7 @@ pub(super) async fn reconcile_attempt(
     }
     attention_api::settle(state, sid).await;
     continuity_api::observe(state, sid).await;
+    app_stream::changed();
     outcome
 }
 
@@ -1840,7 +1843,7 @@ fn age_of(measured_ms: Option<u64>) -> &'static str {
 const STALE_AFTER_MS: u64 = 20_000;
 
 /// What one attempt was given and what it uses. Two different things.
-fn attempt_resources(a: &AttemptOut) -> Value {
+pub(super) fn attempt_resources(a: &AttemptOut) -> Value {
     let recorded = !a.res_policy_rev.is_empty();
     let report: Value = serde_json::from_str(&a.report_json).unwrap_or(Value::Null);
     let live = usage_of(&a.executor_session_id);
@@ -2088,7 +2091,7 @@ fn place_in_line(rows: &SessionRows, attempt_id: &str) -> (Value, Value) {
 }
 
 /// The runtime of the attempt the session speaks for, as far as it is known (`liveness`).
-fn lifecycle_of(
+pub(super) fn lifecycle_of(
     state: &AppState,
     s: &AgentSessionOut,
     attempts: &[AttemptOut],
@@ -2527,43 +2530,44 @@ async fn post_message_now(
     }
 }
 
-pub async fn list_sessions(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
+/// The summaries of the caller's sessions, without transcripts. `limit` and `before` (the `next` of
+/// the page before) cut the list; `counts` are always over all sessions.
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult {
     let principal = match authenticate(&state, &headers, false).await {
         Ok(p) => p,
         Err(e) => return e,
     };
-    let journal = match journal_of(&state) {
-        Ok(j) => j.clone(),
-        Err(e) => return e,
+    let bad = || err(StatusCode::BAD_REQUEST, "INVALID_PAGE", "no such page");
+    let before = match query.get("before") {
+        None => None,
+        Some(cursor) => match cursor
+            .split_once(':')
+            .and_then(|(ms, sid)| Some((ms.parse().ok()?, sid.to_string())))
+        {
+            Some(parsed) => Some(parsed),
+            None => return bad(),
+        },
     };
-    let sessions = match journal.list_agent_sessions(&principal).await {
-        Ok(s) => s,
-        Err(m) => return journal_failure(m),
+    let which = match query.get("limit").map(|l| l.parse::<usize>()) {
+        None if before.is_none() => Which::All,
+        None => Which::Page {
+            limit: app_stream::WINDOW,
+            before,
+        },
+        Some(Ok(limit)) if (1..=500).contains(&limit) => Which::Page { limit, before },
+        Some(_) => return bad(),
     };
-    let waiting = match journal.waiting().await {
-        Ok(w) => w,
-        Err(m) => return journal_failure(m),
-    };
-    let mut items = Vec::new();
-    for s in &sessions {
-        let mut v = session_summary(s);
-        // One session has at most one instruction that waits.
-        let place = waiting.iter().position(|e| e.hq_session_id == s.sid);
-        v["queue"] = place.map_or(Value::Null, |i| {
-            queue_api::queue_view(&waiting[i], Some(i + 1))
-        });
-        let attempts = match journal.list_attempts(&s.sid).await {
-            Ok(a) => a,
-            Err(m) => return journal_failure(m),
-        };
-        v["attempt_count"] = json!(attempts.len());
-        v["latest_phase"] = attempts
-            .last()
-            .map(|a| json!(a.phase))
-            .unwrap_or(Value::Null);
-        items.push(v);
+    match app_stream::project(&state, &principal, which).await {
+        Ok(p) => (
+            StatusCode::OK,
+            Json(json!({"sessions": p.sessions, "next": p.next, "counts": p.counts})),
+        ),
+        Err(e) => e,
     }
-    (StatusCode::OK, Json(json!({"sessions": items})))
 }
 
 pub async fn get_session(

@@ -173,6 +173,8 @@ pub(super) async fn observed(state: &AppState, sid: &str, attempt: &AttemptOut, 
         if let Err(e) = j.open_attention(&new, &[store::EXPIRED]).await {
             return warn(sid, e);
         }
+        // Shown at once, not after the rest of this look.
+        super::app_stream::changed();
         if let Ok(Some(known)) = j.attention_by_key(&key).await {
             if let Err(e) = j.verify_attention(&known.attention_id, true).await {
                 warn(sid, e);
@@ -610,27 +612,28 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
         Ok(j) => j,
         Err(e) => return e,
     };
-    let all = match j.attention_of(&principal).await {
-        Ok(all) => all,
-        Err(e) => return registry_failure(&e.into()),
-    };
+    match j.attention_of(&principal).await {
+        Ok(all) => (StatusCode::OK, Json(listing(&all))),
+        Err(e) => registry_failure(&e.into()),
+    }
+}
+
+/// The list as the browser gets it, asked for or pushed.
+pub(super) fn listing(all: &[Attention]) -> Value {
     let (active, mut over): (Vec<_>, Vec<_>) = all.iter().partition(|i| store::is_active(&i.state));
     over.sort_by_key(|i| std::cmp::Reverse(i.resolved_ms));
     over.truncate(HISTORY);
     let count = |s: &str| active.iter().filter(|i| i.state == s).count();
     let items: Vec<Value> = active.iter().chain(&over).map(|i| view(i)).collect();
-    (
-        StatusCode::OK,
-        Json(json!({
-            "items": items,
-            "counts": {
-                "active": active.len(),
-                "open": count(store::OPEN),
-                "acknowledged": count(store::ACKNOWLEDGED),
-                "unverified": count(store::UNVERIFIED),
-            },
-        })),
-    )
+    json!({
+        "items": items,
+        "counts": {
+            "active": active.len(),
+            "open": count(store::OPEN),
+            "acknowledged": count(store::ACKNOWLEDGED),
+            "unverified": count(store::UNVERIFIED),
+        },
+    })
 }
 
 /// The item, if it is the caller's.

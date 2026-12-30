@@ -58,7 +58,7 @@ async fn a_revoked_account_stays_revoked_after_a_restart() {
 /// The password of a revoked account opens nothing, and what it had queued is not sent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_login_and_queued_work_do_not_bring_the_right_back() {
-    let mut lab = lab().await;
+    let mut lab = lab_with_owners("mallory").await;
     lab.create(HOLD, "req-rev-0001").await;
     lab.try_create(&lab.wid, ONE, "req-rev-0002").await;
     let (s, v) = revoke(&lab.h, &lab.cookie, "owner").await;
@@ -90,4 +90,135 @@ async fn a_revocation_that_cannot_be_stored_says_so() {
     let (s, v) = revoke(&lab.h, &lab.cookie, "mallory").await;
     assert!(s >= 500, "{s} {v}");
     assert_eq!(get(&lab.h, &mallory, "/sessions").await.0, 403);
+}
+
+/// Owners besides the initial one, each with a token to log in with.
+async fn lab_with_owners(owners: &str) -> Lab {
+    let mut lab = lab().await;
+    lab.h
+        .server_env
+        .push(("AHQ_TOKENS", "mallory:static-token-of-mallory".into()));
+    lab.h
+        .server_env
+        .push(("AHQ_OWNER_PRINCIPALS", owners.to_string()));
+    lab.h.restart_server_sigkill().await;
+    lab.cookie = lab.h.login().await;
+    lab
+}
+
+/// T23: nobody would be left to decide anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_last_owner_cannot_be_revoked() {
+    // `ghost` is named as an owner but has no way to log in, so it is nobody.
+    let mut lab = lab_with_owners("ghost").await;
+    let (s, v) = revoke(&lab.h, &lab.cookie, "owner").await;
+    assert_eq!((s, code(&v)), (409, "LAST_OWNER"), "{v}");
+    assert_eq!(get(&lab.h, &lab.cookie, "/sessions").await.0, 200);
+    lab.h.restart_server_sigkill().await;
+    let owner = lab.h.login().await;
+    assert_eq!(get(&lab.h, &owner, "/sessions").await.0, 200);
+    let (_, v) = get(&lab.h, &owner, "/admin/revocations").await;
+    assert_eq!(v["revocations"], json!([]), "{v}");
+    // Who is no owner can still leave.
+    let eve = r2c_other_login(&lab.h, "eve").await;
+    assert_eq!(revoke(&lab.h, &eve, "eve").await.0, 200);
+}
+
+/// T24: two owners cannot take each other, or themselves, away at the same moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_owners_cannot_leave_nobody() {
+    for crosswise in [true, false] {
+        let mut lab = lab_with_owners("mallory").await;
+        let mallory = r2c_other_login(&lab.h, "mallory").await;
+        let (of_owner, of_mallory) = if crosswise {
+            ("mallory", "owner")
+        } else {
+            ("owner", "mallory")
+        };
+        let (a, b) = tokio::join!(
+            revoke(&lab.h, &lab.cookie, of_owner),
+            revoke(&lab.h, &mallory, of_mallory)
+        );
+        let made = [&a, &b].iter().filter(|r| r.0 == 200).count();
+        assert_eq!(made, 1, "crosswise={crosswise} {a:?} {b:?}");
+        lab.h.restart_server_sigkill().await;
+        let bearer = [(
+            "authorization".to_string(),
+            "Bearer static-token-of-mallory".to_string(),
+        )];
+        let (m, _, _) = raw(lab.h.port, "GET", "/me", None, &bearer).await.unwrap();
+        let body = json!({"principal": "owner", "password": OWNER_PASSWORD});
+        let (o, _, _) = raw(lab.h.port, "POST", "/auth/login", Some(&body), &[])
+            .await
+            .unwrap();
+        assert!(
+            (m == 200) != (o == 200),
+            "crosswise={crosswise}: mallory {m}, owner {o}"
+        );
+    }
+}
+
+/// An owner whose only token is past its time cannot log in, so does not count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_expired_token_is_no_way_to_log_in() {
+    let mut lab = lab().await;
+    lab.h
+        .server_env
+        .push(("AHQ_TOKENS", "mallory:static-token-of-mallory:1000".into()));
+    lab.h
+        .server_env
+        .push(("AHQ_OWNER_PRINCIPALS", "mallory".to_string()));
+    lab.h.restart_server_sigkill().await;
+    lab.cookie = lab.h.login().await;
+    let (s, v) = revoke(&lab.h, &lab.cookie, "owner").await;
+    assert_eq!((s, code(&v)), (409, "LAST_OWNER"), "{v}");
+}
+
+/// A decision that is stored but that this process has not acted on (the answer was lost, or the
+/// Control Plane was interrupted between the two) is enforced all the same, by the server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stored_revocation_is_enforced_without_being_told() {
+    let lab = lab_with_owners("mallory").await;
+    let ask = |port| async move {
+        let headers = [(
+            "authorization".to_string(),
+            "Bearer static-token-of-mallory".to_string(),
+        )];
+        raw(port, "GET", "/sessions", None, &headers)
+            .await
+            .expect("http")
+            .0
+    };
+    assert_eq!(ask(lab.h.port).await, 200);
+    r2b_sql(
+        &lab.h,
+        "CREATE revocation SET principal='mallory', revoked_by='owner', revoked_ms=1;",
+    )
+    .await;
+    assert_eq!(ask(lab.h.port).await, 403, "the token still works");
+    // The login of the other account was never ended by anyone here: the server finds out itself.
+    r2b_sql(
+        &lab.h,
+        "CREATE revocation SET principal='owner', revoked_by='mallory', revoked_ms=2;",
+    )
+    .await;
+    let (s, _, text) = raw(
+        lab.h.port,
+        "POST",
+        "/auth/login",
+        Some(&json!({"principal": "owner", "password": OWNER_PASSWORD})),
+        &[],
+    )
+    .await
+    .expect("login");
+    assert_eq!(s, 403, "a password still signs in: {text}");
+    let t0 = Instant::now();
+    loop {
+        let (s, _) = get(&lab.h, &lab.cookie, "/sessions").await;
+        if s == 401 || s == 403 {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(20), "still served: {s}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }

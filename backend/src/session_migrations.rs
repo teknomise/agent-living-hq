@@ -95,7 +95,10 @@ impl Journal {
         self.record_version(14).await?;
         // E0406-R2: revoked accounts survive a restart (`revocation`).
         self.migrate_v15().await?;
-        self.record_version(15).await
+        self.record_version(15).await?;
+        // E05: decisions about owners collide with each other (`revocation`).
+        self.migrate_v16().await?;
+        self.record_version(16).await
     }
 
     /// E04.05: what an attempt was given, and the row every admission has to pass. Older attempts

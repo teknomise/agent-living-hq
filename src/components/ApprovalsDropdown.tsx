@@ -7,6 +7,8 @@ import { getPendingWorkReviews, getReviewedWorkItems } from '../lib/attention';
 import { getWorkReviewBlockReason } from '../lib/workspace';
 
 interface ApprovalsDropdownProps {
+  /** Formal reviews are not built yet. */
+  unavailable?: boolean;
   workItems: WorkItem[];
   currentUsername: string;
   isOpen: boolean;
@@ -19,6 +21,7 @@ type ApprovalFilter = 'pending' | 'history' | 'approved' | 'rejected' | 'changes
 
 export function ApprovalsDropdown({
   workItems,
+  unavailable,
   currentUsername,
   isOpen,
   onToggle,
@@ -42,8 +45,8 @@ export function ApprovalsDropdown({
         type="button"
         onClick={onToggle}
         aria-expanded={isOpen}
-        aria-label={`Approvals (${pendingReviews.length} pending formal WorkItem reviews)`}
-        title={`Formal WorkItem engineering reviews (${pendingReviews.length} pending, excludes runtime permission requests)`}
+        aria-label={unavailable ? 'Approvals (belum tersedia)' : `Approvals (${pendingReviews.length} pending formal WorkItem reviews)`}
+        title={unavailable ? 'Persetujuan formal WorkItem belum dibuat di Agent HQ. Izin runtime ada di Needs You.' : `Formal WorkItem engineering reviews (${pendingReviews.length} pending, excludes runtime permission requests)`}
         className={`flex items-center gap-1.5 px-2 min-[1360px]:px-2.5 h-9 rounded-lg text-[12.5px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer border active:scale-[0.98] ${
           isOpen
             ? 'bg-hq-elevated border-hq-muted/75 text-hq-platinum shadow-[inset_0_1px_0_rgba(213,223,229,0.12)]'
@@ -51,13 +54,13 @@ export function ApprovalsDropdown({
         }`}
       >
         <CheckSquare className={`w-4 h-4 shrink-0 ${pendingReviews.length > 0 ? 'text-hq-gold-warm' : 'text-hq-muted'}`} />
-        <span className="hidden min-[1160px]:inline">Approvals</span>
+        <span className={unavailable ? 'hidden min-[1440px]:inline' : 'hidden min-[1160px]:inline'}>Approvals</span>
         <span
           className={`font-mono text-[12px] font-semibold tabular-nums ${
             pendingReviews.length > 0 ? 'text-hq-gold-warm' : 'text-hq-muted'
           }`}
         >
-          {pendingReviews.length}
+          {unavailable ? '—' : pendingReviews.length}
         </span>
       </button>
 
@@ -71,7 +74,9 @@ export function ApprovalsDropdown({
                 WorkItem Approvals
               </div>
               <div className="text-[11px] text-hq-muted">
-                Formal engineering reviews ({pendingReviews.length} pending)
+                {unavailable
+                  ? 'Belum tersedia. Izin runtime ada di Needs You.'
+                  : `Formal engineering reviews (${pendingReviews.length} pending)`}
               </div>
             </div>
             <button

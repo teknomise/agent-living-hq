@@ -186,7 +186,8 @@ impl Journal {
                     self.client
                         .query(
                             "UPDATE attention_item SET state='OPEN', updated_ms=$now, resolved_ms=0, \
-                             resolved_by='', decision='', evidence_json='', reason=$why \
+                             resolved_by='', decision='', evidence_json='', reason=$why, \
+                             acknowledged_ms=0, acknowledged_by='' \
                              WHERE attention_id=$id;",
                         )
                         .bind(("id", known.attention_id))

@@ -170,7 +170,7 @@
   display: none;
 }
 
-@media (min-width: 1024px) and (max-width: 1359px) {
+@media (min-width: 1024px) and (max-width: 1799px) {
   .hud-label-short {
     display: inline;
   }
@@ -180,7 +180,7 @@
   display: none;
 }
 
-@media (min-width: 1360px) {
+@media (min-width: 1800px) {
   .hud-label-full {
     display: inline;
   }

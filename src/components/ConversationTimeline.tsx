@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import {
   Terminal,
   ChevronUp,
@@ -333,6 +333,9 @@ function AgentMessageView({
   );
 }
 
+/** Scroll position by session id, for as long as the page is open. */
+const scrolledTo = new Map<string, number>();
+
 export function ConversationTimeline({
   session,
   currentUsername,
@@ -354,6 +357,13 @@ export function ConversationTimeline({
   });
   const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  // Where each conversation was left, so that another mode shows the same place (E05.02).
+  const filled = session.timeline.length > 0;
+  useLayoutEffect(() => {
+    const container = scrollContainerRef.current;
+    if (container && filled) container.scrollTop = scrolledTo.get(session.id) ?? 0;
+  }, [session.id, filled]);
 
   useEffect(() => {
     if (!highlightedRequestId) return;
@@ -393,6 +403,9 @@ export function ConversationTimeline({
   return (
     <div
       ref={scrollContainerRef}
+      onScroll={(e) => {
+        if (filled) scrolledTo.set(session.id, e.currentTarget.scrollTop);
+      }}
       className={`flex-1 min-h-0 overflow-y-auto ${compact ? 'px-3 py-2.5' : 'px-4 py-3.5'}`}
     >
       <div className={`${wideLayout ? 'max-w-3xl mx-auto' : ''} ${compact ? 'space-y-2.5' : 'space-y-3.5'}`}>

@@ -497,3 +497,36 @@ async fn cancelling_the_first_in_line_keeps_the_same_item() {
     assert_eq!(now["id"], id.as_str(), "{now}");
     assert_eq!(now["state"], "ACKNOWLEDGED", "{now}");
 }
+
+/// A hold that runs out while the queue is being looked at must not let a later instruction pass
+/// the one in front of it. The pause makes that moment certain instead of a matter of host load.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hold_ending_during_a_round_keeps_the_order() {
+    // A longer backoff, so that both instructions are surely queued while it still holds.
+    const HELD: u64 = 8000;
+    let mut lab = quota_lab().await;
+    lab.h
+        .server_env
+        .retain(|(k, _)| *k != "AHQ_QUOTA_BACKOFF_MS");
+    lab.h
+        .server_env
+        .push(("AHQ_QUOTA_BACKOFF_MS", HELD.to_string()));
+    lab.h.server_env.push((
+        "AHQ_TEST_PAUSE_AFTER_PROVIDER_HOLD_MS",
+        (HELD + 1000).to_string(),
+    ));
+    lab.h.restart_server_sigkill().await;
+    lab.cookie = lab.h.login().await;
+    lab.refused("PFAIL:rate-limit", "req-order-0001").await;
+    let (s, v) = lab.try_create(&lab.wid, ONE, "req-order-0002").await;
+    assert!([200, 201, 202].contains(&s), "{s} {v}");
+    let second = v["id"].as_str().unwrap().to_string();
+    let (s, v) = lab.try_create(&lab.wid, ONE, "req-order-0003").await;
+    assert!([200, 201, 202].contains(&s), "{s} {v}");
+    let third = v["id"].as_str().unwrap().to_string();
+    lab.completed(&second).await;
+    lab.completed(&third).await;
+    let started = |v: &Value| v["attempts"][0]["started_ms"].as_i64().unwrap();
+    let (b, c) = (lab.get(&second).await, lab.get(&third).await);
+    assert!(started(&b) < started(&c), "the third passed the second");
+}

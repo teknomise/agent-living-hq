@@ -14,6 +14,7 @@ use agent_hq_backend::journal::Journal;
 use agent_hq_backend::ledger::payload_hash;
 use agent_hq_backend::liveness::{retry_pause_ms, ExecutorSeen, Link};
 use agent_hq_backend::procfs;
+use agent_hq_backend::revocation::Decision;
 use argon2::password_hash::SaltString;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
@@ -42,6 +43,8 @@ use std::time::{Duration, Instant};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
+#[path = "../app_stream.rs"]
+mod app_stream;
 #[path = "../attention_api.rs"]
 mod attention_api;
 #[path = "../commands_api.rs"]
@@ -93,8 +96,11 @@ struct AppState {
     /// The first pause after a provider failure that names no time (E04.10).
     quota_backoff_ms: i64,
     queue_paused: bool,
-    /// May revoke accounts. (There are no roles yet.)
-    operator: String,
+    /// The owners: they may revoke accounts. (There are no roles yet.) The initial owner and
+    /// whoever `AHQ_OWNER_PRINCIPALS` names.
+    admins: Arc<Vec<String>>,
+    /// One decision about an account at a time: what is stored and what is refused stay one.
+    revoking: Arc<tokio::sync::Mutex<()>>,
     drop_spawn_ack: bool,
     subscribers: Arc<AtomicUsize>,
     dropped_total: Arc<AtomicU64>,
@@ -301,7 +307,12 @@ async fn authenticate_request(
             }
         }
     }
-    match authenticate(headers, &state.tokens) {
+    let by_token = authenticate(headers, &state.tokens);
+    // A token is in no session table that a revocation ends: the stored decisions are asked.
+    if by_token.is_ok() {
+        enforce_stored_revocations(state).await;
+    }
+    match by_token {
         Ok(principal) if is_revoked(state, &principal) => Err(revoked_answer()),
         Ok(principal) => Ok((principal, false)),
         Err(err) => Err(err),
@@ -1390,6 +1401,7 @@ async fn login_handler(
             .into_response();
     }
     clear_login_failures(&state, &rate_key);
+    enforce_stored_revocations(&state).await;
     if is_revoked(&state, &req.principal) {
         let (status, body) = revoked_answer();
         return (status, Json(body)).into_response();
@@ -1659,55 +1671,182 @@ async fn agent_profile_handler(
     }
 }
 
-/// Revoke an account: one's own, or as the operator.
+/// The accounts that must not all disappear, as far as they can log in at all. Where no owner is
+/// configured it is the initial one.
+async fn owners_who_can_log_in(state: &AppState) -> Result<Vec<String>, String> {
+    let mut named: Vec<String> = state.admins.to_vec();
+    if named.is_empty() {
+        named.push("owner".into());
+    }
+    named.sort();
+    named.dedup();
+    let mut able = Vec::new();
+    for p in named {
+        let has_password = match &state.journal {
+            Some(journal) => journal.get_user(&p).await?.is_some(),
+            None => false,
+        };
+        // A token past its time is no way in.
+        let has_token = state
+            .tokens
+            .get(&p)
+            .is_some_and(|(_, expiry)| expiry.is_none_or(|at| now_ms() <= at));
+        if has_password || has_token {
+            able.push(p);
+        }
+    }
+    Ok(able)
+}
+
+fn last_owner() -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": "this is the last owner who can log in; nothing was changed",
+            "error_code": "LAST_OWNER",
+        })),
+    )
+}
+
+fn not_stored(
+    principal: &str,
+    caller: &str,
+    why: &str,
+    refused: &str,
+) -> (StatusCode, Json<Value>) {
+    eprintln!("[agent-hq-server] revocation of {principal} by {caller} NOT STORED: {why}");
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "error": format!("{refused}; the decision was not stored, repeat it"),
+            "error_code": "REVOCATION_NOT_STORED",
+        })),
+    )
+}
+
+/// What is stored as revoked is refused, whether or not this process took the decision itself: an
+/// answer can be lost, or the Control Plane stopped between storing and acting. A store that cannot
+/// be read changes nothing that is already refused.
+async fn enforce_stored_revocations(state: &AppState) {
+    let Some(journal) = &state.journal else {
+        return;
+    };
+    let Ok(stored) = journal.revocations().await else {
+        return;
+    };
+    for r in stored {
+        if is_revoked(state, &r.principal) {
+            continue;
+        }
+        refuse_from_now(state, &r.principal);
+        if let Err(e) = journal.revoke_principal(&r.principal, 2).await {
+            eprintln!(
+                "[agent-hq-server] executor grants of {} not revoked: {e}",
+                r.principal
+            );
+        }
+    }
+}
+
+/// Refuse the account in this process and end what was granted to it here.
+fn refuse_from_now(state: &AppState, principal: &str) -> usize {
+    state
+        .revoked
+        .lock()
+        .expect("revoked mutex poisoned")
+        .insert(principal.to_string());
+    let mut bumped = 0;
+    let mut revisions = state.revisions.lock().expect("revisions mutex poisoned");
+    let owners = state.owners.lock().expect("owners mutex poisoned");
+    for (session_id, owner) in owners.iter() {
+        if *owner == principal {
+            *revisions.entry(session_id.clone()).or_insert(1) += 1;
+            bumped += 1;
+        }
+    }
+    bumped
+}
+
+/// Revoke an account: one's own, or as an owner. The last owner cannot be revoked. A caller who
+/// goes away does not stop it halfway: what is stored is also enforced.
 async fn admin_revoke(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(req): Json<RevokeRequest>,
 ) -> (StatusCode, Json<Value>) {
+    commands_api::detached(admin_revoke_now(state, headers, req)).await
+}
+
+async fn admin_revoke_now(
+    state: AppState,
+    headers: HeaderMap,
+    req: RevokeRequest,
+) -> (StatusCode, Json<Value>) {
     let caller = match authenticate_caller(&state, &headers).await {
         Ok(p) => p,
         Err(e) => return auth_error(e),
     };
-    if caller != req.principal && (state.operator.is_empty() || caller != state.operator) {
-        return forbidden("only the operator revokes another account");
+    if caller != req.principal && !state.admins.contains(&caller) {
+        return forbidden("only an owner revokes another account");
     }
-    state
-        .revoked
-        .lock()
-        .expect("revoked mutex poisoned")
-        .insert(req.principal.clone());
-    let mut bumped_sessions = 0usize;
-    {
-        let mut revisions = state.revisions.lock().expect("revisions mutex poisoned");
-        let owners = state.owners.lock().expect("owners mutex poisoned");
-        for (session_id, owner) in owners.iter() {
-            if *owner == req.principal {
-                let entry = revisions.entry(session_id.clone()).or_insert(1);
-                *entry += 1;
-                bumped_sessions += 1;
-            }
-        }
+    let _one = state.revoking.lock().await;
+    if is_revoked(&state, &caller) && caller != req.principal {
+        return auth_error(revoked_answer());
     }
-    // Refused from this moment, whether or not it can be stored. It is reported as made only when
-    // a restart would keep it.
+    let owners = match owners_who_can_log_in(&state).await {
+        Ok(owners) => owners,
+        Err(e) => return not_stored(&req.principal, &caller, &e, "nothing was changed"),
+    };
+    let an_owner = owners.contains(&req.principal);
+    // Anyone else is refused from this moment, whether or not it can be stored. An owner is not
+    // before it is known that another one remains.
+    let bumped = if an_owner {
+        0
+    } else {
+        refuse_from_now(&state, &req.principal)
+    };
     if let Some(journal) = &state.journal {
-        let stored = journal
-            .store_revocation(&req.principal, &caller, now_ms() as i64)
-            .await;
-        let commands = journal.revoke_principal(&req.principal, 2).await;
-        if let Err(e) = stored.map_err(|e| format!("{e:?}")).and(commands) {
-            eprintln!(
-                "[agent-hq-server] revocation of {} by {caller} NOT STORED: {e}",
-                req.principal
-            );
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({
-                    "error": "access is refused now but the decision was not stored; repeat it",
-                    "error_code": "REVOCATION_NOT_STORED",
-                })),
-            );
+        let refused = if an_owner {
+            "nothing was changed"
+        } else {
+            "access is refused now"
+        };
+        match journal
+            .store_revocation(&req.principal, &caller, now_ms() as i64, &owners)
+            .await
+        {
+            Ok(Decision::Stored) => {}
+            Ok(Decision::LastOwner) => return last_owner(),
+            Ok(Decision::CallerRevoked) => return auth_error(revoked_answer()),
+            // A write that timed out may still have happened: asked, not assumed.
+            Err(e) => match journal.revocations().await {
+                Ok(all) if all.iter().any(|r| r.principal == req.principal) => {}
+                Ok(_) => return not_stored(&req.principal, &caller, &format!("{e:?}"), refused),
+                Err(_) => {
+                    let refused = if an_owner {
+                        "whether it was stored is unknown, look at the revocations"
+                    } else {
+                        refused
+                    };
+                    return not_stored(&req.principal, &caller, &format!("{e:?}"), refused);
+                }
+            },
+        }
+    } else if an_owner
+        && owners
+            .iter()
+            .all(|o| *o == req.principal || is_revoked(&state, o))
+    {
+        return last_owner();
+    }
+    let bumped = if an_owner {
+        refuse_from_now(&state, &req.principal)
+    } else {
+        bumped
+    };
+    if let Some(journal) = &state.journal {
+        if let Err(e) = journal.revoke_principal(&req.principal, 2).await {
+            return not_stored(&req.principal, &caller, &e, "access is refused now");
         }
     }
     eprintln!(
@@ -1716,7 +1855,7 @@ async fn admin_revoke(
     );
     (
         StatusCode::OK,
-        Json(json!({"revoked": req.principal, "sessions_bumped": bumped_sessions})),
+        Json(json!({"revoked": req.principal, "sessions_bumped": bumped})),
     )
 }
 
@@ -1729,8 +1868,8 @@ async fn admin_revocations(
         Ok(p) => p,
         Err(e) => return auth_error(e),
     };
-    if state.operator.is_empty() || caller != state.operator {
-        return forbidden("only the operator reads the revocations");
+    if !state.admins.contains(&caller) {
+        return forbidden("only an owner reads the revocations");
     }
     let rows = match &state.journal {
         Some(journal) => journal.revocations().await,
@@ -1817,6 +1956,39 @@ async fn executor_feed(
         "payload": {"after_seq": after_seq, "limit": limit},
     });
     ipc_call(state, request).await
+}
+
+async fn tell_changes(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let writes = request.method() != axum::http::Method::GET;
+    let response = next.run(request).await;
+    if writes {
+        app_stream::changed();
+    }
+    response
+}
+
+/// Everything the caller has, pushed as it changes. Same login and origin rules as `/ws`.
+async fn workspace_ws_handler(
+    ws: WebSocketUpgrade,
+    headers: HeaderMap,
+    State(state): State<AppState>,
+) -> Response {
+    let (principal, via_cookie) = match authenticate_request(&state, &headers).await {
+        Ok(pair) => pair,
+        Err(e) => return (e.0, Json(e.1)).into_response(),
+    };
+    if via_cookie && !origin_ok(&headers) {
+        return sessions_api::err(
+            StatusCode::FORBIDDEN,
+            "CSRF_FAILED",
+            "cross-origin websocket rejected",
+        )
+        .into_response();
+    }
+    if state.journal.is_none() {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    ws.on_upgrade(move |socket| app_stream::serve(socket, state, headers, principal))
 }
 
 async fn ws_handler(
@@ -2362,7 +2534,20 @@ async fn main() {
             .unwrap_or(2000)
             .clamp(100, 30_000),
         queue_paused: env_any(&["AHQ_QUEUE_PAUSED"]).is_some_and(|v| v == "1"),
-        operator: env_any(&["AHQ_INITIAL_OWNER_PRINCIPAL"]).unwrap_or_default(),
+        admins: Arc::new(
+            env_any(&["AHQ_INITIAL_OWNER_PRINCIPAL"])
+                .into_iter()
+                .chain(
+                    env_any(&["AHQ_OWNER_PRINCIPALS"])
+                        .unwrap_or_default()
+                        .split(',')
+                        .map(String::from),
+                )
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect(),
+        ),
+        revoking: Arc::default(),
         socket_path,
         counter: Arc::new(AtomicU64::new(1)),
         registry: Arc::new(Mutex::new(HashMap::new())),
@@ -2384,6 +2569,7 @@ async fn main() {
     };
     spawn_heartbeat(state.clone());
     // First of all: what was let go and never sent goes back to its place.
+    app_stream::spawn_publisher(state.clone());
     queue_api::spawn_scheduler(state.clone()).await;
     // Nothing is confirmed yet: what was asked before is offered again once the runtime says so.
     if let Some(journal) = &state.journal {
@@ -2416,6 +2602,7 @@ async fn main() {
         .route("/me/workspace", put(select_workspace_handler))
         .route("/agent-profile", get(agent_profile_handler))
         .route("/ws", get(ws_handler))
+        .route("/ws/workspace", get(workspace_ws_handler))
         .route(
             "/sessions",
             get(sessions_api::list_sessions).post(sessions_api::create_session),
@@ -2438,6 +2625,8 @@ async fn main() {
             "/sessions/{id}/permissions/{rid}/reply",
             post(sessions_api::reply_permission),
         )
+        // Whatever a request changed is told to the browsers at once (E05.02).
+        .layer(axum::middleware::from_fn(tell_changes))
         .with_state(state);
     // Loopback by default. AHQ_BIND_ADDR exists only so the disposable acceptance container can be
     // reached over its private bridge address; nothing is ever published to the host interface.

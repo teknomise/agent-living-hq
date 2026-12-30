@@ -16,7 +16,7 @@ export function NeedsYouButton({ unresolvedCount, isOpen, onClick }: NeedsYouBut
       aria-expanded={isOpen}
       aria-label={`Needs you (${unresolvedCount} unresolved)`}
       title={`Attention requests requiring operator action (${unresolvedCount} unresolved)`}
-      className={`relative flex items-center gap-1 sm:gap-1.5 px-2 min-[1360px]:px-3 h-9 rounded-lg text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer border active:scale-[0.98] ${
+      className={`relative flex items-center gap-1 sm:gap-1.5 px-2 min-[1800px]:px-3 h-9 rounded-lg text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer border active:scale-[0.98] ${
         hasUnresolved
           ? isOpen
             ? 'bg-gradient-to-b from-[#3A2D15] to-[#241B0D] border-hq-gold-primary text-[#FFE394] shadow-[inset_0_1px_0_rgba(255,200,61,0.22),0_0_16px_rgba(216,181,107,0.18)]'

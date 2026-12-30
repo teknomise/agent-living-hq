@@ -30,8 +30,8 @@ export function attemptText(attempt: ServerAttempt, live: LiveStreamState | null
 }
 
 export function isRunning(session: ServerSession): boolean {
-  const attempts = session.attempts ?? [];
-  const last = attempts[attempts.length - 1];
+  // A summary names the latest attempt; a detail carries all of them.
+  const last = session.attempt ?? session.attempts?.at(-1);
   // What waits in the queue has no process (E04.03).
   if (session.status === 'queued' || last?.phase === 'QUEUED') return false;
   // An unverified stop (R2A) is unresolved, but it is not a process HQ can show as running.
@@ -39,8 +39,16 @@ export function isRunning(session: ServerSession): boolean {
   return session.status === 'starting' || session.status === 'running';
 }
 
+/** A permission the runtime waits for: from the detail, or from what the Attention Manager lists. */
+export function asksPermission(session: ServerSession): boolean {
+  if ((session.pending_permissions ?? []).length > 0) return true;
+  return session.attention?.some((i) => i.kind === 'permission' && i.state !== 'UNVERIFIED') ?? false;
+}
+
 function statusFor(session: ServerSession): AgentSession['status'] {
-  if (isRunning(session) && (session.pending_permissions ?? []).length > 0) return 'needs-you';
+  if (isRunning(session) && asksPermission(session)) return 'needs-you';
+  // Whatever else asks for a human, as long as the state itself is known.
+  if (session.status !== 'unknown' && (session.attention?.length ?? 0) > 0) return 'needs-you';
   switch (session.status) {
     case 'queued':
       return 'queued'; // accepted, nothing started
@@ -56,6 +64,7 @@ function statusFor(session: ServerSession): AgentSession['status'] {
 export function runtimeIdentity(session: ServerSession): RuntimeIdentity {
   const attempts = session.attempts ?? [];
   const last = attempts[attempts.length - 1];
+  const latest = session.attempt ?? last;
   const running = isRunning(session);
   const queued = waiting(session);
   return {
@@ -65,9 +74,9 @@ export function runtimeIdentity(session: ServerSession): RuntimeIdentity {
     workspaceId: session.workspace_id,
     workspaceName: session.workspace_name,
     attemptCount: attempts.length || session.attempt_count || 0,
-    latestAttemptId: last?.attempt_id ?? null,
-    latestExecutorSessionId: last?.executor_session_id ?? null,
-    latestPhase: last?.phase ?? session.latest_phase ?? null,
+    latestAttemptId: latest?.attempt_id ?? null,
+    latestExecutorSessionId: latest?.executor_session_id ?? null,
+    latestPhase: latest?.phase ?? session.latest_phase ?? null,
     eventCursor: session.event_cursor,
     createdMs: session.created_ms,
     lastActivityMs: session.last_activity_ms,
@@ -202,7 +211,7 @@ export function toAgentSession(
         ? ident.lifecycle.problem
         : ['stopping', 'force_stopping', 'verifying_stop'].includes(session.lifecycle?.runtime_state ?? '')
         ? `${ident.lifecycle?.runtime}…`
-        : ident.pendingPermissions.length > 0
+        : asksPermission(session)
         ? 'OpenCode menunggu keputusan izin Anda (kartu izin di bawah).'
         : session.status === 'running'
         ? 'OpenCode sedang mengeksekusi (proses aktif terverifikasi oleh Executor).'
@@ -221,7 +230,7 @@ export function toAgentSession(
     statusLabel: workLabel(session),
     status: statusFor(session),
     lastActivityAt: clock(session.last_activity_ms),
-    lastActivitySummary: lastText ? lastText.replace(/\s+/g, ' ').slice(0, 120) : session.title,
+    lastActivitySummary: (lastText || session.objective || session.title).replace(/\s+/g, ' ').slice(0, 120),
     lastActivityEventMs: session.last_activity_ms,
     workingLabel,
     timeline,

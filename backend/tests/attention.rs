@@ -267,7 +267,16 @@ async fn t08_t19_only_the_owner_sees_and_answers() {
 /// T08: a cookie alone decides nothing, and neither does an account that was revoked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn t08_no_csrf_and_revoked_decide_nothing() {
-    let lab = lab().await;
+    // The last owner cannot be revoked (E05): another one remains.
+    let mut lab = lab().await;
+    lab.h
+        .server_env
+        .push(("AHQ_TOKENS", "mallory:static-token-of-mallory".into()));
+    lab.h
+        .server_env
+        .push(("AHQ_OWNER_PRINCIPALS", "mallory".into()));
+    lab.h.restart_server_sigkill().await;
+    lab.cookie = lab.h.login().await;
     let (_, item) = lab.asked(&lab.wid, ASK, "req-a88-0001").await;
     let base = format!("/attention/{}", id(&item));
     let cookie = [("cookie".to_string(), format!("ahq_session={}", lab.cookie))];
@@ -431,4 +440,33 @@ async fn an_unproven_execution_asks_for_somebody() {
     assert_eq!(item["actions"], json!([]));
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(lab.active("recovery").await.len(), 1);
+}
+
+/// What is opened again has not been seen yet, so it can be acknowledged again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reopened_item_is_not_already_acknowledged() {
+    let lab = lab().await;
+    let (_, item) = lab.asked(&lab.wid, ASK, "req-reopen-0001").await;
+    let ack = format!("/attention/{}/acknowledge", id(&item));
+    let (s, v) = lab
+        .h
+        .call(&lab.cookie, "POST", &ack, Some(&json!({})))
+        .await;
+    assert_eq!((s, &v["state"]), (200, &json!("ACKNOWLEDGED")), "{v}");
+    // It was thought gone while the runtime still asks.
+    r2b_sql(
+        &lab.h,
+        &format!(
+            "UPDATE attention_item SET state='EXPIRED' WHERE attention_id='{}';",
+            id(&item)
+        ),
+    )
+    .await;
+    let again = lab.item_is(&id(&item), "OPEN").await;
+    assert!(again["acknowledged_ms"].is_null(), "{again}");
+    let (s, v) = lab
+        .h
+        .call(&lab.cookie, "POST", &ack, Some(&json!({})))
+        .await;
+    assert_eq!((s, &v["state"]), (200, &json!("ACKNOWLEDGED")), "{v}");
 }

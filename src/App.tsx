@@ -3,18 +3,22 @@ import {
   api,
   ApiError,
   backendStatusFrom,
-  isAuthError,
+  authAfterFailedCheck,
   type AgentProfileInfo,
   type BackendStatus,
   type MeInfo,
-  type ServerAttentionItem,
   type ServerSession,
   type WorkspaceInfo,
 } from './lib/api';
+import { UI_STATE_KEY, forgetUnanswered, forgetView } from './lib/forgetAccount';
 import { RequestIds, browserStore, commandErrorText, type Unanswered } from './lib/requestIds';
 import { answerable, toAttentionRequest } from './lib/serverAttention';
 import { UnansweredRequests } from './components/UnansweredRequests';
 import { isRunning, toAgentSession } from './lib/runtimeSessions';
+import { detailSignature, keepNewer, mergeSession, orderedSessions } from './lib/workspaceStream';
+import { useWorkspaceStream } from './lib/useWorkspaceStream';
+import { useAttentionNotifications } from './lib/useAttentionNotifications';
+import { NotificationSettings } from './components/NotificationSettings';
 import { useAttemptStream } from './lib/useAttemptStream';
 import { NewSessionPanel } from './components/NewSessionPanel';
 import {
@@ -50,12 +54,22 @@ import {
   markRequestProcessing,
 } from './lib/workspace';
 
-const UI_STATE_KEY = 'ahq.ui.v1';
 
-function readUiState(): { tab?: WorkspaceTab; sessionId?: string } {
+/** Where the user was: ids and view settings only, never text they typed. */
+interface UiState {
+  tab?: WorkspaceTab;
+  sessionId?: string;
+  floor?: FloorId;
+  room?: RoomId;
+  layout?: MultiAgentLayout;
+  panels?: WorkspacePanelSlot[];
+  focused?: string | null;
+}
+
+function readUiState(): UiState {
   try {
     const raw = window.sessionStorage.getItem(UI_STATE_KEY);
-    return raw ? (JSON.parse(raw) as { tab?: WorkspaceTab; sessionId?: string }) : {};
+    return raw ? (JSON.parse(raw) as UiState) : {};
   } catch {
     return {};
   }
@@ -154,8 +168,8 @@ export default function App() {
   const [expandedPopout, setExpandedPopout] = useState<boolean>(false);
   const [commNavigatorOpen, setCommNavigatorOpen] = useState<boolean>(true);
 
-  const [selectedRoom, setSelectedRoom] = useState<RoomId>('waiting');
-  const [activeFloor, setActiveFloor] = useState<FloorId>('all');
+  const [selectedRoom, setSelectedRoom] = useState<RoomId>(() => readUiState().room ?? 'waiting');
+  const [activeFloor, setActiveFloor] = useState<FloorId>(() => readUiState().floor ?? 'all');
   // Restored from sessionStorage after a reload; the session itself always comes from the server.
   const [activeSessionId, setActiveSessionId] = useState<string>(() => readUiState().sessionId ?? '');
 
@@ -165,11 +179,17 @@ export default function App() {
   const [scrollTrigger, setScrollTrigger] = useState<number>(0);
 
   // Multi-Agent Parallel Workspace state
-  const [multiAgentLayout, setMultiAgentLayout] = useState<MultiAgentLayout>('quad');
+  const [multiAgentLayout, setMultiAgentLayout] = useState<MultiAgentLayout>(
+    () => readUiState().layout ?? 'quad',
+  );
   const [previousMultiAgentLayout, setPreviousMultiAgentLayout] =
     useState<Exclude<MultiAgentLayout, 'focus'>>('quad');
-  const [multiAgentPanels, setMultiAgentPanels] = useState<WorkspacePanelSlot[]>([]);
-  const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
+  const [multiAgentPanels, setMultiAgentPanels] = useState<WorkspacePanelSlot[]>(
+    () => readUiState().panels ?? [],
+  );
+  const [focusedPanelId, setFocusedPanelId] = useState<string | null>(
+    () => readUiState().focused ?? null,
+  );
   const [multiAgentNavigatorOpen, setMultiAgentNavigatorOpen] = useState<boolean>(true);
   const [multiAgentInspectorOpen, setMultiAgentInspectorOpen] = useState<boolean>(false);
   const [addSessionPickerOpen, setAddSessionPickerOpen] = useState<boolean>(false);
@@ -190,47 +210,28 @@ export default function App() {
   // Control Plane + database health; deliberately separate from agent sessions.
   const [backendStatus, setBackendStatus] = useState<BackendStatus>('unreachable');
 
-  // E03: authoritative native sessions from the Control Plane (never seeded, never local-only).
-  const [sessionList, setSessionList] = useState<ServerSession[]>([]);
   const [sessionDetails, setSessionDetails] = useState<Record<string, ServerSession>>({});
   const [composingNew, setComposingNew] = useState<boolean>(false);
   const [actionBusy, setActionBusy] = useState<boolean>(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  /** The state of a session each detail was last asked for. */
+  const fetched = useRef(new Map<string, string>());
+  const [detailRetry, setDetailRetry] = useState(0);
   const refreshDetail = useCallback(async (id: string) => {
     if (!id) return;
     try {
       const detail = await api.session(id);
-      setSessionDetails((prev) => ({ ...prev, [id]: detail }));
+      setSessionDetails((prev) => {
+        const kept = keepNewer(prev[id], detail);
+        return kept === prev[id] ? prev : { ...prev, [id]: kept };
+      });
     } catch {
-      /* keep the last known record; the list poll reports availability */
+      // Keep what is known and ask again: the change that asked for it may not come twice.
+      fetched.current.delete(id);
+      window.setTimeout(() => setDetailRetry((n) => n + 1), 3_000);
     }
   }, []);
-
-  const refreshList = useCallback(async () => {
-    try {
-      const { sessions } = await api.sessions();
-      setSessionList(sessions);
-    } catch {
-      /* transient; the next poll retries */
-    }
-  }, []);
-
-  // What needs a human is the server's list (E04.07): it survives reloads and counts once.
-  const [attention, setAttention] = useState<ServerAttentionItem[]>([]);
-  const refreshAttention = useCallback(async () => {
-    try {
-      setAttention((await api.attention()).items);
-    } catch {
-      /* transient; the next poll retries */
-    }
-  }, []);
-  useEffect(() => {
-    if (authStatus !== 'authed') return;
-    void refreshAttention();
-    const timer = window.setInterval(() => void refreshAttention(), 3000);
-    return () => window.clearInterval(timer);
-  }, [authStatus, refreshAttention]);
 
   // Requests without an answer, also from before a reload (E0403-R2). The server is asked what
   // became of them; nothing is sent again without the user.
@@ -254,19 +255,43 @@ export default function App() {
     void findUnanswered();
   }, [authStatus, principal, backendStatus, findUnanswered]);
 
-  const activeDetail = sessionDetails[activeSessionId];
+  // One state for every mode (E05.02): sessions, what asks for a human and the counts, pushed by
+  // the server. It is never seeded and never made up here.
+  const refreshSessionRef = useRef<() => void>(() => {});
+  const { workspace, loadMore } = useWorkspaceStream(
+    authStatus === 'authed' ? (me?.principal ?? null) : null,
+    () =>
+      refreshSessionRef.current(),
+  );
+  const attention = workspace.attention;
+  const summaries = orderedSessions(workspace);
+  const sessionList = [
+    ...summaries.map((s) => mergeSession(s, sessionDetails[s.id])),
+    // Just answered by a request, or older than what was loaded: not in the stream (yet).
+    ...Object.values(sessionDetails).filter((d) => !workspace.sessions[d.id]),
+  ];
+  const activeDetail = sessionList.find((s) => s.id === activeSessionId);
   const activeAttempts = activeDetail?.attempts ?? [];
   const latestAttempt = activeAttempts[activeAttempts.length - 1];
   const streamExecutorId =
     latestAttempt && !latestAttempt.terminal ? latestAttempt.executor_session_id : null;
   const liveStream = useAttemptStream(streamExecutorId, () => {
     void refreshDetail(activeSessionId);
-    void refreshList();
   });
 
+  const signedInAs = useRef<string | null>(null);
   const refreshSession = async () => {
     try {
       const meInfo = await api.me();
+      // Another account: start the page over, so that nothing of the earlier one stays.
+      if (signedInAs.current && signedInAs.current !== meInfo.principal) {
+        forgetView(window.sessionStorage, window.localStorage);
+        forgetUnanswered(window.localStorage, meInfo.principal);
+        window.location.reload();
+        return;
+      }
+      signedInAs.current = meInfo.principal;
+      forgetUnanswered(window.localStorage, meInfo.principal);
       setMe(meInfo);
       setDataset((prev) => ({ ...prev, account: accountFromPrincipal(meInfo.principal) }));
       setAuthStatus('authed');
@@ -278,18 +303,24 @@ export default function App() {
       setWorkspaces(ws.workspaces);
       setAgentProfile(prof);
     } catch (err) {
-      setMe(null);
-      if (err instanceof ApiError && isAuthError(err.status)) {
-        setAuthStatus('anon');
-        setAuthError(null);
-      } else {
-        setAuthStatus('error');
-        setAuthError(
-          err instanceof Error ? err.message : 'Backend tidak terjangkau.',
-        );
+      const status = err instanceof ApiError ? err.status : null;
+      const code = err instanceof ApiError ? err.code : undefined;
+      const over = authAfterFailedCheck('loading', status, code) === 'anon';
+      // The login ended: what it showed must not be there for whoever signs in next.
+      if (over) forgetView(window.sessionStorage, window.localStorage);
+      if (over && signedInAs.current) {
+        window.location.reload();
+        return;
       }
+      if (over) setMe(null);
+      setAuthStatus((previous) => authAfterFailedCheck(previous, status, code));
+      setAuthError(
+        over ? null : err instanceof Error ? err.message : 'Backend tidak terjangkau.',
+      );
     }
   };
+
+  refreshSessionRef.current = () => void refreshSession();
 
   useEffect(() => {
     void refreshSession();
@@ -318,46 +349,62 @@ export default function App() {
     };
   }, [authStatus]);
 
-  // Load native sessions after login and keep them fresh while anything is running.
   useEffect(() => {
     if (authStatus !== 'authed') return;
-    void refreshList();
-  }, [authStatus, refreshList]);
+    if (!activeSessionId && summaries.length > 0) setActiveSessionId(summaries[0].id);
+  }, [authStatus, activeSessionId, summaries]);
 
+  // Transcripts are fetched only for the sessions on screen, and again only when their summary
+  // shows that something changed.
+  const onScreen = [
+    activeSessionId,
+    ...(workspaceTab === 'multi-agent' ? multiAgentPanels.map((p) => p.sessionId) : []),
+  ].filter((id, i, all) => id && all.indexOf(id) === i);
+  const wanted = onScreen
+    .map((id) => `${id}=${workspace.sessions[id] ? detailSignature(workspace.sessions[id]) : ''}`)
+    .join('\n');
   useEffect(() => {
-    if (authStatus !== 'authed') return;
-    if (!activeSessionId && sessionList.length > 0) {
-      setActiveSessionId(sessionList[0].id);
+    if (authStatus !== 'authed') {
+      fetched.current.clear();
+      return;
     }
-  }, [authStatus, activeSessionId, sessionList]);
+    for (const line of wanted.split('\n')) {
+      if (!line) continue;
+      const cut = line.indexOf('=');
+      const id = line.slice(0, cut);
+      const signature = line.slice(cut + 1);
+      if (fetched.current.get(id) === signature) continue;
+      fetched.current.set(id, signature);
+      void refreshDetail(id);
+    }
+  }, [authStatus, wanted, detailRetry, refreshDetail]);
 
+  // What a running session uses is measured, not announced: looked at now and then.
+  const activeRunning = Boolean(activeDetail && isRunning(activeDetail));
   useEffect(() => {
-    if (authStatus !== 'authed' || !activeSessionId) return;
-    if (!sessionDetails[activeSessionId]) void refreshDetail(activeSessionId);
-  }, [authStatus, activeSessionId, sessionDetails, refreshDetail]);
-
-  const anyRunning =
-    sessionList.some((s) => ['queued', 'starting', 'running'].includes(s.status)) ||
-    Boolean(activeDetail && (activeDetail.status === 'queued' || isRunning(activeDetail)));
-  useEffect(() => {
-    if (authStatus !== 'authed' || !anyRunning) return;
-    const timer = window.setInterval(() => {
-      void refreshList();
-      if (activeSessionId) void refreshDetail(activeSessionId);
-    }, 2500);
+    if (authStatus !== 'authed' || !activeRunning) return;
+    const timer = window.setInterval(() => void refreshDetail(activeSessionId), 10_000);
     return () => window.clearInterval(timer);
-  }, [authStatus, anyRunning, activeSessionId, refreshList, refreshDetail]);
+  }, [authStatus, activeRunning, activeSessionId, refreshDetail]);
 
   useEffect(() => {
     try {
       window.sessionStorage.setItem(
         UI_STATE_KEY,
-        JSON.stringify({ tab: workspaceTab, sessionId: activeSessionId }),
+        JSON.stringify({
+          tab: workspaceTab,
+          sessionId: activeSessionId,
+          floor: activeFloor,
+          room: selectedRoom,
+          layout: multiAgentLayout,
+          panels: multiAgentPanels,
+          focused: focusedPanelId,
+        } satisfies UiState),
       );
     } catch {
       /* storage unavailable: navigation state simply is not restored */
     }
-  }, [workspaceTab, activeSessionId]);
+  }, [workspaceTab, activeSessionId, activeFloor, selectedRoom, multiAgentLayout, multiAgentPanels, focusedPanelId]);
 
   const handleCreateSession = async (prompt: string, task?: { scope?: string; acceptance?: string }) => {
     if (!me?.workspace_id) {
@@ -375,7 +422,6 @@ export default function App() {
       setActiveSessionId(created.id);
       setComposingNew(false);
       setWorkspaceTab('communication');
-      void refreshList();
     } catch (err) {
       setActionError(commandErrorText(err, 'Gagal memulai sesi.'));
       void findUnanswered();
@@ -396,7 +442,6 @@ export default function App() {
         true,
       );
       setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
-      void refreshList();
     } catch (err) {
       setActionError(commandErrorText(err, 'Gagal menghentikan sesi.'));
       void refreshDetail(sessionId);
@@ -412,7 +457,6 @@ export default function App() {
       const request = sessionDetails[sessionId]?.pending_permissions?.find((p) => p.id === requestId);
       const updated = await api.replyPermission(sessionId, requestId, decision, request?.attempt_id);
       setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
-      void refreshList();
     } catch (err) {
       setActionError(commandErrorText(err, 'Gagal mengirim keputusan izin.'));
       void refreshDetail(sessionId);
@@ -436,6 +480,10 @@ export default function App() {
   const handleLogout = async () => {
     try {
       await api.logout();
+      forgetView(window.sessionStorage, window.localStorage);
+      forgetUnanswered(window.localStorage);
+      window.location.reload();
+      return;
     } catch {
       // Local state is cleared either way; the server session is
       // revoked by the logout call when reachable.
@@ -444,7 +492,6 @@ export default function App() {
     setWorkspaces([]);
     setAgentProfile(null);
     setDataset(createEmptyDataset(accountFromPrincipal('')));
-    setSessionList([]);
     setSessionDetails({});
     setActiveSessionId('');
     setComposingNew(false);
@@ -464,7 +511,6 @@ export default function App() {
       );
       setSessionDetails((prev) => ({ ...prev, [done.id]: done }));
       setActiveSessionId(done.id);
-      void refreshList();
     } catch (err) {
       setActionError(commandErrorText(err, 'Gagal mengirim ulang.'));
     } finally {
@@ -489,7 +535,6 @@ export default function App() {
       setActionError(commandErrorText(err, 'Gagal menjawab permintaan.'));
     } finally {
       setActionBusy(false);
-      void refreshAttention();
       if (sessionId) void refreshDetail(sessionId);
     }
   };
@@ -499,10 +544,10 @@ export default function App() {
 
   // Truthful surfaces: only real, server-recorded native sessions are shown. Seeded demo data
   // stays in `dataset` for internal handlers/tests and is never presented as activity.
-  const uiSessions: AgentSession[] = sessionList.map((summary) => {
+  const uiSessions: AgentSession[] = sessionList.map((record) => {
     const session = toAgentSession(
-      sessionDetails[summary.id] ?? summary,
-      summary.id === activeSessionId ? liveStream : null,
+      record,
+      record.id === activeSessionId ? liveStream : null,
       dataset.account.username,
     );
     if (!session.runtime) return session;
@@ -513,6 +558,13 @@ export default function App() {
     toAttentionRequest(i, sessionList.find((s) => s.id === i.session_id)?.workspace_name ?? '—'),
   );
   const uiWorkItems: WorkItem[] = [];
+  const openFromNotification = useRef<(id: string) => void>(() => {});
+  const notifications = useAttentionNotifications(
+    attention,
+    workspace.link === 'live',
+    (i) => sessionList.find((s) => s.id === i.session_id)?.workspace_name ?? '—',
+    (i) => openFromNotification.current(i.id),
+  );
   const activeSession =
     uiSessions.find((s) => s.id === activeSessionId) ?? uiSessions[0];
 
@@ -588,6 +640,11 @@ export default function App() {
     setSplitView(true);
     setInspectorTab('conversation');
     setScrollTrigger((n) => n + 1);
+  };
+
+  openFromNotification.current = (id) => {
+    const request = uiAttentionRequests.find((r) => r.id === id);
+    if (request) handleSelectAttentionRequest(request);
   };
 
   const handleSelectWorkItem = (wi: WorkItem) => {
@@ -819,7 +876,6 @@ export default function App() {
         api.sendMessage(sessionId, text, id),
       );
       setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
-      void refreshList();
     } catch (err) {
       setActionError(commandErrorText(err, 'Gagal mengirim instruksi.'));
       void findUnanswered();
@@ -870,6 +926,14 @@ export default function App() {
           setTopSection('command-center');
           setWorkspaceTab('communication');
         }}
+        onAttentionAction={(id, action) => void actOnAttention(id, action)}
+        attentionBusy={actionBusy}
+        attentionFooter={
+          <NotificationSettings settings={notifications.settings} onChange={notifications.change} />
+        }
+        counts={workspace.counts}
+        link={workspace.link}
+        workUnavailable
         workItems={uiWorkItems}
         onSelectWorkItem={handleSelectWorkItem}
         tasks={[]}
@@ -931,8 +995,17 @@ export default function App() {
               : 'Profil agen belum tersedia'}
           </span>
           <span title="Jumlah sesi native OpenCode yang tercatat di server (bukan jumlah proses aktif).">
-            Sesi native: {uiSessions.length}
+            Sesi native: {workspace.counts?.total ?? uiSessions.length}
           </span>
+          {workspace.next && (
+            <button
+              type="button"
+              className="px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20"
+              onClick={() => void loadMore().catch(() => setActionError('Gagal memuat sesi lama.'))}
+            >
+              Muat sesi lebih lama ({uiSessions.length} tampil)
+            </button>
+          )}
           <button
             type="button"
             className="px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20"

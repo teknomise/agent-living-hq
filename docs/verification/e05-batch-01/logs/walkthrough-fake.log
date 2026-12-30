@@ -1,0 +1,29 @@
+ 17:51:36 up 31 days, 22:43, 31 users,  load average: 1.56, 3.50, 16.16
+FAKE RUNTIME: product flow only, not evidence about OpenCode
+PASS  1 Agent HQ opened
+PASS  T10 an empty LIVE workspace shows no example data
+PASS  notifications turned on by the user
+PASS  2 several sessions, one running, two waiting
+PASS  7-8 a native permission shows in the HUD without opening the session
+PASS  9-10 T19 one notification while the tab is hidden (API call, not the OS) - {"title":"Agent HQ — Perlu keputusan Anda","body":"OpenCode di workspace e07-ws meminta izin.","tag":"att-0af427e1cefe19ab7102"}
+PASS  T20 clicking the notification opens the session that asks
+PASS  T15 "Sudah saya lihat" does not answer the permission
+PASS  3-6 T01 T04 the same session in Office, Communication and Multi-Agent - ["ses-7aee","ses-7aee","ses-7aee"]
+PASS  T04 composer is closed while the instruction runs (nothing to lose)
+PASS  T03 changing modes started nothing - 1
+PASS  one stream, no doubled subscription
+PASS  11-13 T16 one decision reached the runtime, double click included - 1 command, HUD back to 0 after 251 ms
+PASS  T17 the answered request left the active list
+PASS  T13 T18 the dead request is gone and the failure says what is known - ["failed","Eksekusi berakhir dengan kegagalan."]
+PASS  T14 the Needs You item opens the session it belongs to - ["ses-7aee","ses-1d0f"]
+PASS  "Tandai sudah ditangani" closes the failure, not the session
+PASS  reject closes the request and the command does not run
+PASS  14 T05 after a reload the same session, mode and state - {"disturbed":0,"needs_you":0,"needs_you_sessions":0,"queued":0,"total":3,"working":0}
+PASS  15 a lost connection is said, not hidden
+PASS  T04 T08 the outage neither signs the user out nor drops the mode
+PASS  16 T08 T11 after reconnecting the HUD matches the server - 0 bekerja, 0 mengantre, 0 gangguan | 0 bekerja, 0 mengantre, 0 gangguan | needs 0
+PASS  still three native runs, none extra
+PASS  a login that ends leaves nothing of it on screen
+PASS  no page errors
+NOT-OK 0
+ 17:52:36 up 31 days, 22:44, 31 users,  load average: 2.47, 3.43, 15.34

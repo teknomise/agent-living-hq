@@ -1,0 +1,18 @@
+ 17:45:42 up 31 days, 22:37, 31 users,  load average: 4.74, 7.94, 22.86
+PASS  1 Agent HQ opened
+PASS  T10 an empty LIVE workspace shows no example data
+PASS  notifications turned on by the user
+PASS  2 several sessions, one running, two waiting
+PASS  7-8 a native permission shows in the HUD without opening the session
+PASS  9-10 T19 one notification while the tab is hidden (API call, not the OS) - {"title":"Agent HQ — Perlu keputusan Anda","body":"OpenCode di workspace e07-ws meminta izin.","tag":"att-75fb18fda15f74cf746b"}
+PASS  T20 clicking the notification opens the session that asks
+PASS  T15 "Sudah saya lihat" does not answer the permission
+PASS  3-6 T01 T04 the same session in Office, Communication and Multi-Agent - ["ses-cbc1","ses-cbc1","ses-cbc1"]
+PASS  T04 composer is closed while the instruction runs (nothing to lose)
+PASS  T03 changing modes started nothing - 1
+PASS  one stream, no doubled subscription
+PASS  11-13 T16 one decision reached the runtime, double click included - 1 command, HUD back to 0 after 244 ms
+PASS  T17 the answered request left the active list
+NOT-OK  script - Error: timeout second asks
+NOT-OK 1
+ 17:49:25 up 31 days, 22:41, 31 users,  load average: 0.89, 4.47, 18.33

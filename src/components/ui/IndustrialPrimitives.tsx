@@ -117,7 +117,7 @@ export function WorkspaceModeSwitcher({
             title={tab.label}
             onClick={() => onChangeWorkspaceTab(tab.id)}
             className={`relative flex items-center gap-1.5 ${
-              compact ? 'px-2 py-1.5' : 'px-2 min-[1360px]:px-3 py-1.5'
+              compact ? 'px-2 py-1.5' : 'px-2 min-[1800px]:px-3 py-1.5'
             } rounded-md text-[12.5px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer border active:scale-[0.98] ${
               active
                 ? 'bg-hq-elevated text-hq-platinum border-hq-muted/75 shadow-[inset_0_1px_0_rgba(213,223,229,0.14)]'

@@ -13,6 +13,7 @@
 //!
 //! It never sends anything again. What was let go and certainly not sent goes back to its place.
 
+use super::app_stream;
 use super::attention_api;
 use super::sessions_api::{
     dispatch_attempt, holders_changed, resolve_workspace_dir, route_of, ApiResult, Room,
@@ -60,6 +61,7 @@ fn backing_off(e: &QueueOut) -> Option<Reason> {
 /// Something ended or was cancelled: look now.
 pub(super) fn ring() {
     BELL.notify_one();
+    app_stream::changed();
 }
 
 fn reason(code: &'static str, resource: &'static str) -> Reason {
@@ -97,8 +99,8 @@ async fn provider_hold<'a>(
     e: &QueueOut,
     limits: &'a [Limit],
     routes: &mut HashMap<String, Option<String>>,
+    now: i64,
 ) -> Result<Option<&'a Limit>, String> {
-    let now = agent_hq_backend::events::now_ms() as i64;
     if !limits.iter().any(|l| l.holds(now)) {
         return Ok(None);
     }
@@ -178,6 +180,22 @@ async fn put_back_unsent(journal: &Journal) -> Result<(), String> {
     Ok(())
 }
 
+/// Debug builds only: lets a test open the gap between two entries of one round that otherwise
+/// needs a loaded host. A release build has nothing here.
+async fn pause_for_tests(why: &[Reason], in_round: usize) {
+    #[cfg(debug_assertions)]
+    if in_round > 1 && why.iter().any(|r| r.resource == "provider") {
+        if let Some(ms) = std::env::var("AHQ_TEST_PAUSE_AFTER_PROVIDER_HOLD_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (why, in_round);
+}
+
 /// `asked` = the entry a request asks about; `answer` gets what became of sending it, if that is not
 /// simply "sent". It is kept also when the round itself fails later on.
 async fn round(
@@ -187,6 +205,8 @@ async fn round(
     answer: &mut Option<ApiResult>,
 ) -> Result<Round, String> {
     let mut out = Round::default();
+    // Before anything is let go: nothing of a revoked account may start.
+    super::enforce_stored_revocations(state).await;
     put_back_unsent(journal).await?;
     let entries = journal.waiting().await?;
     let mut held: Vec<(QueueOut, Limit)> = Vec::new();
@@ -198,6 +218,9 @@ async fn round(
     let mut writers = journal.held_writers().await?;
     let mut ahead: Vec<Place> = Vec::new();
     let mut routes = HashMap::new();
+    // One clock for the whole round. Read per entry, a hold that ran out between two of them held
+    // the one in front and let the one behind it pass.
+    let now = agent_hq_backend::events::now_ms() as i64;
     for e in &entries {
         // Its place is its own while it backs off; what refused it would refuse the others too.
         if let Some(refused) = backing_off(e) {
@@ -205,7 +228,7 @@ async fn round(
         }
         // Read for each entry: what the one before ran into holds this one back.
         let limits = journal.limits().await.map_err(|e| format!("{e:?}"))?;
-        let limit = provider_hold(state, journal, e, &limits, &mut routes).await?;
+        let limit = provider_hold(state, journal, e, &limits, &mut routes, now).await?;
         if let Some(l) = limit {
             held.push((e.clone(), l.clone()));
         }
@@ -260,6 +283,7 @@ async fn round(
                 }
             }
         };
+        pause_for_tests(&why, entries.len()).await;
         attention_api::queue_waits(state, journal, e, &why).await;
         out.waiting += 1;
         journal.note_waiting(e, &json!(why).to_string()).await?;
@@ -394,6 +418,7 @@ pub(super) async fn spawn_scheduler(state: AppState) {
                 }
             };
             attention_api::sweep(&state).await;
+            app_stream::changed();
             tokio::select! {
                 () = BELL.notified() => {}
                 () = state.executor_back.notified() => {}

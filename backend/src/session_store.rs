@@ -983,7 +983,7 @@ impl Journal {
             .client
             .query(format!(
                 "SELECT {SESSION_COLS} FROM agent_session WHERE owner_principal=$owner \
-                 ORDER BY created_ms DESC;"
+                 ORDER BY created_ms DESC, sid DESC;"
             ))
             .bind(("owner", owner.to_string()))
             .run()
@@ -1002,6 +1002,31 @@ impl Journal {
             .run().await?;
         let rows: Vec<AttemptOut> = resp.take(0)?;
         Ok(rows)
+    }
+
+    /// The attempts of many sessions without their transcripts and prompts: what a summary of a
+    /// session needs (E05.02).
+    pub async fn attempts_light(&self, sids: &[String]) -> Result<Vec<AttemptOut>, DbError> {
+        let columns = ATTEMPT_COLS
+            .replace(" prompt,", " '' AS prompt,")
+            .replace(" output,", " '' AS output,")
+            .replace(
+                "baseline_json ?? '' AS baseline_json",
+                "'' AS baseline_json",
+            )
+            .replace(
+                "evidence_json ?? '' AS evidence_json",
+                "'' AS evidence_json",
+            );
+        let mut resp = self
+            .client
+            .query(format!(
+                "SELECT {columns} FROM execution_attempt WHERE sid IN $sids;"
+            ))
+            .bind(("sids", sids.to_vec()))
+            .run()
+            .await?;
+        Ok(resp.take(0)?)
     }
 
     pub async fn find_attempt_by_request(

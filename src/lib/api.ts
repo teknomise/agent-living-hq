@@ -220,6 +220,17 @@ export interface ServerSession {
   attempts?: ServerAttempt[];
   attempt_count?: number;
   latest_phase?: string | null;
+  /** E05: only summaries (the list and the stream) carry these. */
+  objective?: string | null;
+  attempt?: ServerAttemptSummary | null;
+  attention?: ServerAttentionMark[];
+  recovery?: 'none' | 'needs_check';
+  provider?: { status: string; holds: boolean } | null;
+  registry_rev?: number;
+  freshness?: string;
+  connection_state?: string;
+  last_observed_ms?: number | null;
+  profile?: { principal: string; revision: number } | null;
   replayed?: boolean;
   pending_permissions?: ServerPermission[];
   work_context?: ServerWorkContext | null;
@@ -228,6 +239,31 @@ export interface ServerSession {
   resources?: ServerAttemptResources | null;
   queue?: ServerQueue | null;
   workspace_reservation?: ServerWorkspaceReservation | null;
+}
+
+export interface ServerAttemptSummary {
+  attempt_id: string;
+  attempt_no: number;
+  phase: string;
+  terminal: boolean;
+  executor_session_id: string | null;
+  started_ms?: number;
+}
+
+export interface ServerAttentionMark {
+  id: string;
+  kind: ServerAttentionItem['kind'];
+  state: ServerAttentionItem['state'];
+}
+
+/** E05: counted by the server over all of the caller's sessions, whatever is loaded. */
+export interface ServerCounts {
+  total: number;
+  working: number;
+  queued: number;
+  disturbed: number;
+  needs_you: number;
+  needs_you_sessions: number;
 }
 
 export class ApiError extends Error {
@@ -245,6 +281,17 @@ export class ApiError extends Error {
 
 export function isAuthError(status: number): boolean {
   return status === 401;
+}
+
+/** Only the server saying so ends a login; being out of reach keeps what is on screen. */
+export function authAfterFailedCheck(
+  previous: 'loading' | 'authed' | 'anon' | 'error',
+  status: number | null,
+  code?: string,
+): 'authed' | 'anon' | 'error' {
+  // A revoked account is refused with 403: that login is over too.
+  if (status !== null && (isAuthError(status) || (status === 403 && code === 'REVOKED'))) return 'anon';
+  return previous === 'authed' ? 'authed' : 'error';
 }
 
 export function errorCodeOf(body: unknown): string {
@@ -330,8 +377,14 @@ export const api = {
     return request('GET', '/resources');
   },
   // --- E03 native sessions -------------------------------------------------
-  sessions(): Promise<{ sessions: ServerSession[] }> {
-    return request('GET', '/sessions');
+  sessions(page?: {
+    limit: number;
+    before?: string | null;
+  }): Promise<{ sessions: ServerSession[]; next: string | null; counts: ServerCounts }> {
+    const query = page
+      ? `?limit=${page.limit}${page.before ? `&before=${encodeURIComponent(page.before)}` : ''}`
+      : '';
+    return request('GET', `/sessions${query}`);
   },
   session(id: string): Promise<ServerSession> {
     return request('GET', `/sessions/${encodeURIComponent(id)}`);
