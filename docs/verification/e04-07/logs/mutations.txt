@@ -1,0 +1,16 @@
+# Putaran 1: 9 mutan (uji attention + commands)
+D1-kunci-tanpa-rid :: TOTAL passed=43 failed=0  :: 
+D2-kunci-selalu-baru :: TOTAL passed=40 failed=3  :: t01_t02_t04_t06_t18_one_request_one_item_one_effect t13_t14_t15_an_executor_gone_is_told_as_it_is t09_t10_it_survives_the_control_plane result: 
+S1-tanpa-tolak-basi :: TOTAL passed=42 failed=1  :: t13_t14_t15_an_executor_gone_is_told_as_it_is result: 
+S2-item-tutup-diterima :: TOTAL passed=41 failed=3  :: t01_t02_t04_t06_t18_one_request_one_item_one_effect t03_two_requests_stay_apart t16_a_stop_cancels_what_was_asked result: 
+S3-unverified-diterima :: TOTAL passed=43 failed=1  :: t13_t14_t15_an_executor_gone_is_told_as_it_is result: 
+A1-tanpa-cek-pemilik :: TOTAL passed=43 failed=1  :: t08_t19_only_the_owner_sees_and_answers result: 
+A2-daftar-semua-pemilik :: TOTAL passed=43 failed=1  :: t08_t19_only_the_owner_sees_and_answers result: 
+A3-tanpa-csrf :: TOTAL passed=44 failed=0  :: 
+A4-tanpa-cek-dicabut :: TOTAL passed=44 failed=0  :: 
+
+# Putaran 2: sesudah uji ditambah (uji attention saja)
+kode asli :: TOTAL passed=13 failed=0
+D1-kunci-tanpa-rid :: TOTAL passed=12 failed=1
+A3-tanpa-csrf :: TOTAL passed=12 failed=1
+A4-tanpa-cek-dicabut :: TOTAL passed=12 failed=1

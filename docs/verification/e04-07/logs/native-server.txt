@@ -1,0 +1,10 @@
+[agent-hq-server] WARNING: static tokens empty; cookie-session auth only
+[agent-hq-server] initial owner provisioned principal=owner
+[agent-hq-server] journal connected url=ws://127.0.0.1:18002 ns=r4 db=r4
+[agent-hq-server] executor exi-181b6637662ad53f46e1139d3f36b2a5 is responsive (before: )
+[agent-hq-server] listening http://127.0.0.1:18080 pid=47
+[agent-hq-server] WARNING: static tokens empty; cookie-session auth only
+[agent-hq-server] journal connected url=ws://127.0.0.1:18002 ns=r4 db=r4
+[agent-hq-server] executor exi-181b6637662ad53f46e1139d3f36b2a5 is responsive (before: )
+[agent-hq-server] reconciling open attempt ses-0159dd2691b0b8a3bd6e#1 phase=RUNNING
+[agent-hq-server] listening http://127.0.0.1:18080 pid=222

@@ -1,0 +1,8 @@
+[poc01-executor] resource policy rp-6850f1720843 attempt=[Some(750), Some(1207959552), Some(192)] budget=[Some(3000), Some(4831838208), Some(768)] enforcement=CGROUP_NOT_DELEGATED
+[poc01-executor] containment=DEGRADED missing=["CGROUP_NOT_DELEGATED", "NO_CGROUP_BOUNDARY"]
+[poc01-executor] listening socket=/work/ipc/executor.sock instance=exi-181b6637662ad53f46e1139d3f36b2a5 ledger_epoch=1
+[poc03-executor] spawned opencode session=exec-20f645e797da1e75c49c1608 pid=110 sid=110 model=None native=None spawn_count=1
+[poc03-executor] spawned opencode session=exec-a04727a3e368cc0b1340920a pid=364 sid=364 model=None native=None spawn_count=2
+[poc03-executor] spawned opencode session=exec-d8f8819ba82e38f3ba3ceb72 pid=453 sid=453 model=None native=None spawn_count=3
+[poc03-executor] spawned opencode session=exec-ff3380feb94a12c11dcb0590 pid=544 sid=544 model=None native=None spawn_count=4
+[poc03-executor] spawned opencode session=exec-a863e36be5102cbbb551973e pid=591 sid=591 model=None native=None spawn_count=5

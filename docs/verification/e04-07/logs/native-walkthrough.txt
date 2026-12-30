@@ -1,0 +1,15 @@
+PASS  1  a native permission request is one item - ["Runtime meminta izin: shell",{"action":"shell","resources":["echo PERM_OK > p.txt"]}]
+PASS  2  page shows it: count, card and decisions
+PASS  3  after a browser reload it is the same single item
+PASS  4  after a Control Plane restart it is there and confirmed
+PASS  5  the runtime got the decision exactly once - [["COMPLETED",1]]
+PASS  6  closed with proof - {"command_id":"hq-ses-0159dd2691b0b8a3bd6e-a1-perm-per_2c51b2f4f001L7zdk4cvMG4tXH-1","command_state":"COMPLETED","source":"command_ledger"}
+PASS  7  nothing pending any more
+PASS  8  a rejection reaches the runtime once and closes the item - [{"command_id":"hq-ses-72200335c49fc84f651d-a1-perm-per_2c51c261a001v2MdiAlZkZUhD3-1","command_state":"COMPLETED","source":"command_ledger"},"failed"]
+PASS  9  and leaves nothing pending - {"acknowledged":0,"active":0,"open":0,"unverified":0}
+PASS  10 lost answer, reload: the request is found, one session, nothing to resend - 2 -> 3
+PASS  11 never arrived: still listed after a reload, no session
+PASS  12 sent again: exactly one session, banner gone
+PASS  13 the same words on purpose are a new session
+PASS  no page errors
+NOT-OK 0
