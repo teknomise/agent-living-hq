@@ -76,6 +76,23 @@ docs/                  # architecture + refactoring notes
 
 ## Housekeeping
 
+**Wajib setiap selesai satu tugas** (ketetapan Aris, 24 Des 2026). Tugas belum selesai, dan laporan akhir belum boleh dikirim, sebelum semua ini dijalankan:
+
+1. **Ukur dulu**: catat `df -h /` dan ukuran folder sementara sesi.
+2. **Simpan bukti** yang diperlukan ke `docs/verification/`, baru hapus.
+3. **Hentikan milik sendiri**: kontainer, server, dan proses latar yang dibuat tugas ini, menurut nama atau ID.
+4. **Hapus buatan sendiri**: folder target/build dan salinannya, `work_*`, tembolok cargo/npm khusus uji, salinan biner, database uji, tangkapan layar sementara. Salinan target untuk uji mutasi dihapus segera sesudah uji mutasi selesai, tidak menunggu akhir tugas.
+5. **Batas sisa**: paling banyak 500 MB di folder sementara sesi, hanya skrip dan biner yang dipakai tahap berikutnya. Lebih dari itu perlu izin Aris.
+6. **Periksa ulang**: tidak ada kontainer atau proses tugas yang tertinggal, `git status` hanya berisi perubahan yang dimaksud, dan ukur disk lagi.
+7. **Laporkan**: disk sebelum dan sesudah, yang dihapus, yang sengaja disisakan dan alasannya.
+
+Batasnya:
+
+- Sebelum pekerjaan yang membuat berkas besar (build, uji mutasi, salinan target), sisa disk sistem wajib minimal 10 GB. Kurang dari itu: housekeeping dulu.
+- Yang bukan buatan tugas ini (tembolok build Docker bersama, `/tmp` milik projek lain, volume, image) tidak dihapus tanpa izin Aris. Sebut nama dan ukurannya di laporan.
+- Lihat isinya sebelum menghapus. Yang sedang dibuka proses lain tidak dihapus.
+- `docs/verification/e02-1-r1/closure/` tidak disentuh.
+
 - Remove temporary screenshots, scratch files, generated experiments created by the session; preserve curated verification evidence + docs + source + tests; `docs/verification/refactoring-closure/`.
 - Review final diff; check for accidental generated artifacts (`dist`, `node_modules`, `.playwright-mcp`, QA shots).
 - Verify no secrets; lockfile integrity; docs match actual implementation.
