@@ -1,3 +1,4 @@
+import type { ServerContinuity } from './continuity';
 // E02 frontend API client: cookie-authenticated calls to the Control
 // Plane only. Session credentials live exclusively in the HttpOnly
 // cookie (never JS-readable storage). Mutations carry the CSRF header.
@@ -374,6 +375,23 @@ export const api = {
   },
   respondAttention(id: string, action: 'approve_once' | 'reject' | 'dismiss'): Promise<ServerAttentionItem> {
     return request('POST', `/attention/${encodeURIComponent(id)}/respond`, { action });
+  },
+  continuity(sessionId: string): Promise<ServerContinuity> {
+    return request('GET', `/sessions/${encodeURIComponent(sessionId)}/continuity`);
+  },
+  recover(
+    sessionId: string,
+    action: string,
+    attemptId: string,
+    phase: string,
+    seen?: string | null,
+  ): Promise<ServerContinuity> {
+    return request('POST', `/sessions/${encodeURIComponent(sessionId)}/recovery`, {
+      action,
+      attempt_id: attemptId,
+      phase,
+      ...(seen ? { seen } : {}),
+    });
   },
   /** What became of a request this browser sent (E0403-R2). */
   findRequest(clientRequestId: string): Promise<{ found: boolean; session_id?: string }> {

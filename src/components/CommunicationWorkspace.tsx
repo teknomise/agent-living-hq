@@ -1,3 +1,4 @@
+import { ContinuityPanel } from './ContinuityPanel';
 import { AttentionCards } from './AttentionCards';
 import { RuntimePermissionCards } from './RuntimePermissionCards';
 import { useState, type ReactNode } from 'react';
@@ -485,6 +486,8 @@ export function SessionContextInspector({
                 </div>
               </div>
             </div>
+
+            {session.runtime && <ContinuityPanel sessionId={session.id} />}
 
             {/* Unresolved Attention Items for This Session */}
             <div className="space-y-2">

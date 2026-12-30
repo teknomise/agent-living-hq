@@ -141,6 +141,8 @@ const TEXTS: Record<string, string> = {
   STALE_COMMAND: 'Perintah ini untuk instruksi sebelumnya, jadi tidak diterapkan.',
   ATTENTION_CLOSED: 'Permintaan ini sudah tidak berlaku. Tidak ada yang dikirim.',
   ATTENTION_UNVERIFIED: 'Belum dapat dipastikan runtime masih menunggu jawaban ini. Tidak ada yang dikirim.',
+  ACTION_NOT_AVAILABLE: 'Tindakan ini tidak bisa dilakukan sekarang.',
+  STOP_IN_PROGRESS: 'Penghentian sedang berjalan.',
 };
 
 export function commandErrorText(err: unknown, fallback: string): string {
