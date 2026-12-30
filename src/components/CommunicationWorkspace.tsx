@@ -202,11 +202,26 @@ export function CommunicationWorkspace({
                   ? 'bg-[#0D221A] border-hq-green/45 text-hq-green'
                   : activeSession.status === 'disconnected'
                   ? 'bg-[#261216] border-hq-red/45 text-hq-red'
+                  : activeSession.status === 'queued'
+                  ? 'bg-transparent border-dashed border-hq-muted text-hq-platinum'
                   : 'bg-[#122232] border-hq-gunmetal/65 text-hq-platinum'
               }`}
             >
               {activeSession.statusLabel ?? activeSession.status}
             </span>
+
+            {activeSession.runtime?.queue && onStopSession && (
+              <button
+                type="button"
+                onClick={() => onStopSession(activeSession.id)}
+                disabled={actionBusy || !activeSession.runtime.queue.canCancel}
+                title="Keluarkan instruksi ini dari antrean; belum ada proses yang dijalankan"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#122232] hover:bg-hq-steel border border-hq-gunmetal/65 text-[11.5px] font-medium text-hq-platinum transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Batalkan antrean</span>
+              </button>
+            )}
 
             {activeSession.runtime?.running && onStopSession && (
               <button

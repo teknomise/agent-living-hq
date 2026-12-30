@@ -99,7 +99,7 @@ export interface ServerPermission {
 
 /** E04.02: what is known about the runtime right now. A view; `status` decides what has ended. */
 export interface ServerLifecycle {
-  /** not_started | initializing | starting | running | waiting_permission | stopping | force_stopping | verifying_stop | unverified | ended */
+  /** queued | not_started | initializing | starting | running | waiting_permission | stopping | force_stopping | verifying_stop | unverified | ended */
   runtime_state: string;
   /** alive | stopped | unverifiable | not_started */
   runtime_liveness: string;
@@ -116,7 +116,36 @@ export interface ServerLifecycle {
   termination: { state: string; forced: boolean | null; ended_by: string | null };
   containment: { level: string; missing?: string[] };
   failure: { code: string; detail?: string | null; since_ms?: number | null } | null;
-  actions: Record<'stop' | 'send_message' | 'answer_permission', { available: boolean; reason: string | null }>;
+  actions: Record<'stop' | 'send_message' | 'answer_permission', { available: boolean; reason: string | null }> & {
+    /** E04.03: take the instruction out of the queue. */
+    cancel_queue?: { available: boolean; reason: string | null };
+  };
+}
+
+/** E04.03: where an instruction stands. */
+export interface ServerQueue {
+  entry_id: string;
+  attempt_id: string;
+  /** WAITING | DISPATCHED | CANCELLED */
+  state: string;
+  /** Among everything that waits on this server; null = it does not wait. */
+  position: number | null;
+  priority: number;
+  enqueued_ms: number;
+  decided_ms: number | null;
+  /** The first of `reasons`; null = not looked at yet. */
+  reason: string | null;
+  reasons: { code: string }[];
+}
+
+/** E04.04: the right to write into the workspace, held by one attempt at a time. */
+export interface ServerWorkspaceReservation {
+  attempt_id: string;
+  /** held | released */
+  state: string;
+  generation: number;
+  acquired_ms: number;
+  released_ms: number | null;
 }
 
 interface ServerAmounts {
@@ -129,7 +158,7 @@ type Measured<T> = { [K in keyof T]: T[K] | null };
 /** E04.05: what the last attempt was given, and what it uses. null = not known. */
 export interface ServerAttemptResources {
   reservation: {
-    /** held | released | released_without_end | not_recorded */
+    /** none | held | released | released_without_end | not_recorded */
     state: string;
     amounts: ServerAmounts | null;
     policy_revision: string | null;
@@ -171,6 +200,7 @@ export interface ServerResources {
   reserved: ServerAmounts;
   used_by_executions: Measured<ServerAmounts>;
   admission: { decision: string; reasons: { code: string }[] } | null;
+  queue?: { waiting: number; paused: boolean };
 }
 
 export interface ServerSession {
@@ -180,7 +210,7 @@ export interface ServerSession {
   runtime: string;
   native_session_id: string | null;
   model: string | null;
-  /** starting | running | completed | failed | cancelled | cancel_unverified | unknown */
+  /** queued | starting | running | completed | failed | cancelled | cancel_unverified | unknown */
   status: string;
   title: string;
   created_ms: number;
@@ -195,6 +225,8 @@ export interface ServerSession {
   acceptance?: ServerAcceptance;
   lifecycle?: ServerLifecycle | null;
   resources?: ServerAttemptResources | null;
+  queue?: ServerQueue | null;
+  workspace_reservation?: ServerWorkspaceReservation | null;
 }
 
 export class ApiError extends Error {

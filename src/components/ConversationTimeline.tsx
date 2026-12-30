@@ -525,7 +525,11 @@ export function ConversationTimeline({
           session.status !== 'historical' &&
           session.status !== 'disconnected' && (
             <div className="flex items-center gap-2.5 pt-1 text-[12px] text-hq-platinum">
-              <span className="w-3.5 h-3.5 rounded-full border-2 border-hq-gold-primary/25 border-t-hq-gold-primary animate-spin-slow shrink-0" />
+              {session.status === 'queued' ? (
+                <Clock className="w-3.5 h-3.5 text-hq-muted shrink-0" />
+              ) : (
+                <span className="w-3.5 h-3.5 rounded-full border-2 border-hq-gold-primary/25 border-t-hq-gold-primary animate-spin-slow shrink-0" />
+              )}
               <span>{session.workingLabel}</span>
             </div>
           )}
@@ -566,7 +570,9 @@ export function MessageComposer({
   };
 
   const runtimeBlock = session.runtime
-    ? session.runtime.running
+    ? session.runtime.queue
+      ? 'Instruksi masih mengantre — instruksi berikutnya dapat dikirim setelah gilirannya selesai atau dibatalkan.'
+      : session.runtime.running
       ? 'Eksekusi sedang berjalan — instruksi berikutnya dapat dikirim setelah selesai atau dihentikan.'
       : !session.runtime.canFollowUp
         ? 'Instruksi lanjutan belum tersedia: native session ID belum teramati dari runtime.'

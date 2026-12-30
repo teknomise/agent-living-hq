@@ -10,6 +10,7 @@ import type { ServerAttempt, ServerSession } from './api';
 import type { LiveStreamState } from './liveStream';
 import { parseOpenCodeOutput } from './opencodeEvents';
 import { lifecycleText, lifecycleView } from './lifecycle';
+import { queueRows, queueText, waiting, workLabel } from './queue';
 import { resourceRows } from './resources';
 
 export const UNVERIFIED = 'UNVERIFIED';
@@ -31,13 +32,18 @@ export function attemptText(attempt: ServerAttempt, live: LiveStreamState | null
 export function isRunning(session: ServerSession): boolean {
   const attempts = session.attempts ?? [];
   const last = attempts[attempts.length - 1];
+  // What waits in the queue has no process (E04.03).
+  if (session.status === 'queued' || last?.phase === 'QUEUED') return false;
   // An unverified stop (R2A) is unresolved, but it is not a process HQ can show as running.
   if (last) return !last.terminal && last.phase !== 'CANCEL_UNVERIFIED';
   return session.status === 'starting' || session.status === 'running';
 }
 
 function statusFor(session: ServerSession): AgentSession['status'] {
+  if (isRunning(session) && (session.pending_permissions ?? []).length > 0) return 'needs-you';
   switch (session.status) {
+    case 'queued':
+      return 'queued'; // accepted, nothing started
     case 'running':
       return 'live'; // Executor reported RUNNING for a live process tree
     case 'unknown':
@@ -51,6 +57,7 @@ export function runtimeIdentity(session: ServerSession): RuntimeIdentity {
   const attempts = session.attempts ?? [];
   const last = attempts[attempts.length - 1];
   const running = isRunning(session);
+  const queued = waiting(session);
   return {
     hqSessionId: session.id,
     nativeSessionId: session.native_session_id,
@@ -92,7 +99,14 @@ export function runtimeIdentity(session: ServerSession): RuntimeIdentity {
         ? 'belum dinilai (menunggu manusia)'
         : session.acceptance.status,
     lifecycle: lifecycleView(session.lifecycle),
-    resources: resourceRows(session.resources),
+    queue: queued
+      ? {
+          position: queued.position,
+          text: queueText(queued),
+          canCancel: session.lifecycle?.actions.cancel_queue?.available ?? true,
+        }
+      : null,
+    resources: [...queueRows(session.queue, session.workspace_reservation), ...resourceRows(session.resources)],
     pendingPermissions: running
       ? (session.pending_permissions ?? []).map((p) => ({
           id: p.id,
@@ -112,6 +126,7 @@ function terminalNote(attempt: ServerAttempt): string | null {
     case 'FAILED':
       return `Eksekusi berakhir dengan kegagalan (exit ${attempt.exit?.code ?? '?'}).`;
     case 'CANCELLED':
+      if (!attempt.executor_session_id) return 'Dibatalkan saat mengantre; tidak ada proses yang pernah dijalankan.';
       return 'Eksekusi dihentikan oleh pengguna; Executor memverifikasi proses bersih.';
     case 'CANCEL_UNVERIFIED':
       return '⚠️ Penghentian diminta, tetapi proses belum terverifikasi berhenti. Instruksi baru diblokir sampai penghentian terbukti.';
@@ -121,6 +136,13 @@ function terminalNote(attempt: ServerAttempt): string | null {
     default:
       return null;
   }
+}
+
+/** Recorded by the server is not the same as sent: what waits, or was cancelled there, was never sent. */
+function deliveryOf(attempt: ServerAttempt): 'delivered' | 'queued' | undefined {
+  if (attempt.phase === 'QUEUED') return 'queued';
+  if (attempt.phase === 'CANCELLED' && !attempt.executor_session_id) return undefined;
+  return 'delivered';
 }
 
 export function toAgentSession(
@@ -140,7 +162,7 @@ export function toAgentSession(
       authorName: username,
       text: attempt.prompt,
       timestamp: clock(attempt.started_ms),
-      deliveryStatus: 'delivered', // recorded by the Control Plane journal
+      deliveryStatus: deliveryOf(attempt),
     });
     const parsed = parseOpenCodeOutput(attemptText(attempt, live), {
       complete: attempt.terminal || attempt.phase === 'CANCEL_UNVERIFIED',
@@ -172,7 +194,9 @@ export function toAgentSession(
   const ident = runtimeIdentity(session);
   const latest = attempts[attempts.length - 1];
   let workingLabel: string | undefined;
-  if (running) {
+  if (ident.queue) {
+    workingLabel = ident.queue.text;
+  } else if (running) {
     workingLabel =
       ident.lifecycle?.problem
         ? ident.lifecycle.problem
@@ -194,7 +218,7 @@ export function toAgentSession(
     roomId: 'development',
     runtimeProvider: 'opencode',
     runtime: ident,
-    statusLabel: session.status,
+    statusLabel: workLabel(session),
     status: statusFor(session),
     lastActivityAt: clock(session.last_activity_ms),
     lastActivitySummary: lastText ? lastText.replace(/\s+/g, ' ').slice(0, 120) : session.title,

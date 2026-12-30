@@ -50,6 +50,7 @@ const TEXTS: Record<string, string> = {
   PERMISSION_ALREADY_DECIDED: 'Permintaan izin ini sudah diputuskan. Keputusan pertama yang berlaku.',
   RUNTIME_BUSY: 'Runtime sedang dipakai sesi lain. Instruksi ini belum dijalankan; kirim lagi setelah sesi itu selesai.',
   CAPACITY_INSUFFICIENT: 'Server tidak punya cukup ruang. Instruksi ini belum dijalankan; coba lagi nanti.',
+  ATTEMPT_QUEUED: 'Instruksi sebelumnya masih mengantre. Tunggu gilirannya atau batalkan dulu.',
   POLICY_CHANGED: 'Kebijakan resource baru saja berubah. Instruksi ini belum dijalankan; kirim lagi.',
   LIMIT_NOT_APPLIED: 'Batas resource tidak dapat diterapkan, jadi instruksi ini tidak dijalankan.',
   RUNTIME_NOT_OWNED: 'Eksekusi ini dimulai oleh Executor sebelumnya. Executor sekarang tidak dapat menghentikannya.',

@@ -78,6 +78,11 @@ function getStatusPillStyle(status: AgentSession['status']): { label: string; cl
         label: 'Live',
         classes: 'bg-[#0D221A] border-hq-green/45 text-hq-green',
       };
+    case 'queued':
+      return {
+        label: 'Queued',
+        classes: 'bg-transparent border-dashed border-hq-muted text-hq-platinum',
+      };
     case 'idle':
       return {
         label: 'Idle',

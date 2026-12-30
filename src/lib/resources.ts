@@ -15,6 +15,14 @@ const REASON: Record<string, string> = {
   CONTAINMENT_UNVERIFIED: 'Penghentian proses tidak dapat dijamin di server ini.',
   LIMITS_NOT_ENFORCEABLE: 'Batas resource wajib, tetapi server ini belum dapat menerapkannya.',
   CAPACITY_UNKNOWN: 'Kapasitas server tidak dapat dibaca.',
+  WORKSPACE_BUSY: 'Workspace ini sedang ditulis oleh sesi lain.',
+  WORKSPACE_QUEUED: 'Ada instruksi lain yang lebih dulu mengantre untuk workspace ini.',
+  WORKSPACE_UNRESOLVED: '⚠️ Eksekusi sebelumnya di workspace ini belum terbukti berhenti, jadi workspace belum dilepas.',
+  WORKSPACE_UNAVAILABLE: '⚠️ Folder workspace tidak dapat dipakai.',
+  EXECUTOR_UNAVAILABLE: 'Executor belum dapat dihubungi.',
+  EXECUTOR_CLOSING: 'Executor sedang dimatikan.',
+  MAINTENANCE: 'Antrean ditahan operator untuk pemeliharaan.',
+  OWNER_REVOKED: '⚠️ Akses pemilik sesi ini dicabut.',
 };
 
 export function reasonText(code: string | null | undefined): string | null {
@@ -32,6 +40,7 @@ export function cpu(milli: number | null | undefined): string {
 }
 
 const RESERVATION: Record<string, string> = {
+  none: 'belum ada',
   held: 'ditahan',
   released: 'dibebaskan',
   released_without_end: 'dibebaskan; akhir belum terbukti',
@@ -61,7 +70,7 @@ export function resourceRows(r: ServerAttemptResources | null | undefined): [str
   return rows;
 }
 
-/** One line on the room there is, and why a session cannot start now (null = it can). */
+/** One line on the room there is, and why a new session would wait (null = it would not). */
 export function capacityView(r: ServerResources): { summary: string; blocked: string | null } {
   if (r.freshness === 'unknown' || !r.capacity) {
     return { summary: 'Kapasitas server belum diketahui.', blocked: null };
@@ -78,6 +87,9 @@ export function capacityView(r: ServerResources): { summary: string; blocked: st
   const old = r.freshness === 'stale' ? '⚠️ Data lama: ' : '';
   return {
     summary: `${old}${parts.join(' · ')}.`,
-    blocked: r.admission?.decision === 'refused' ? r.admission.reasons.map((x) => reasonText(x.code)).join(' ') : null,
+    blocked:
+      r.admission?.decision === 'refused'
+        ? `${r.admission.reasons.map((x) => reasonText(x.code)).join(' ')} Sesi baru akan mengantre.`
+        : null,
   };
 }

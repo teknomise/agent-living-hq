@@ -53,7 +53,7 @@ test('the capacity line shows the effective limit, and why nothing can start', (
   assert.match(free.summary, /Slot terpakai 0\/1 · memori tersedia 6\.0 GiB dari 8\.0 GiB/);
   assert.match(free.summary, /containment DEGRADED · batas belum diterapkan kernel/);
   const full = capacityView({ ...host, admission: { decision: 'refused', reasons: [{ code: 'DISK_PRESSURE' }, { code: 'NEW' }] } });
-  assert.equal(full.blocked, 'Ruang disk hampir habis. NEW');
+  assert.equal(full.blocked, 'Ruang disk hampir habis. NEW Sesi baru akan mengantre.');
   assert.match(capacityView({ ...host, freshness: 'stale' }).summary, /^⚠️ Data lama/);
 });
 

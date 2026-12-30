@@ -237,7 +237,9 @@ export interface RuntimeIdentity {
   acceptanceLabel: string;
   /** Status lifecycle dari server (E04.02), siap ditampilkan; null = server tidak mengirimnya. */
   lifecycle: { runtime: string; executor: string; heartbeatMs: number | null; termination: string; containment: string; problem: string | null; canStop: boolean } | null;
-  /** Pemakaian, reservasi, dan batas resource (E04.05): label dan nilai; kosong = server tidak mengirimnya. */
+  /** Instruksi terakhir masih mengantre (E04.03); null = tidak. */
+  queue: { position: number | null; text: string; canCancel: boolean } | null;
+  /** Antrean, hak tulis workspace, pemakaian, reservasi, dan batas resource (E04.03-E04.05): label dan nilai; kosong = server tidak mengirimnya. */
   resources: [string, string][];
 }
 
@@ -253,7 +255,7 @@ export interface AgentSession {
   runtime?: RuntimeIdentity;
   /** Evidence-based runtime state label (running / completed / cancelled / unknown ...). */
   statusLabel?: string;
-  status: 'live' | 'needs-you' | 'idle' | 'historical' | 'disconnected';
+  status: 'live' | 'needs-you' | 'queued' | 'idle' | 'historical' | 'disconnected';
   lastActivityAt: string;
   lastActivitySummary?: string;
   /** Monotonic local event time used to prevent stale activity overwrites. */

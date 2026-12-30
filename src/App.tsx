@@ -295,8 +295,8 @@ export default function App() {
   }, [authStatus, activeSessionId, sessionDetails, refreshDetail]);
 
   const anyRunning =
-    sessionList.some((s) => s.status === 'starting' || s.status === 'running') ||
-    Boolean(activeDetail && isRunning(activeDetail));
+    sessionList.some((s) => ['queued', 'starting', 'running'].includes(s.status)) ||
+    Boolean(activeDetail && (activeDetail.status === 'queued' || isRunning(activeDetail)));
   useEffect(() => {
     if (authStatus !== 'authed' || !anyRunning) return;
     const timer = window.setInterval(() => {

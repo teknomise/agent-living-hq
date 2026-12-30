@@ -4,6 +4,7 @@ import type { ServerLifecycle } from './api';
 import type { RuntimeIdentity } from '../types/agentHq';
 
 const RUNTIME: Record<string, string> = {
+  queued: 'Mengantre',
   not_started: 'Belum pernah berjalan',
   initializing: 'Menyiapkan runtime',
   starting: 'Memulai',

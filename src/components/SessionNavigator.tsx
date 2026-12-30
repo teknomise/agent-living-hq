@@ -46,6 +46,12 @@ function getObservedStatusMeta(status: AgentSession['status']): {
         dotClass: 'bg-hq-green',
         textClass: 'text-hq-green',
       };
+    case 'queued':
+      return {
+        label: 'Queued',
+        dotClass: 'border border-hq-platinum',
+        textClass: 'text-hq-platinum',
+      };
     case 'idle':
       return {
         label: 'Idle',

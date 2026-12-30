@@ -492,6 +492,8 @@ export function UnifiedHUD({
                               ? 'bg-hq-green'
                               : s.status === 'disconnected'
                               ? 'bg-hq-red'
+                              : s.status === 'queued'
+                              ? 'border border-hq-platinum'
                               : 'bg-hq-muted'
                           }`}
                         />
