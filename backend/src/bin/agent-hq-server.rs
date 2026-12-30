@@ -90,6 +90,8 @@ struct AppState {
     attention_grace: Duration,
     /// First pause before a refused instruction is tried again (E0403-R1).
     queue_backoff_ms: i64,
+    /// The first pause after a provider failure that names no time (E04.10).
+    quota_backoff_ms: i64,
     queue_paused: bool,
     /// May revoke accounts. (There are no roles yet.)
     operator: String,
@@ -555,6 +557,7 @@ async fn executor_status(
     let seen = executor_seen(&state);
     let mut v = seen.view();
     v["containment"] = seen.containment_view();
+    v["runtime"] = seen.runtime.clone();
     v["heartbeat_ms"] = json!(state.heartbeat_every.as_millis() as u64);
     v["heartbeat_timeout_ms"] = json!(state.heartbeat_timeout.as_millis() as u64);
     (StatusCode::OK, Json(v))
@@ -2277,6 +2280,9 @@ async fn main() {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(30_000),
         ),
+        quota_backoff_ms: env_any(&["AHQ_QUOTA_BACKOFF_MS"])
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(agent_hq_backend::quota::BACKOFF_MS),
         queue_backoff_ms: env_any(&["AHQ_QUEUE_BACKOFF_MS"])
             .and_then(|v| v.parse().ok())
             .unwrap_or(2000)

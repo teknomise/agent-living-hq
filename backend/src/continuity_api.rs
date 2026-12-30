@@ -12,6 +12,7 @@ use agent_hq_backend::command_ledger::{
     command_digest, CommandKind, CommandState, NewCommand, Opened,
 };
 use agent_hq_backend::journal::Journal;
+use agent_hq_backend::quota::{self, Limit};
 use agent_hq_backend::recovery::{self, Facts};
 use agent_hq_backend::session_state::AttemptPhase;
 use agent_hq_backend::session_store::{AttemptOut, SessionRows};
@@ -399,7 +400,45 @@ pub(super) async fn take_all_open(state: &AppState) {
 // --------------------------------------------------------------------------- reading
 
 /// Everything recovery decides on, read now.
+/// What is known about the provider of this session (E04.10). Nothing observed is said as that.
+/// What is left of a subscription is never stated: the runtime does not tell it.
+fn provider_view(limits: &[Limit], session_model: &str, route: Option<&str>) -> Vec<Value> {
+    let now = agent_hq_backend::events::now_ms() as i64;
+    let mut all: Vec<Value> = limits
+        .iter()
+        .filter(|l| l.applies(session_model, route))
+        .map(|l| {
+            json!({
+                "model": (!l.model.is_empty()).then_some(&l.model),
+                "status": l.status,
+                "reason": (!l.reason.is_empty()).then_some(&l.reason),
+                "error_type": (!l.error_type.is_empty()).then_some(&l.error_type),
+                "observed_ms": l.observed_ms,
+                "retry_at_ms": (l.retry_at_ms > now).then_some(l.retry_at_ms),
+                "retry_source": (l.retry_at_ms > now).then_some(&l.retry_source),
+                "holds": l.holds(now),
+                "fresh": l.is_fresh(now),
+                "remaining": "unsupported",
+            })
+        })
+        .collect();
+    if all.is_empty() {
+        all.push(json!({
+            "model": (!session_model.is_empty()).then_some(session_model),
+            "status": quota::UNKNOWN, "reason": null, "error_type": null, "observed_ms": null,
+            "retry_at_ms": null, "retry_source": null, "holds": false, "fresh": false,
+            "remaining": "unsupported",
+        }));
+    }
+    all
+}
+
 struct Look {
+    limits: Vec<Limit>,
+    /// The configuration in force for a new session here; only asked while it decides something.
+    route: Option<String>,
+    /// What the Executor last said its runtime is; null = it has not.
+    runtime: Value,
     rows: SessionRows,
     facts: Facts<'static>,
     latest: Option<Checkpoint>,
@@ -425,6 +464,10 @@ async fn look(state: &AppState, sid: &str) -> Result<Look, ApiResult> {
         .ok_or_else(|| sessions_api::err(StatusCode::NOT_FOUND, "NOT_FOUND", "unknown session"))?;
     let all = journal
         .checkpoints(sid)
+        .await
+        .map_err(sessions_api::journal_failure)?;
+    let limits = journal
+        .limits()
         .await
         .map_err(sessions_api::journal_failure)?;
     let history = all
@@ -541,7 +584,16 @@ async fn look(state: &AppState, sid: &str) -> Result<Look, ApiResult> {
                 .any(|a| a.attempt_phase().is_unresolved()),
         workspace_needs_review: workspace["needs_review"] == true || absorbed.is_some(),
     };
+    let route = match rows.session.model.is_empty() {
+        true if limits.iter().any(|l| !l.routes.is_empty()) => {
+            sessions_api::route_of(state, &journal, &rows.session.workspace_id).await
+        }
+        _ => None,
+    };
     Ok(Look {
+        limits,
+        route,
+        runtime: super::executor_seen(state).runtime,
         rows,
         facts,
         latest,
@@ -588,7 +640,14 @@ impl Look {
             })
         });
         let last = self.rows.attempts.last();
+        let provider = provider_view(
+            &self.limits,
+            &self.rows.session.model,
+            self.route.as_deref(),
+        );
         json!({
+            "provider": provider,
+            "runtime": self.runtime,
             "session_id": self.rows.session.sid,
             "attempt_id": last.map(|a| a.attempt_id.clone()),
             "phase": last.map(|a| a.phase.clone()),

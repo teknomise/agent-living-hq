@@ -89,7 +89,10 @@ impl Journal {
         self.record_version(12).await?;
         // E04.08, E04.09: checkpoints and the audit of recovery actions (`checkpoint`).
         self.migrate_v13().await?;
-        self.record_version(13).await
+        self.record_version(13).await?;
+        // E04.10: what the runtime reported about providers (`quota`).
+        self.migrate_v14().await?;
+        self.record_version(14).await
     }
 
     /// E04.05: what an attempt was given, and the row every admission has to pass. Older attempts

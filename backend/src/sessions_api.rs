@@ -33,6 +33,7 @@ use agent_hq_backend::command_ledger::{
 use agent_hq_backend::db::DbError;
 use agent_hq_backend::liveness::{lifecycle, retry_pause_ms, Facts, Link, Slots};
 use agent_hq_backend::queue_store::Enqueue;
+use agent_hq_backend::quota;
 use agent_hq_backend::request_identity::{clip, task_text, RequestPayload};
 use agent_hq_backend::resources::{
     decide, Amounts, Held, Reason, Report, SLOT_EXHAUSTED, UNRESOLVED_EXECUTION,
@@ -770,6 +771,83 @@ pub(super) async fn reconcile_attempt(
     outcome
 }
 
+/// What the runtime reported about its provider while it ran `attempt` (E04.10).
+/// The digest of the configuration that would choose the model of a new session in this workspace,
+/// asked of the Executor. `None`: it cannot be asked now.
+pub(super) async fn route_of(
+    state: &AppState,
+    journal: &agent_hq_backend::journal::Journal,
+    workspace_id: &str,
+) -> Option<String> {
+    let w = journal.get_workspace(workspace_id).await.ok()??;
+    let dir = resolve_workspace_dir(state, &w.canonical_path).ok()?;
+    let request = json!({
+        "protocol_version": 1,
+        "type": "RouteQuery",
+        "session_id": "",
+        "payload": {"workdir": dir},
+    });
+    let answer = ipc_call(state, request).await.ok()?;
+    let route = answer["route"].as_str().filter(|r| !r.is_empty())?;
+    Some(route.to_string())
+}
+
+async fn observe_provider(
+    state: &AppState,
+    journal: &agent_hq_backend::journal::Journal,
+    attempt: &AttemptOut,
+    driver: &Value,
+) -> Result<(), String> {
+    let report = &driver["provider"];
+    if !report.is_object() {
+        return Ok(());
+    }
+    let model = driver["model"].as_str().unwrap_or("");
+    let event_id = str_of(report, "event_id");
+    let observed_ms = report["observed_ms"].as_i64().unwrap_or(0);
+    // The first instruction of a session goes to whatever a new session gets, under the
+    // configuration the Executor saw when it started it.
+    let route = match attempt.attempt_no {
+        1 => driver["route"].as_str().unwrap_or(""),
+        _ => "",
+    };
+    if report["ok"] == true {
+        return journal
+            .limit_succeeded(model, route, &attempt.attempt_id, event_id, observed_ms)
+            .await
+            .map_err(|e| format!("{e:?}"));
+    }
+    let report = quota::Report {
+        event_id: event_id.to_string(),
+        error_type: str_of(report, "type").to_string(),
+        message: str_of(report, "message").to_string(),
+        retry_after_ms: report["retry_after_ms"].as_i64(),
+        next_retry_ms: report["next_retry_ms"].as_i64(),
+        observed_ms,
+    };
+    let limits = journal.limits().await.map_err(|e| format!("{e:?}"))?;
+    let before = limits.iter().find(|l| l.model == model);
+    let Some(mut row) = quota::Limit::after(
+        before,
+        model,
+        &attempt.attempt_id,
+        &report,
+        state.quota_backoff_ms,
+    ) else {
+        return Ok(());
+    };
+    row.chosen_by(route);
+    journal
+        .put_limit(&row)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    eprintln!(
+        "[agent-hq-server] provider {model}: {} ({})",
+        row.status, row.error_type
+    );
+    Ok(())
+}
+
 async fn reconcile_once(state: &AppState, sid: &str, attempt_no: i64) -> Result<Recon, String> {
     let journal = state
         .journal
@@ -895,6 +973,12 @@ async fn reconcile_once(state: &AppState, sid: &str, attempt_no: i64) -> Result<
             return Err(message);
         }
     };
+    // E04.10: before this pass can end the attempt and so free the queue behind it.
+    // What is learned about a provider is extra: failing to store it must not keep the end of the
+    // attempt from being recorded, and with it the slot and the workspace.
+    if let Err(e) = observe_provider(state, &journal, &attempt, &resp["driver"]).await {
+        eprintln!("[agent-hq-server] session {sid}: provider state not stored: {e}");
+    }
     let boot = str_of(&resp, "host_boot_id");
     // An end that was recorded AND proven speaks for itself; an unproven one does not stand in the
     // way of the proof a new boot gives.

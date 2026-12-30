@@ -63,6 +63,7 @@ pub struct ExecutorSeen {
     pub replaced_ms: u64,
     /// The Executor's own account of its means.
     pub containment: Value,
+    pub runtime: Value,
     /// Native executions it allows at a time. Kept when it is replaced, until the next one says.
     pub slots: Slots,
     /// Its last account of resources, and when it came.
@@ -89,6 +90,7 @@ impl Default for ExecutorSeen {
             previous_instance_id: String::new(),
             replaced_ms: 0,
             containment: Value::Null,
+            runtime: Value::Null,
             slots: Slots::Limited(1),
             resources: None,
         }
@@ -114,6 +116,10 @@ impl ExecutorSeen {
         if answer["containment"].is_object() {
             self.containment = answer["containment"].clone();
         }
+        // The version is asked after the start: an answer without one says nothing.
+        if answer["opencode"]["version"].is_string() || self.runtime.is_null() {
+            self.runtime = answer["opencode"].clone();
+        }
         if let Some(limited) = answer["slots"]["limited"].as_bool() {
             self.slots = match answer["slots"]["count"].as_u64() {
                 _ if !limited => Slots::Unlimited,
@@ -130,6 +136,7 @@ impl ExecutorSeen {
         if replaced {
             self.previous_instance_id = std::mem::take(&mut self.instance_id);
             self.replaced_ms = now;
+            self.runtime = answer["opencode"].clone();
             if !answer["containment"].is_object() {
                 self.containment = Value::Null; // that was about the earlier one
             }

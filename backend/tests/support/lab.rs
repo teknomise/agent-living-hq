@@ -238,3 +238,9 @@ fn prompts(h: &Harness) -> usize {
     let started = |l: &&str| l.starts_with("prompt ");
     oc_log(h).lines().filter(started).count()
 }
+
+impl Lab {
+    fn file_exists(&self, name: &str) -> bool {
+        self.h.workspace_root.join("e03-ws").join(name).exists()
+    }
+}

@@ -57,7 +57,8 @@ struct Config {
     /// How old a measurement of an execution may get while somebody asks about it.
     sample_every: Duration,
     // POC03 additions: native OpenCode integration.
-    opencode_bin: PathBuf,
+    /// `None`: not named in configuration, so no native execution is started.
+    opencode_bin: Option<PathBuf>,
     opencode_model: Option<String>,
     /// E03.02: true (default) memakai API server resmi `opencode serve`;
     /// AHQ_OPENCODE_TRANSPORT=cli mempertahankan jalur PTY `opencode run` POC03
@@ -123,9 +124,9 @@ impl Config {
             sample_every: Duration::from_millis(
                 parse_ms("AHQ_RESOURCE_SAMPLE_MS", 5000).clamp(1000, 60_000),
             ),
-            opencode_bin: env_path(
-                "POC03_OPENCODE_BIN",
-                PathBuf::from("/workspace/poc03run/bin/opencode"),
+            opencode_bin: agent_hq_backend::runtime::binary(
+                std::env::var("AHQ_OPENCODE_BIN").ok(),
+                std::env::var("POC03_OPENCODE_BIN").ok(),
             ),
             opencode_model: std::env::var("POC03_MODEL")
                 .ok()
@@ -223,6 +224,10 @@ struct DriverState {
     cancelling: bool,
     /// The runtime accepted the instruction.
     prompted: bool,
+    /// What the runtime last said about its provider (E04.10); null = nothing.
+    provider: Value,
+    /// The configuration that chose the model of this execution, as a digest.
+    route: String,
 }
 
 fn spool_path_for(shared: &Shared, stream_id: &str) -> PathBuf {
@@ -367,7 +372,8 @@ impl SessionEntry {
     fn driver_json(&self) -> Value {
         match &self.driver {
             Some(d) => {
-                json!({"model": d.model, "pending_permissions": d.pending, "transport": "server"})
+                json!({"model": d.model, "pending_permissions": d.pending, "transport": "server",
+                       "provider": d.provider, "route": d.route})
             }
             None => json!({"transport": "cli"}),
         }
@@ -436,6 +442,8 @@ struct Shared {
     native_open: std::sync::Mutex<BTreeSet<String>>,
     /// Held while a native execution is admitted and started.
     native_gate: tokio::sync::Mutex<()>,
+    /// What the configured runtime says it is; `None` until it was asked.
+    runtime_version: std::sync::Mutex<Option<String>>,
     progress: std::sync::Mutex<HashMap<String, Progress>>,
     /// Tokens of the executions that have an entry here.
     tracked: std::sync::Mutex<HashSet<String>>,
@@ -1116,8 +1124,8 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
     }
     let msg_type = req_str(obj, "type")?;
     match msg_type.as_str() {
-        "SpawnRequest" | "CancelRequest" | "QueryState" | "InputRequest" | "Ping" | "EventFeed" => {
-        }
+        "SpawnRequest" | "CancelRequest" | "QueryState" | "InputRequest" | "Ping" | "EventFeed"
+        | "RouteQuery" => {}
         other => return Err(format!("unknown message type {other}")),
     }
     let request_id = req_str(obj, "request_id")?;
@@ -1158,6 +1166,7 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
         "InputRequest" => &["data"],
         "EventFeed" => &["after_seq", "limit"],
         "Ping" => &["admission"],
+        "RouteQuery" => &["workdir"],
         _ => &[],
     };
     for key in payload_obj.keys() {
@@ -1567,8 +1576,18 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
         );
         err_response(&parsed.request_id, LIMIT_NOT_APPLIED, why)
     };
+    let Some(mut exe) = shared.config.opencode_bin.clone() else {
+        let why = "no OpenCode binary is named (AHQ_OPENCODE_BIN, a full path)";
+        record_terminal_quiet(
+            shared,
+            principal,
+            &parsed.idempotency_key,
+            false,
+            &format!("{NOT_SPAWNED}:{why}"),
+        );
+        return err_response(&parsed.request_id, NOT_SPAWNED, why);
+    };
     // Limits that can be enforced are never quietly left out.
-    let mut exe = shared.config.opencode_bin.clone();
     let mut group = None;
     if let (Ok(cgroups), Some(limits)) = (&shared.cgroups, &limits) {
         let made = std::env::current_exe()
@@ -1675,7 +1694,10 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
         next_seq: 1,
         last_output_chars: 0,
         driver: if server_mode {
-            Some(DriverState::default())
+            Some(DriverState {
+                route: route_of(shared, Some(&workdir_name)),
+                ..DriverState::default()
+            })
         } else {
             None
         },
@@ -2136,6 +2158,7 @@ fn native_event_kept(t: &str) -> bool {
         || t == "session.step.ended"
         || t == "session.step.failed"
         || t == "session.usage.updated"
+        || t == "session.retry.scheduled"
         || t.starts_with("session.execution.")
         || t.starts_with("permission.")
 }
@@ -2254,6 +2277,71 @@ async fn fetch_model(api: &Api, native: &str) -> Option<String> {
     })
 }
 
+/// What one runtime event says about the provider (E04.10): an answer, or a failure whose type the
+/// runtime itself names as the provider's, with the time it gave if it gave one.
+/// What decides the model a new session gets in the workspace `name`; empty without a name.
+fn route_of(shared: &Shared, name: Option<&str>) -> String {
+    let Some(name) = name.filter(|n| !n.is_empty()) else {
+        return String::new();
+    };
+    agent_hq_backend::runtime::route_fingerprint(
+        |key| std::env::var(key).ok(),
+        &shared.config.workspace_root.join(name),
+    )
+}
+
+/// Ask the configured runtime what it is. Nothing else is started and nothing is sent.
+async fn ask_version(shared: Arc<Shared>) {
+    let Some(bin) = shared.config.opencode_bin.clone() else {
+        eprintln!("[poc03-executor] no OpenCode binary is configured (AHQ_OPENCODE_BIN)");
+        return;
+    };
+    let mut command = tokio::process::Command::new(&bin);
+    command
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let said = tokio::time::timeout(Duration::from_secs(20), command.output()).await;
+    let version = match said {
+        Ok(Ok(out)) if out.status.success() => {
+            agent_hq_backend::runtime::version_of(&String::from_utf8_lossy(&out.stdout))
+        }
+        _ => None,
+    };
+    eprintln!(
+        "[poc03-executor] opencode {} version={} compatibility={}",
+        bin.display(),
+        version.as_deref().unwrap_or("unknown"),
+        agent_hq_backend::runtime::compatibility(version.as_deref())
+    );
+    *shared.runtime_version.lock().expect("version mutex") = version;
+}
+
+fn provider_report(ty: &str, ev: &Value) -> Option<Value> {
+    let event_id = ev.get("id").and_then(Value::as_str).unwrap_or("");
+    let observed_ms = now_ms() as i64;
+    if ty == "session.execution.succeeded" {
+        return Some(json!({"ok": true, "event_id": event_id, "observed_ms": observed_ms}));
+    }
+    let retry = ty == "session.retry.scheduled";
+    if !retry && ty != "session.step.failed" && ty != "session.execution.failed" {
+        return None;
+    }
+    let kind = ev.pointer("/data/error/type").and_then(Value::as_str)?;
+    if !kind.starts_with("provider.") {
+        return None;
+    }
+    let message = ev.pointer("/data/error/message").and_then(Value::as_str);
+    Some(json!({
+        "event_id": event_id,
+        "observed_ms": observed_ms,
+        "type": kind,
+        "message": message.unwrap_or("").chars().take(300).collect::<String>(),
+        "retry_after_ms": ev.pointer("/data/error/retryAfterMs").and_then(Value::as_i64),
+        "next_retry_ms": retry.then(|| ev.pointer("/data/at").and_then(Value::as_i64)).flatten(),
+    }))
+}
+
 async fn driver_terminal(shared: &Arc<Shared>, sid: &str, success: bool, outcome: &str) {
     let Some(entry_arc) = get_entry(shared, sid) else {
         return;
@@ -2268,8 +2356,9 @@ async fn driver_terminal(shared: &Arc<Shared>, sid: &str, success: bool, outcome
     if cancelling {
         return; // handle_cancel merekam akhir eksekusi
     }
+    // Also after a failure: what is said about a provider is said about a model.
     let model = match (&api, &native) {
-        (Some(api), Some(n)) if success => fetch_model(api, n).await,
+        (Some(api), Some(n)) => fetch_model(api, n).await,
         _ => None,
     };
     let mut e = entry_arc.lock().await;
@@ -2277,7 +2366,7 @@ async fn driver_terminal(shared: &Arc<Shared>, sid: &str, success: bool, outcome
         return;
     }
     if let Some(d) = e.driver.as_mut() {
-        d.model = model.clone();
+        d.model = model.clone().or(d.model.take());
         d.pending.clear();
     }
     // Server hanya dipakai untuk eksekusi ini: tutup pohon prosesnya dan
@@ -2361,10 +2450,17 @@ async fn run_driver(
         if is_terminal(&entry_arc).await {
             return Ok(());
         }
-        if let Ok((200, _)) = api
+        if let Ok((200, info)) = api
             .request("GET", "/api/info", None, Duration::from_secs(2))
             .await
         {
+            // The server that runs says it better than the question at start.
+            if let Some(v) = info["version"]
+                .as_str()
+                .and_then(agent_hq_backend::runtime::version_of)
+            {
+                *shared.runtime_version.lock().expect("version mutex") = Some(v);
+            }
             ready = true;
             break;
         }
@@ -2475,6 +2571,16 @@ async fn run_driver(
                     driver_terminal(shared, sid, ok, &outcome).await;
                     return Ok(());
                 }
+                // E0407-R3: a request the runtime gave up on may come without any event.
+                let asking = entry_arc
+                    .lock()
+                    .await
+                    .driver
+                    .as_ref()
+                    .is_some_and(|d| !d.pending.is_empty());
+                if asking {
+                    refresh_pending(&entry_arc, &api, &native).await;
+                }
             }
             Ok(Ok(Some(ev))) => {
                 let ty = ev
@@ -2490,6 +2596,13 @@ async fn run_driver(
                 }
                 if ty.starts_with("permission.") {
                     refresh_pending(&entry_arc, &api, &native).await;
+                }
+                if let Some(report) = provider_report(&ty, &ev) {
+                    let model = fetch_model(&api, &native).await;
+                    if let Some(d) = entry_arc.lock().await.driver.as_mut() {
+                        d.model = model.or(d.model.take());
+                        d.provider = report;
+                    }
                 }
                 if ty == "session.execution.succeeded" {
                     driver_terminal(shared, sid, true, "succeeded").await;
@@ -3349,6 +3462,7 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
             }
             "QueryState" => handle_query(&shared, &peer.principal, &parsed).await,
             "EventFeed" => handle_event_feed(&shared, &parsed),
+            "RouteQuery" => json!({"route": route_of(&shared, parsed.payload["workdir"].as_str())}),
             "Ping" => json!({
                 "protocol_version": 1,
                 "type": "PingResponse",
@@ -3380,6 +3494,21 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
         if let Some(obj) = response.as_object_mut() {
             obj.insert("executor_instance_id".into(), json!(shared.instance_id));
             obj.insert("host_boot_id".into(), json!(host_boot_id()));
+            let version = shared
+                .runtime_version
+                .lock()
+                .expect("version mutex")
+                .clone();
+            // Not `runtime`: that key says how the process of an attempt is doing.
+            obj.insert(
+                "opencode".into(),
+                json!({
+                    "name": "opencode",
+                    "version": version,
+                    "reference": agent_hq_backend::runtime::REFERENCE_VERSION,
+                    "compatibility": agent_hq_backend::runtime::compatibility(version.as_deref()),
+                }),
+            );
             let mut facts = shared.ledger_facts();
             if let Some(mark) = parsed.payload.get("ledger_mark") {
                 let ledger = shared.ledger.lock().expect("ledger mutex poisoned");
@@ -3543,6 +3672,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         in_progress: std::sync::Mutex::new(HashSet::new()),
         native_open: std::sync::Mutex::new(BTreeSet::new()),
         native_gate: tokio::sync::Mutex::new(()),
+        runtime_version: std::sync::Mutex::new(None),
         progress: std::sync::Mutex::new(HashMap::new()),
         closing: std::sync::atomic::AtomicBool::new(false),
         means,
@@ -3557,6 +3687,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         means.missing()
     );
     shared.write_spawn_count_file();
+    if config.opencode_server {
+        tokio::spawn(ask_version(Arc::clone(&shared)));
+    }
     let listener = provision_socket(&config)?;
     if let Some(ready) = &config.ready_file {
         if let Some(parent) = ready.parent() {

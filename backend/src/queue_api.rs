@@ -15,16 +15,18 @@
 
 use super::attention_api;
 use super::sessions_api::{
-    dispatch_attempt, holders_changed, resolve_workspace_dir, ApiResult, Room,
+    dispatch_attempt, holders_changed, resolve_workspace_dir, route_of, ApiResult, Room,
 };
 use super::{is_revoked, AppState};
 use agent_hq_backend::journal::Journal;
 use agent_hq_backend::queue_store::{Admitted, QueueOut, WriterOut};
+use agent_hq_backend::quota::{self, Limit};
 use agent_hq_backend::resources::Reason;
 use agent_hq_backend::session_state::{AttemptPhase, TRANSIENT_REFUSALS};
 use agent_hq_backend::session_store::Holder;
 use agent_hq_backend::workspace::Place;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
 
@@ -87,10 +89,31 @@ impl Host {
     }
 }
 
-/// Why an entry may not be sent to its provider now. E04.10 answers this from what is left of a
-/// quota; until then nothing holds an entry back for that.
-fn provider_hold(_e: &QueueOut) -> Option<Reason> {
-    None
+/// The observed limit that keeps an entry from its provider now (E04.10). Where nothing is known,
+/// nothing is held.
+async fn provider_hold<'a>(
+    state: &AppState,
+    journal: &Journal,
+    e: &QueueOut,
+    limits: &'a [Limit],
+    routes: &mut HashMap<String, Option<String>>,
+) -> Result<Option<&'a Limit>, String> {
+    let now = agent_hq_backend::events::now_ms() as i64;
+    if !limits.iter().any(|l| l.holds(now)) {
+        return Ok(None);
+    }
+    let session = journal.get_agent_session(&e.hq_session_id).await?;
+    let model = session.map(|s| s.model).unwrap_or_default();
+    // Asked only where it decides something: a session without a model, and a default held back.
+    let default_held = limits.iter().any(|l| l.holds(now) && !l.routes.is_empty());
+    if model.is_empty() && default_held && !routes.contains_key(&e.workspace_id) {
+        let route = route_of(state, journal, &e.workspace_id).await;
+        routes.insert(e.workspace_id.clone(), route);
+    }
+    let route = routes.get(&e.workspace_id).and_then(|r| r.as_deref());
+    Ok(limits
+        .iter()
+        .find(|l| l.holds(now) && l.applies(&model, route)))
 }
 
 /// Where an entry would write, or what about the entry itself keeps it back.
@@ -101,9 +124,6 @@ async fn place_of(
 ) -> Result<Result<(String, Place), Reason>, String> {
     if is_revoked(state, &e.principal) {
         return Ok(Err(reason("OWNER_REVOKED", "principal")));
-    }
-    if let Some(hold) = provider_hold(e) {
-        return Ok(Err(hold));
     }
     let gone = || reason("WORKSPACE_UNAVAILABLE", "workspace");
     let found = journal.get_workspace(&e.workspace_id).await?;
@@ -169,18 +189,31 @@ async fn round(
     let mut out = Round::default();
     put_back_unsent(journal).await?;
     let entries = journal.waiting().await?;
+    let mut held: Vec<(QueueOut, Limit)> = Vec::new();
     if entries.is_empty() {
+        attention_api::quota_waits(journal, &held).await;
         return Ok(out);
     }
     let mut host = Host::look(state).await;
     let mut writers = journal.held_writers().await?;
     let mut ahead: Vec<Place> = Vec::new();
+    let mut routes = HashMap::new();
     for e in &entries {
         // Its place is its own while it backs off; what refused it would refuse the others too.
         if let Some(refused) = backing_off(e) {
             host = Host::Closed(vec![refused]);
         }
-        let why = match place_of(state, journal, e).await? {
+        // Read for each entry: what the one before ran into holds this one back.
+        let limits = journal.limits().await.map_err(|e| format!("{e:?}"))?;
+        let limit = provider_hold(state, journal, e, &limits, &mut routes).await?;
+        if let Some(l) = limit {
+            held.push((e.clone(), l.clone()));
+        }
+        let place = match limit {
+            Some(l) => Err(reason(quota::hold_code(&l.status), "provider")),
+            None => place_of(state, journal, e).await?,
+        };
+        let why = match place {
             Err(hold) => vec![hold],
             Ok((dir, place)) => {
                 if ahead.iter().any(|p| p.overlaps(&place)) {
@@ -234,6 +267,7 @@ async fn round(
             out.held = Some(why);
         }
     }
+    attention_api::quota_waits(journal, &held).await;
     Ok(out)
 }
 

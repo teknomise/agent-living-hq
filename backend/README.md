@@ -637,3 +637,14 @@ Matrix and limits: `docs/verification/e04-09/README.md`.
 
 The Control Plane takes a last checkpoint when it is stopped with SIGINT or SIGTERM. The Executor reports
 the host's boot id: after another boot, what was unresolved is ended (the processes cannot be alive).
+
+## Quota-aware execution control (E04.10, schema v14)
+
+`src/quota.rs` (state per model, what holds, backoff), `provider_hold` in `src/queue_api.rs`. State comes only
+from errors and successes the runtime reports; the remaining quota is not available. A held entry takes no
+slot or workspace. Nothing is switched to another model or provider. Evidence and limits:
+`docs/verification/e04-10/README.md`.
+
+- `AHQ_QUOTA_BACKOFF_MS`: first pause when no retry time was named (default 30000, doubles, at most 30 min).
+- `GET /sessions/{sid}/continuity` carries `provider`.
+- Attention kind `quota` (only when a person is needed), action `retry_now`.

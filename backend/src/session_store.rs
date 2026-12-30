@@ -439,7 +439,7 @@ pub(crate) const SESSION_GUARD: &str = "LET $guard = (UPDATE agent_session SET s
     connection_state=$conn, last_observed_ms=$obs_ms, \
     last_activity_ms = IF $touch THEN $now ELSE last_activity_ms END, \
     native_session_id = IF $snative != '' AND native_session_id = '' THEN $snative ELSE native_session_id END, \
-    model = IF $model != '' AND model = '' THEN $model ELSE model END, \
+    model = IF $model != '' THEN $model ELSE model END, \
     event_cursor = IF $cursor > event_cursor THEN $cursor ELSE event_cursor END, \
     registry_rev = $rev + 1 \
     WHERE sid=$sid AND (registry_rev ?? 0) = $rev RETURN sid); \

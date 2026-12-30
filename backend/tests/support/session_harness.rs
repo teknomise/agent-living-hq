@@ -93,6 +93,9 @@ const FAKE_OC_SERVER: &str = r#"#!/usr/bin/env python3
 # Fake official `opencode serve --hostname H --port P` (deterministic, no model, no network).
 import base64, fcntl, json, os, secrets, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+VERSION = os.environ.get('FAKE_OC_VERSION', 'fake')
+# OpenCode 2.5.1 prints `v2.5.1` here and `2.5.1` at /api/info.
+if '--version' in sys.argv: print('v' + VERSION); sys.exit(0)
 port = int(sys.argv[sys.argv.index('--port') + 1])
 pw = 'fakepw' + secrets.token_hex(6)
 AUTH = 'Basic ' + base64.b64encode(('opencode:' + pw).encode()).decode()
@@ -128,6 +131,27 @@ def run(sid, prompt):
     change(lambda d: d[sid].update(time={'created': d[sid]['time']['created'], 'busy': int(time.time() * 1000)}))
     emit(sid, 'session.execution.started')
     import re
+    # E04.10: which model answers, and the failures a provider can report. MODEL=name is kept.
+    named = re.search(r'MODEL=([a-z]+)', prompt)
+    if named: change(lambda d: d[sid].update(model=named.group(1)))
+    failed = re.search(r'PFAIL:([a-z-]+)(?::([0-9]+))?', prompt)
+    if failed:
+        err = {'type': 'provider.' + failed.group(1), 'message': 'synthetic ' + failed.group(1), 'status': 429}
+        if failed.group(2): err['retryAfterMs'] = int(failed.group(2))
+        emit(sid, 'session.step.failed', {'error': err})
+        change(lambda d: (d[sid]['time'].update(idle=int(time.time() * 1000)), d[sid].update(outcome='failed')))
+        emit(sid, 'session.execution.failed', {'error': err})
+        return
+    # The runtime waits by itself and will try again: it stays busy.
+    retrying = re.search(r'PRETRY:([0-9]+)', prompt)
+    if retrying:
+        wait = int(retrying.group(1))
+        err = {'type': 'provider.rate-limit', 'message': 'synthetic rate-limit', 'status': 429, 'retryAfterMs': wait}
+        emit(sid, 'session.retry.scheduled', {'attempt': 2, 'at': int(time.time() * 1000) + wait, 'error': err})
+        for _ in range(1200):
+            if sid in interrupted: break
+            time.sleep(0.1)
+        return
     m = re.search(r'Create ([A-Za-z0-9_.]+) containing exactly ([A-Za-z0-9_]+)\.', prompt)
     # R4: a tool, as a shell tool of a runtime starts it. DETACH: in its own session, as the real
     # runtime does. DAEMON: `command &`, whose shell ends at once, so its parent is gone.
@@ -156,6 +180,14 @@ def run(sid, prompt):
             return rid
         # PAIR: a second request while the first one is still open.
         waiting = [ask(m.group(1))] + ([ask('OTHER.txt')] if 'PAIR' in prompt else [])
+        # DROPASK: the runtime gives up on its own request and keeps working.
+        if 'DROPASK' in prompt:
+            time.sleep(2)
+            for rid in waiting: pending.pop(rid, None)
+            for _ in range(1200):
+                if sid in interrupted: break
+                time.sleep(0.1)
+            return
         answers = []
         for _ in range(1200):
             for rid in list(waiting):
@@ -192,7 +224,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.ok(): return self.send(401, {'_tag': 'UnauthorizedError'})
         p = self.path
-        if p == '/api/info': return self.send(200, {'version': 'fake'})
+        if p == '/api/info': return self.send(200, {'version': VERSION})
         if p == '/api/event':
             q = []
             with lock: subs.append(q)
@@ -210,7 +242,7 @@ class H(BaseHTTPRequestHandler):
             if sid not in d: return self.send(404, {'_tag': 'SessionNotFoundError'})
             if len(parts) == 4: return self.send(200, {'data': dict(d[sid], id=sid)})
             if parts[4] == 'message':
-                return self.send(200, {'data': [{'type': 'idle'}, {'type': 'assistant', 'model': {'id': 'fake-model', 'providerID': 'fake'}}]})
+                return self.send(200, {'data': [{'type': 'idle'}, {'type': 'assistant', 'model': {'id': d[sid].get('model', 'fake-model'), 'providerID': 'fake'}}]})
             if parts[4] == 'permission': return self.send(200, {'data': [v['req'] for v in pending.values() if v['req']['sessionID'] == sid]})
         self.send(404, {})
     def do_POST(self):

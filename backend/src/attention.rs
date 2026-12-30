@@ -40,6 +40,8 @@ pub mod kind {
     pub const RESOURCE: &str = "resource";
     /// An execution failed without anybody asking for that.
     pub const FAILURE: &str = "failure";
+    /// Work is held back by a provider until somebody does something (E04.10).
+    pub const QUOTA: &str = "quota";
 }
 
 #[derive(Debug, Clone, Default, SurrealValue)]
@@ -151,6 +153,11 @@ impl Journal {
         self.attention_where("hq_session_id=$v", sid).await
     }
 
+    pub async fn active_of_kind(&self, kind: &str) -> Result<Vec<Attention>, DbError> {
+        let cond = format!("kind=$v AND state IN [{ACTIVE}]");
+        self.attention_where(&cond, kind).await
+    }
+
     /// The sessions that have something open.
     pub async fn sessions_with_attention(&self) -> Result<Vec<String>, DbError> {
         let mut resp = self
@@ -205,6 +212,29 @@ impl Journal {
                 Err(e) if e.message.contains("already contains") => Ok(()),
                 other => Ok(other.map(|_| ())?),
             }
+        })
+        .await
+    }
+
+    /// An item about something that several entries wait for now points at another one of them.
+    /// It stays the same item: who saw it has still seen it.
+    pub async fn move_attention(&self, id: &str, to: &Attention) -> Result<(), RegistryError> {
+        retrying(|| async {
+            self.client
+                .query(
+                    "UPDATE attention_item SET hq_session_id=$sid, attempt_id=$aid, \
+                     native_session_id=$native, executor_instance_id=$exe, updated_ms=$now \
+                     WHERE attention_id=$id;",
+                )
+                .bind(("id", id.to_string()))
+                .bind(("sid", to.hq_session_id.clone()))
+                .bind(("aid", to.attempt_id.clone()))
+                .bind(("native", to.native_session_id.clone()))
+                .bind(("exe", to.executor_instance_id.clone()))
+                .bind(("now", now()))
+                .run()
+                .await?;
+            Ok(())
         })
         .await
     }

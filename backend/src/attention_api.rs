@@ -22,6 +22,7 @@ use agent_hq_backend::command_ledger::{
 use agent_hq_backend::db::DbError;
 use agent_hq_backend::journal::Journal;
 use agent_hq_backend::queue_store::QueueOut;
+use agent_hq_backend::quota::{self, Limit};
 use agent_hq_backend::resources::Reason;
 use agent_hq_backend::session_state::AttemptPhase;
 use agent_hq_backend::session_store::{AgentSessionOut, AttemptOut};
@@ -93,6 +94,7 @@ fn item(s: &AgentSessionOut, a: &AttemptOut, kind: &str, source: &str, key: Stri
     let actions: &[&str] = match kind {
         kind::PERMISSION => &["approve_once", "reject"],
         kind::FAILURE => &["dismiss"],
+        kind::QUOTA => &["retry_now"],
         kind::BLOCKED | kind::RESOURCE => &["cancel_queue"],
         _ => &[],
     };
@@ -398,6 +400,61 @@ pub(super) async fn sweep(state: &AppState) {
 
 /// The scheduler found that `e` waits for `why`. Waiting for a slot or a workspace is not a matter
 /// for anybody.
+/// Ask once per owner and model, and only where waiting will not help: a login that is refused, a
+/// quota with no time of recovery. `held` = what waits for that now, in the order of the queue.
+pub(super) async fn quota_waits(j: &Journal, held: &[(QueueOut, Limit)]) {
+    // One key per problem, whoever waits for it now: cancelling an entry does not make a new one.
+    let mut wanted: Vec<(String, &QueueOut, &Limit)> = Vec::new();
+    for (e, l) in held.iter().filter(|(_, l)| l.needs_somebody()) {
+        let key = format!("quota:{}:{}:{}", e.principal, l.model, l.status);
+        if !wanted.iter().any(|(known, ..)| *known == key) {
+            wanted.push((key, e, l));
+        }
+    }
+    let open = match j.active_of_kind(kind::QUOTA).await {
+        Ok(open) => open,
+        Err(e) => return warn("quota", format!("{e:?}")),
+    };
+    for i in open
+        .iter()
+        .filter(|i| !wanted.iter().any(|(key, ..)| *key == i.dedupe_key))
+    {
+        let evidence = json!({"source": "scheduler", "finding": "the condition no longer holds"});
+        close(j, i, store::RESOLVED, "", "", evidence).await;
+    }
+    for (key, e, l) in wanted {
+        let shown = open.iter().find(|i| i.dedupe_key == key);
+        if shown.is_some_and(|i| i.attempt_id == e.attempt_id) {
+            continue;
+        }
+        let (Ok(Some(s)), Ok(Some(a))) = (
+            j.get_agent_session(&e.hq_session_id).await,
+            j.get_attempt(&e.attempt_id).await,
+        ) else {
+            continue;
+        };
+        let mut new = item(&s, &a, kind::QUOTA, "scheduler", key);
+        new.reason = if l.status == quota::AUTH_REQUIRED {
+            "Login ke penyedia model ditolak. Perbarui login, lalu coba lagi."
+        } else {
+            "Kuota penyedia model habis dan waktu pemulihannya tidak diketahui."
+        }
+        .into();
+        new.detail_json =
+            json!({"code": quota::hold_code(&l.status), "model": l.model}).to_string();
+        if let Some(i) = shown {
+            if let Err(err) = j.move_attention(&i.attention_id, &new).await {
+                warn(&e.hq_session_id, err);
+            }
+            continue;
+        }
+        let reopen = [store::RESOLVED, store::CANCELLED, store::SUPERSEDED];
+        if let Err(err) = j.open_attention(&new, &reopen).await {
+            warn(&e.hq_session_id, err);
+        }
+    }
+}
+
 pub(super) async fn queue_waits(state: &AppState, j: &Journal, e: &QueueOut, why: &[Reason]) {
     let waited = agent_hq_backend::events::now_ms() as i64 - e.enqueued_ms;
     let long = waited >= state.attention_grace.as_millis() as i64;
@@ -653,6 +710,22 @@ pub async fn respond(
                     let evidence = json!({"source": "human", "action": "dismiss"});
                     close(&j, &i, store::RESOLVED, "dismiss", &principal, evidence).await;
                 } else if i.decision != "dismiss" {
+                    return Err(closed());
+                }
+                return Ok(now_view(&j, &id).await);
+            }
+            (kind::QUOTA, "retry_now") => {
+                if store::is_active(&i.state) {
+                    let detail: Value = serde_json::from_str(&i.detail_json).unwrap_or_default();
+                    let model = detail["model"].as_str().unwrap_or("");
+                    let now = agent_hq_backend::events::now_ms() as i64;
+                    j.clear_limit(model, &principal, now)
+                        .await
+                        .map_err(|e| super::sessions_api::registry_failure(&e))?;
+                    let evidence = json!({"source": "human", "action": "retry_now"});
+                    close(&j, &i, store::RESOLVED, "retry_now", &principal, evidence).await;
+                    super::queue_api::ring();
+                } else if i.decision != "retry_now" {
                     return Err(closed());
                 }
                 return Ok(now_view(&j, &id).await);
