@@ -29,3 +29,4 @@ pub mod session;
 mod session_migrations;
 pub mod session_state;
 pub mod session_store;
+pub mod workspace;
