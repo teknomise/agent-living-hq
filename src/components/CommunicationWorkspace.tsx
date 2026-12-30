@@ -1,3 +1,4 @@
+import { AttentionCards } from './AttentionCards';
 import { RuntimePermissionCards } from './RuntimePermissionCards';
 import { useState, type ReactNode } from 'react';
 import {
@@ -295,6 +296,13 @@ export function CommunicationWorkspace({
           onUserInputReply={onUserInputReply}
           onResolveBlockedRequest={onResolveBlockedRequest}
           onWorkReviewDecision={onWorkReviewDecision}
+        />
+
+        <AttentionCards
+          requests={attentionRequests}
+          sessionId={activeSession.id}
+          busy={actionBusy ?? false}
+          onAction={onResolveBlockedRequest}
         />
 
         {activeSession.runtime && onReplyPermission && (

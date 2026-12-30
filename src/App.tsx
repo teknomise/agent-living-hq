@@ -7,16 +7,20 @@ import {
   type AgentProfileInfo,
   type BackendStatus,
   type MeInfo,
+  type ServerAttentionItem,
   type ServerSession,
   type WorkspaceInfo,
 } from './lib/api';
-import { RequestIds, commandErrorText } from './lib/requestIds';
+import { RequestIds, browserStore, commandErrorText, type Unanswered } from './lib/requestIds';
+import { answerable, toAttentionRequest } from './lib/serverAttention';
+import { UnansweredRequests } from './components/UnansweredRequests';
 import { isRunning, toAgentSession } from './lib/runtimeSessions';
 import { useAttemptStream } from './lib/useAttemptStream';
 import { NewSessionPanel } from './components/NewSessionPanel';
 import {
   AgentSession,
   AttentionRequest,
+  BlockedResolutionAction,
   FloorId,
   InspectorTab,
   MultiAgentLayout,
@@ -212,6 +216,44 @@ export default function App() {
     }
   }, []);
 
+  // What needs a human is the server's list (E04.07): it survives reloads and counts once.
+  const [attention, setAttention] = useState<ServerAttentionItem[]>([]);
+  const refreshAttention = useCallback(async () => {
+    try {
+      setAttention((await api.attention()).items);
+    } catch {
+      /* transient; the next poll retries */
+    }
+  }, []);
+  useEffect(() => {
+    if (authStatus !== 'authed') return;
+    void refreshAttention();
+    const timer = window.setInterval(() => void refreshAttention(), 3000);
+    return () => window.clearInterval(timer);
+  }, [authStatus, refreshAttention]);
+
+  // Requests without an answer, also from before a reload (E0403-R2). The server is asked what
+  // became of them; nothing is sent again without the user.
+  const [unanswered, setUnanswered] = useState<Unanswered[]>([]);
+  const findUnanswered = useCallback(async () => {
+    for (const r of requestIds.unanswered()) {
+      if (r.parts[0] === 'stop') continue; // stopping again is safe
+      try {
+        const known = await api.findRequest(r.id);
+        if (known.found) requestIds.forget(r.id);
+      } catch {
+        /* cannot ask: it stays */
+      }
+    }
+    setUnanswered(requestIds.unanswered().filter((r) => r.parts[0] !== 'stop'));
+  }, []);
+  const principal = me?.principal;
+  useEffect(() => {
+    if (authStatus !== 'authed' || !principal) return;
+    requestIds.use(browserStore(principal));
+    void findUnanswered();
+  }, [authStatus, principal, backendStatus, findUnanswered]);
+
   const activeDetail = sessionDetails[activeSessionId];
   const activeAttempts = activeDetail?.attempts ?? [];
   const latestAttempt = activeAttempts[activeAttempts.length - 1];
@@ -336,6 +378,7 @@ export default function App() {
       void refreshList();
     } catch (err) {
       setActionError(commandErrorText(err, 'Gagal memulai sesi.'));
+      void findUnanswered();
     } finally {
       setActionBusy(false);
     }
@@ -409,19 +452,66 @@ export default function App() {
     setAuthStatus('anon');
   };
 
+  const retryUnanswered = async (r: Unanswered) => {
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      const [kind, target, prompt, task] = r.parts as [string, string, string, { scope?: string; acceptance?: string } | null];
+      const done = await requestIds.run(r.parts, (id) =>
+        kind === 'create'
+          ? api.createSession(target, prompt, id, task ?? undefined)
+          : api.sendMessage(target, prompt, id),
+      );
+      setSessionDetails((prev) => ({ ...prev, [done.id]: done }));
+      setActiveSessionId(done.id);
+      void refreshList();
+    } catch (err) {
+      setActionError(commandErrorText(err, 'Gagal mengirim ulang.'));
+    } finally {
+      setActionBusy(false);
+      void findUnanswered();
+    }
+  };
+
+  const discardUnanswered = (r: Unanswered) => {
+    requestIds.forget(r.id);
+    void findUnanswered();
+  };
+
+  const actOnAttention = async (id: string, action: 'approve_once' | 'reject' | 'dismiss' | 'acknowledge') => {
+    setActionBusy(true);
+    setActionError(null);
+    const sessionId = attention.find((i) => i.id === id)?.session_id;
+    try {
+      if (action === 'acknowledge') await api.acknowledgeAttention(id);
+      else await api.respondAttention(id, action);
+    } catch (err) {
+      setActionError(commandErrorText(err, 'Gagal menjawab permintaan.'));
+    } finally {
+      setActionBusy(false);
+      void refreshAttention();
+      if (sessionId) void refreshDetail(sessionId);
+    }
+  };
+
   // Prevent duplicate concurrent submissions per request ID
   const inFlightDecisionsRef = useRef<Set<string>>(new Set());
 
   // Truthful surfaces: only real, server-recorded native sessions are shown. Seeded demo data
   // stays in `dataset` for internal handlers/tests and is never presented as activity.
-  const uiSessions: AgentSession[] = sessionList.map((summary) =>
-    toAgentSession(
+  const uiSessions: AgentSession[] = sessionList.map((summary) => {
+    const session = toAgentSession(
       sessionDetails[summary.id] ?? summary,
       summary.id === activeSessionId ? liveStream : null,
       dataset.account.username,
-    ),
+    );
+    if (!session.runtime) return session;
+    const pendingPermissions = answerable(session.runtime.pendingPermissions, session.id, attention);
+    return { ...session, runtime: { ...session.runtime, pendingPermissions } };
+  });
+  const uiAttentionRequests: AttentionRequest[] = attention.map((i) =>
+    toAttentionRequest(i, sessionList.find((s) => s.id === i.session_id)?.workspace_name ?? '—'),
   );
-  const uiAttentionRequests: AttentionRequest[] = [];
   const uiWorkItems: WorkItem[] = [];
   const activeSession =
     uiSessions.find((s) => s.id === activeSessionId) ?? uiSessions[0];
@@ -648,6 +738,10 @@ export default function App() {
   };
 
   const handlePermissionDecision = (requestId: string, decision: 'approved' | 'rejected') => {
+    if (attention.some((i) => i.id === requestId)) {
+      void actOnAttention(requestId, decision === 'approved' ? 'approve_once' : 'reject');
+      return;
+    }
     if (inFlightDecisionsRef.current.has(requestId)) return;
 
     const targetReq = dataset.attentionRequests.find((r) => r.id === requestId);
@@ -686,8 +780,12 @@ export default function App() {
 
   const handleResolveBlockedRequest = (
     requestId: string,
-    action: 'retry' | 'dismiss'
+    action: BlockedResolutionAction
   ) => {
+    if (attention.some((i) => i.id === requestId)) {
+      if (action !== 'retry') void actOnAttention(requestId, action);
+      return;
+    }
     const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     setDataset((prev) =>
       applyResolveBlockedRequest(prev, requestId, action, {
@@ -724,6 +822,7 @@ export default function App() {
       void refreshList();
     } catch (err) {
       setActionError(commandErrorText(err, 'Gagal mengirim instruksi.'));
+      void findUnanswered();
       void refreshDetail(sessionId);
     } finally {
       setActionBusy(false);
@@ -863,6 +962,13 @@ export default function App() {
           </button>
         </div>
       )}
+
+      <UnansweredRequests
+        requests={unanswered}
+        busy={actionBusy}
+        onRetry={(r) => void retryUnanswered(r)}
+        onDiscard={discardUnanswered}
+      />
 
       {topSection === 'organization' ? (
         <SecondaryViews

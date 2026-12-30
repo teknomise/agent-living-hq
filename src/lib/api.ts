@@ -366,6 +366,19 @@ export const api = {
       { decision, ...(attemptId ? { attempt_id: attemptId } : {}) },
     );
   },
+  attention(): Promise<{ items: ServerAttentionItem[]; counts: { active: number; unverified: number } }> {
+    return request('GET', '/attention');
+  },
+  acknowledgeAttention(id: string): Promise<ServerAttentionItem> {
+    return request('POST', `/attention/${encodeURIComponent(id)}/acknowledge`, {});
+  },
+  respondAttention(id: string, action: 'approve_once' | 'reject' | 'dismiss'): Promise<ServerAttentionItem> {
+    return request('POST', `/attention/${encodeURIComponent(id)}/respond`, { action });
+  },
+  /** What became of a request this browser sent (E0403-R2). */
+  findRequest(clientRequestId: string): Promise<{ found: boolean; session_id?: string }> {
+    return request('GET', `/requests/${encodeURIComponent(clientRequestId)}`);
+  },
   cancelSession(id: string, clientRequestId?: string, attemptId?: string | null): Promise<ServerSession> {
     return request(
       'POST',
@@ -377,6 +390,23 @@ export const api = {
     );
   },
 };
+
+/** One thing that needs a human (E04.07). `actions` is empty when it cannot be answered now. */
+export interface ServerAttentionItem {
+  id: string;
+  kind: 'permission' | 'recovery' | 'blocked' | 'resource' | 'failure';
+  state: 'OPEN' | 'ACKNOWLEDGED' | 'UNVERIFIED' | 'RESOLVED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'SUPERSEDED';
+  reason: string;
+  detail: { action?: string; resources?: string[] } | null;
+  actions: string[];
+  session_id: string;
+  attempt_id: string;
+  native_request_id: string | null;
+  created_ms: number;
+  resolved_ms: number | null;
+  resolved_by: string | null;
+  decision: string | null;
+}
 
 export interface StreamEventLike {
   event_id: string;

@@ -22,6 +22,10 @@ const REASON: Record<string, string> = {
   EXECUTOR_UNAVAILABLE: 'Executor belum dapat dihubungi.',
   EXECUTOR_CLOSING: 'Executor sedang dimatikan.',
   MAINTENANCE: 'Antrean ditahan operator untuk pemeliharaan.',
+  RUNTIME_BUSY: 'Executor masih memegang eksekusi lain. Akan dicoba lagi.',
+  CAPACITY_INSUFFICIENT: 'Executor belum punya ruang. Akan dicoba lagi.',
+  POLICY_CHANGED: 'Kebijakan resource baru berubah. Akan dicoba lagi.',
+  LEDGER_CHANGED: 'Catatan Executor berganti. Akan dicoba lagi.',
   OWNER_REVOKED: '⚠️ Akses pemilik sesi ini dicabut.',
 };
 

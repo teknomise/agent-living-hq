@@ -252,7 +252,7 @@ export function applyResolveBlockedRequest(
   ctx: DatasetMutationContext
 ): WorkspaceDataset {
   const req = prev.attentionRequests.find((r) => r.id === requestId);
-  if (!req || req.type !== 'execution_blocked') return prev;
+  if (!req || req.type !== 'execution_blocked' || action === 'acknowledge') return prev;
   if (req.status !== 'pending' && req.status !== 'failed') return prev;
 
   const resolutionNote =
