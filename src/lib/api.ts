@@ -373,7 +373,7 @@ export const api = {
   acknowledgeAttention(id: string): Promise<ServerAttentionItem> {
     return request('POST', `/attention/${encodeURIComponent(id)}/acknowledge`, {});
   },
-  respondAttention(id: string, action: 'approve_once' | 'reject' | 'dismiss'): Promise<ServerAttentionItem> {
+  respondAttention(id: string, action: 'approve_once' | 'reject' | 'dismiss' | 'retry_now'): Promise<ServerAttentionItem> {
     return request('POST', `/attention/${encodeURIComponent(id)}/respond`, { action });
   },
   continuity(sessionId: string): Promise<ServerContinuity> {
@@ -412,7 +412,7 @@ export const api = {
 /** One thing that needs a human (E04.07). `actions` is empty when it cannot be answered now. */
 export interface ServerAttentionItem {
   id: string;
-  kind: 'permission' | 'recovery' | 'blocked' | 'resource' | 'failure';
+  kind: 'permission' | 'recovery' | 'blocked' | 'resource' | 'failure' | 'quota';
   state: 'OPEN' | 'ACKNOWLEDGED' | 'UNVERIFIED' | 'RESOLVED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'SUPERSEDED';
   reason: string;
   detail: { action?: string; resources?: string[] } | null;

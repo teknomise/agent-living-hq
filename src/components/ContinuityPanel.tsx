@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { commandErrorText } from '../lib/requestIds';
-import { checkpointReason, panelButtons, workspaceLine, type ServerContinuity } from '../lib/continuity';
+import { checkpointReason, panelButtons, providerLines, runtimeLine, workspaceLine, type ServerContinuity } from '../lib/continuity';
 
 const box = 'p-3 rounded-lg bg-[#0F1E2D] border border-hq-gunmetal/55 text-[12px] space-y-1.5';
 const heading = 'font-display text-[11px] font-semibold uppercase tracking-wider text-hq-muted';
@@ -85,6 +85,20 @@ export function ContinuityPanel({ sessionId }: { sessionId: string }) {
           )}
         </div>
       )}
+      {view?.runtime && (
+        <div className="text-[11px] text-hq-muted" aria-label="Versi runtime">
+          {runtimeLine(view.runtime)}
+        </div>
+      )}
+      {view?.provider?.map((p) => (
+        <div key={p.model ?? 'unknown'} className={box} aria-label="Penyedia model">
+          {providerLines(p).map((line) => (
+            <div key={line} className="text-hq-muted break-words">
+              {line}
+            </div>
+          ))}
+        </div>
+      ))}
       {view?.conditions.map((c) => (
         <div key={c.code} className={`${box} border-amber-500/60`} data-condition={c.code}>
           <div className="text-amber-400 font-semibold">{c.reason}</div>

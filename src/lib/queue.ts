@@ -46,7 +46,13 @@ export function workLabel(session: ServerSession): string {
 export function queueText(q: ServerQueue): string {
   const where = q.position ? `Mengantre di posisi ${q.position}.` : 'Mengantre.';
   const why = q.reasons.map((r) => reasonText(r.code)).filter(Boolean);
-  return [where, ...why, 'Berjalan sendiri saat gilirannya.'].join(' ');
+  const codes = q.reasons.map((r) => r.code);
+  const next = codes.includes('PROVIDER_AUTH_REQUIRED')
+    ? 'Perbarui login, lalu tekan Coba lagi di Needs You (perlu perhatian).'
+    : codes.includes('PROVIDER_QUOTA_EXHAUSTED')
+      ? 'Berjalan bila waktu pemulihan lewat. Tanpa waktu itu, tekan Coba lagi di Needs You (perlu perhatian).'
+      : 'Berjalan sendiri saat gilirannya.';
+  return [where, ...why, next].join(' ');
 }
 
 const HOLD: Record<string, string> = {

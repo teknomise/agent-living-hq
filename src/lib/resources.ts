@@ -27,6 +27,10 @@ const REASON: Record<string, string> = {
   POLICY_CHANGED: 'Kebijakan resource baru berubah. Akan dicoba lagi.',
   LEDGER_CHANGED: 'Catatan Executor berganti. Akan dicoba lagi.',
   OWNER_REVOKED: '⚠️ Akses pemilik sesi ini dicabut.',
+  PROVIDER_RATE_LIMITED: 'Menunggu batas penggunaan penyedia model dipulihkan.',
+  PROVIDER_QUOTA_EXHAUSTED: 'Kuota penyedia model habis.',
+  PROVIDER_AUTH_REQUIRED: '⚠️ Login ke penyedia model ditolak.',
+  PROVIDER_UNAVAILABLE: 'Penyedia model sedang tidak tersedia. Akan dicoba lagi.',
 };
 
 export function reasonText(code: string | null | undefined): string | null {

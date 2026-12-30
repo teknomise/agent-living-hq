@@ -6,7 +6,7 @@ interface Props {
   requests: AttentionRequest[];
   sessionId: string;
   busy: boolean;
-  onAction: (requestId: string, action: 'acknowledge' | 'dismiss') => void;
+  onAction: (requestId: string, action: 'acknowledge' | 'dismiss' | 'retry_now') => void;
 }
 
 /**
@@ -40,6 +40,11 @@ export function AttentionCards({ requests, sessionId, busy, onAction }: Props) {
             {!r.acknowledged && (
               <button type="button" disabled={busy} className={button} onClick={() => onAction(r.id, 'acknowledge')}>
                 Sudah saya lihat
+              </button>
+            )}
+            {r.actions?.includes('retry_now') && (
+              <button type="button" disabled={busy} className={button} onClick={() => onAction(r.id, 'retry_now')}>
+                Coba lagi
               </button>
             )}
             {r.actions?.includes('dismiss') && (

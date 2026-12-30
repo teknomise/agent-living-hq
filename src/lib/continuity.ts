@@ -8,7 +8,57 @@ export interface WorkspaceChanges {
   digest?: string | null;
 }
 
+export interface ServerProvider {
+  model: string | null;
+  status: string;
+  reason: string | null;
+  observed_ms: number | null;
+  /** Only a time the provider or the runtime named, or HQ's own pause; null = none. */
+  retry_at_ms: number | null;
+  /** Whether it still keeps work from being sent. */
+  holds?: boolean;
+  fresh: boolean;
+  remaining: string;
+}
+
+const PROVIDER: Record<string, string> = {
+  available: 'Penyedia menjawab pada pengamatan terakhir.',
+  rate_limited: 'Kena batas penggunaan penyedia.',
+  exhausted: 'Kuota penyedia habis.',
+  temporarily_unavailable: 'Penyedia sedang tidak tersedia.',
+  auth_required: 'Login ke penyedia ditolak.',
+  unknown: 'Ketersediaan penyedia belum diketahui.',
+};
+
+/** What was observed about the provider, line by line. No number that was not reported. */
+export function providerLines(p: ServerProvider): string[] {
+  const time = (ms: number) => new Date(ms).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
+  const lines = [p.model ? `Model: ${p.model}` : 'Model: belum diketahui.', PROVIDER[p.status] ?? PROVIDER.unknown];
+  if (p.reason) lines.push(`Kata runtime: ${p.reason}`);
+  if (p.retry_at_ms) lines.push(`Percobaan berikutnya setelah pukul ${time(p.retry_at_ms)}.`);
+  else if (p.holds === false && p.status !== 'available' && p.status !== 'unknown') lines.push('Waktu tunggu sudah lewat. Pekerjaan boleh dikirim lagi.');
+  else if (p.status === 'exhausted') lines.push('Waktu pemulihan tidak diketahui.');
+  if (p.observed_ms) lines.push(`Diamati pukul ${time(p.observed_ms)}${p.fresh ? '' : ' (pengamatan lama)'}.`);
+  if (p.remaining === 'unsupported') lines.push('Sisa kuota tidak tersedia dari runtime.');
+  return lines;
+}
+
+export interface ServerRuntime {
+  version: string | null;
+  reference: string;
+  compatibility: string;
+}
+
+/** Which runtime answers, and whether Agent HQ was verified with it. */
+export function runtimeLine(r: ServerRuntime): string {
+  if (!r.version) return `Versi OpenCode belum diketahui (acuan ${r.reference}).`;
+  if (r.compatibility === 'verified') return `OpenCode ${r.version}: terverifikasi.`;
+  return `OpenCode ${r.version}: belum terverifikasi (acuan ${r.reference}).`;
+}
+
 export interface ServerContinuity {
+  provider?: ServerProvider[];
+  runtime?: ServerRuntime | null;
   session_id: string;
   attempt_id: string | null;
   phase: string | null;

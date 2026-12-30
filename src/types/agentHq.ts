@@ -102,7 +102,7 @@ export interface WorkItem {
 
 export type WorkItemReviewDecision = 'approved' | 'rejected' | 'changes_requested';
 export type PermissionDecisionKind = 'approved' | 'rejected';
-export type BlockedResolutionAction = 'retry' | 'dismiss' | 'acknowledge';
+export type BlockedResolutionAction = 'retry' | 'dismiss' | 'acknowledge' | 'retry_now';
 
 /** Shared conversation request-resolution actions injected into conversation surfaces. */
 export interface RequestDecisionActions {

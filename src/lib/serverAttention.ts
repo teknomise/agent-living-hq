@@ -8,6 +8,7 @@ const TYPE: Record<ServerAttentionItem['kind'], AttentionRequestType> = {
   blocked: 'execution_blocked',
   resource: 'execution_blocked',
   failure: 'execution_failed',
+  quota: 'execution_blocked',
 };
 
 const TITLE: Record<ServerAttentionItem['kind'], string> = {
@@ -16,6 +17,7 @@ const TITLE: Record<ServerAttentionItem['kind'], string> = {
   blocked: 'Instruksi terhambat',
   resource: 'Server perlu tindakan',
   failure: 'Eksekusi gagal',
+  quota: 'Penyedia model perlu tindakan',
 };
 
 function statusOf(i: ServerAttentionItem): RequestLifecycleStatus {

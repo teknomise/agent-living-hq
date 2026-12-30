@@ -478,7 +478,7 @@ export default function App() {
     void findUnanswered();
   };
 
-  const actOnAttention = async (id: string, action: 'approve_once' | 'reject' | 'dismiss' | 'acknowledge') => {
+  const actOnAttention = async (id: string, action: 'approve_once' | 'reject' | 'dismiss' | 'retry_now' | 'acknowledge') => {
     setActionBusy(true);
     setActionError(null);
     const sessionId = attention.find((i) => i.id === id)?.session_id;
