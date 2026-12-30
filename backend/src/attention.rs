@@ -74,7 +74,8 @@ pub struct Attention {
     pub evidence_json: String,
 }
 
-const COLS: &str = "attention_id, dedupe_key, kind, source, principal, profile_principal, \
+pub(crate) const COLS: &str =
+    "attention_id, dedupe_key, kind, source, principal, profile_principal, \
     profile_revision, hq_session_id, native_session_id, attempt_id, executor_instance_id, \
     native_request_id, reason, detail_json, actions_json, state, created_ms, updated_ms, \
     acknowledged_ms, acknowledged_by, resolved_ms, resolved_by, decision, evidence_json";

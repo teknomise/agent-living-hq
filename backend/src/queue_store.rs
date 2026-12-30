@@ -104,7 +104,8 @@ pub struct QueueOut {
     pub refused_code: String,
 }
 
-const QUEUE_COLS: &str = "entry_id, seq, attempt_id, hq_session_id, command_id, workspace_id, \
+pub(crate) const QUEUE_COLS: &str =
+    "entry_id, seq, attempt_id, hq_session_id, command_id, workspace_id, \
     principal, profile_principal, profile_revision, priority, enqueued_ms, state, reasons_json, \
     checked_ms, decided_ms, cancelled_by, cancel_request_id, need_cpu_milli, need_memory_bytes, \
     need_pids, tries ?? 0 AS tries, not_before_ms ?? 0 AS not_before_ms, \
@@ -127,7 +128,8 @@ pub struct WriterOut {
     pub release_reason: String,
 }
 
-const WRITER_COLS: &str = "attempt_id, hq_session_id, workspace_id, path, chain_json, generation, \
+pub(crate) const WRITER_COLS: &str =
+    "attempt_id, hq_session_id, workspace_id, path, chain_json, generation, \
     executor_instance_id, acquired_ms, state, released_ms, release_reason";
 
 impl WriterOut {

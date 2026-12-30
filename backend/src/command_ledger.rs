@@ -277,7 +277,7 @@ impl CommandOut {
     }
 }
 
-const COLS: &str = "command_id, command_type ?? '' AS command_type, principal, \
+pub(crate) const COLS: &str = "command_id, command_type ?? '' AS command_type, principal, \
     request_id ?? '' AS request_id, hq_session_id ?? '' AS hq_session_id, \
     attempt_id ?? '' AS attempt_id, workspace_id ?? '' AS workspace_id, target ?? '' AS target, \
     seq ?? 0 AS seq, payload_hash, state, reason ?? '' AS reason, result_json ?? '' AS result_json, \

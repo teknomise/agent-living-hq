@@ -20,6 +20,7 @@ use super::attention_api;
 use super::commands_api::{
     command_problem, command_view, detached, joined, send_once, settle, settle_by_effect, Sent,
 };
+use super::continuity_api;
 use super::queue_api;
 use super::{
     auth_error, authenticate_request, ipc_call, is_revoked, mirror_new_events, random_hex,
@@ -42,7 +43,7 @@ use agent_hq_backend::session_state::{
 };
 use agent_hq_backend::session_store::{
     AgentSessionOut, AttemptOut, AttemptReport, Holder, NewAttempt, NewSession, Observation,
-    OpenOutcome, RegisterOutcome, Reporter, Reservation,
+    OpenOutcome, RegisterOutcome, Reporter, Reservation, SessionRows,
 };
 use axum::{
     extract::{Path, State},
@@ -115,7 +116,7 @@ fn clean_prompt(raw: &str) -> Result<String, ApiResult> {
     Ok(prompt.to_string())
 }
 
-async fn authenticate(
+pub(super) async fn authenticate(
     state: &AppState,
     headers: &HeaderMap,
     mutating: bool,
@@ -132,7 +133,7 @@ async fn authenticate(
     Ok(principal)
 }
 
-fn journal_of(
+pub(super) fn journal_of(
     state: &AppState,
 ) -> Result<&std::sync::Arc<agent_hq_backend::journal::Journal>, ApiResult> {
     state.journal.as_ref().ok_or_else(|| {
@@ -498,7 +499,7 @@ async fn assemble_output(state: &AppState, executor_sid: &str) -> Option<(String
 
 /// E03.07: bounded workspace manifest (relative path -> (size, sha256)). Hidden entries, VCS and
 /// dependency folders are skipped; symlinks are never followed; large files record size only.
-fn workspace_manifest(
+pub(super) fn workspace_manifest(
     dir: &std::path::Path,
 ) -> (std::collections::BTreeMap<String, (u64, String)>, bool) {
     use sha2::{Digest, Sha256};
@@ -525,6 +526,8 @@ fn workspace_manifest(
             if meta.is_dir() {
                 if depth < 6 {
                     stack.push((entry.path(), depth + 1));
+                } else {
+                    truncated = true;
                 }
                 continue;
             }
@@ -554,7 +557,10 @@ fn workspace_manifest(
     (out, truncated)
 }
 
-async fn workspace_dir_of(state: &AppState, workspace_id: &str) -> Option<std::path::PathBuf> {
+pub(super) async fn workspace_dir_of(
+    state: &AppState,
+    workspace_id: &str,
+) -> Option<std::path::PathBuf> {
     let journal = state.journal.as_ref()?;
     let ws = journal.get_workspace(workspace_id).await.ok()??;
     std::fs::canonicalize(&ws.canonical_path).ok()
@@ -684,7 +690,7 @@ fn set_observed(attempt_id: &str, runtime: &Value) {
     }
 }
 
-fn observed_of(attempt_id: &str) -> Value {
+pub(super) fn observed_of(attempt_id: &str) -> Value {
     let map = observed_cache().lock().expect("observed cache poisoned");
     map.get(attempt_id).cloned().unwrap_or(Value::Null)
 }
@@ -736,7 +742,7 @@ fn watchers() -> &'static Mutex<HashSet<String>> {
 
 /// Outcome of one reconciliation pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Recon {
+pub(super) enum Recon {
     /// The attempt ended with evidence.
     Terminal,
     /// Observed alive (starting / running): poll fast.
@@ -750,12 +756,17 @@ enum Recon {
 /// One reconciliation pass over one attempt: ask the Executor, then hand its answer to the registry,
 /// which applies it to attempt, session and claim in one transaction (R2B F3/F4). The Executor is
 /// always asked OUTSIDE any transaction. Never dispatches.
-async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Result<Recon, String> {
+pub(super) async fn reconcile_attempt(
+    state: &AppState,
+    sid: &str,
+    attempt_no: i64,
+) -> Result<Recon, String> {
     let outcome = reconcile_once(state, sid, attempt_no).await;
     if matches!(outcome, Err(_) | Ok(Recon::Unresolved)) {
         attention_api::unconfirmed(state, sid, attempt_no).await;
     }
     attention_api::settle(state, sid).await;
+    continuity_api::observe(state, sid).await;
     outcome
 }
 
@@ -884,6 +895,26 @@ async fn reconcile_once(state: &AppState, sid: &str, attempt_no: i64) -> Result<
             return Err(message);
         }
     };
+    let boot = str_of(&resp, "host_boot_id");
+    // An end that was recorded AND proven speaks for itself; an unproven one does not stand in the
+    // way of the proof a new boot gives.
+    let proven = resp["recorded_end"] == true
+        && TerminalEvidence::report_is_verified_clean(&resp["report"]).is_ok();
+    if !boot.is_empty() && !proven {
+        if attempt.host_boot_id.is_empty() {
+            // Only the instance that spawned it can say in which boot that was.
+            if str_of(&resp, "spawn_instance_id") == str_of(&resp, "executor_instance_id") {
+                journal
+                    .set_attempt_boot(&attempt.attempt_id, boot)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+        } else if attempt.host_boot_id != boot {
+            // No evidence of the workspace is taken now: whatever happened to it since the
+            // processes died would be counted as theirs.
+            return end_rebooted(&journal, &attempt, &executor_sid, &resp).await;
+        }
+    }
     if str_of(&resp, "error_code") == "NOT_FOUND" {
         // It was started, and the ledger that knew of it is gone. Nobody else can say how it is.
         let why = "the ledger that knew this execution is not there any more";
@@ -1086,6 +1117,49 @@ async fn reconcile_once(state: &AppState, sid: &str, attempt_no: i64) -> Result<
     } else {
         Recon::Live
     })
+}
+
+/// The host has booted again since this was started (E04.09): nothing of it can be alive, with or
+/// without a boundary. It ends as failed, and says that the work was not checked.
+async fn end_rebooted(
+    journal: &agent_hq_backend::journal::Journal,
+    attempt: &AttemptOut,
+    executor_sid: &str,
+    resp: &Value,
+) -> Result<Recon, String> {
+    let exit = json!({"error": "the host booted again while this ran; its work was not checked",
+                      "error_code": "HOST_REBOOTED"})
+    .to_string();
+    let ev = TerminalEvidence {
+        source: EvidenceSource::HostRebooted,
+        command_id: attempt.command_id.clone(),
+        executor_session_id: executor_sid.to_string(),
+        executor_instance_id: str_of(resp, "executor_instance_id").to_string(),
+        reason: "HOST_REBOOTED".to_string(),
+        exit: None,
+        report: Some(json!({"host_boot_id": resp["host_boot_id"]})),
+    };
+    let ends_as = if attempt.attempt_phase() == AttemptPhase::CancelUnverified {
+        AttemptPhase::Cancelled
+    } else {
+        AttemptPhase::Failed
+    };
+    journal
+        .attempt_update(
+            &attempt.attempt_id,
+            ends_as,
+            "",
+            0,
+            "",
+            false,
+            &exit,
+            "",
+            Some(&ev),
+        )
+        .await?;
+    set_observed(&attempt.attempt_id, &Value::Null);
+    set_usage(executor_sid, &Value::Null);
+    Ok(Recon::Terminal)
 }
 
 /// Losing to a newer write is not a failure of a repeated observation: the registry already holds
@@ -1430,6 +1504,7 @@ pub(super) async fn dispatch_attempt(
         })),
     };
     let payload = spawn_payload(&req);
+    continuity_api::take(state, &session.sid, "before_dispatch").await;
     let (status, Json(body)) = send_spawn(state, principal, &attempt.command_id, payload).await;
     let accepted = status == StatusCode::CREATED || status == StatusCode::OK;
     let executor_sid = str_of(&body, "session_id");
@@ -1614,7 +1689,7 @@ fn held_by(open: &[Holder], usual: Amounts) -> Held {
 
 /// Whether an Executor that has the attempt on its ledger found nothing left of it. That gives the
 /// slot back, not the session.
-fn slot_free(attempt_id: &str) -> bool {
+pub(super) fn slot_free(attempt_id: &str) -> bool {
     observed_of(attempt_id)["slot_free"] == true
 }
 
@@ -1846,7 +1921,7 @@ async fn settle_refusal(
         .await
 }
 
-async fn load_owned_session(
+pub(super) async fn load_owned_session(
     state: &AppState,
     principal: &str,
     sid: &str,
@@ -1866,40 +1941,30 @@ async fn load_owned_session(
 
 async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
     let journal = journal_of(state)?;
-    let s = journal
-        .get_agent_session(sid)
+    // One reading of everything (R3-04): two answers never mix two states of the registry.
+    let rows = journal
+        .load_view(sid)
         .await
         .map_err(journal_failure)?
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "NOT_FOUND", "unknown session"))?;
-    let attempts = journal.list_attempts(sid).await.map_err(journal_failure)?;
-    let mut v = session_view(&s, &attempts);
+    let (s, attempts) = (&rows.session, &rows.attempts);
+    let mut v = session_view(s, attempts);
     // A claim blocks a new execution even when no attempt of the session accounts for it.
-    if journal
-        .active_claim(sid)
-        .await
-        .map_err(journal_failure)?
-        .is_some()
-    {
+    if rows.claim.is_some() {
         v["identity"]["new_execution_blocked"] = json!(true);
     }
     // Contradictory legacy data the registry refused to guess about stays visible.
-    let diags = journal
-        .list_diagnostics(sid)
-        .await
-        .map_err(journal_failure)?;
-    if !diags.is_empty() {
+    if !rows.diagnostics.is_empty() {
         v["diagnostics"] = Value::Array(
-            diags
+            rows.diagnostics
                 .iter()
                 .map(|d| json!({"attempt_id": d.attempt_id, "code": d.code, "detail": d.detail, "created_ms": d.created_ms}))
                 .collect(),
         );
     }
-    v["lifecycle"] = lifecycle_of(state, &s, &attempts, &v);
+    v["lifecycle"] = lifecycle_of(state, s, attempts, &v);
     if let Some(last) = attempts.last() {
-        let (queue, writer) = place_in_line(journal, last)
-            .await
-            .map_err(journal_failure)?;
+        let (queue, writer) = place_in_line(&rows, &last.attempt_id);
         v["queue"] = queue;
         v["workspace_reservation"] = writer;
     }
@@ -1908,28 +1973,34 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
         .find(|a| !is_terminal(a))
         .or(attempts.last())
         .map_or(Value::Null, attempt_resources);
+    v["command"] = rows.commands.last().map_or(Value::Null, |c| {
+        json!({"command_id": c.command_id, "type": c.command_type, "state": c.state,
+               "reason": c.reason, "attempt_id": c.attempt_id})
+    });
+    v["attention"] = rows
+        .attention
+        .iter()
+        .filter(|i| agent_hq_backend::attention::is_active(&i.state))
+        .map(|i| {
+            json!({"id": i.attention_id, "kind": i.kind, "state": i.state,
+                        "reason": i.reason, "attempt_id": i.attempt_id})
+        })
+        .collect();
     Ok(v)
 }
 
 /// The queue entry of an attempt, with its place among everything that waits, and its hold on the
 /// workspace. Null = there is none (an attempt from before E04.03).
-async fn place_in_line(
-    journal: &agent_hq_backend::journal::Journal,
-    a: &AttemptOut,
-) -> Result<(Value, Value), DbError> {
-    let entry = journal.queue_entry(&a.attempt_id).await?;
-    let mut position = None;
-    if entry.as_ref().is_some_and(|e| e.state == "WAITING") {
-        let all = journal.waiting().await?;
-        position = all.iter().position(|e| e.attempt_id == a.attempt_id);
-    }
-    let writer = journal.writer_of(&a.attempt_id).await?;
-    Ok((
+fn place_in_line(rows: &SessionRows, attempt_id: &str) -> (Value, Value) {
+    let entry = rows.queue.iter().find(|e| e.attempt_id == attempt_id);
+    let position = rows.waiting.iter().position(|e| e.attempt_id == attempt_id);
+    let writer = rows.writers.iter().find(|w| w.attempt_id == attempt_id);
+    (
         entry.map_or(Value::Null, |e| {
-            queue_api::queue_view(&e, position.map(|p| p + 1))
+            queue_api::queue_view(e, position.map(|p| p + 1))
         }),
-        writer.as_ref().map_or(Value::Null, queue_api::writer_view),
-    ))
+        writer.map_or(Value::Null, queue_api::writer_view),
+    )
 }
 
 /// The runtime of the attempt the session speaks for, as far as it is known (`liveness`).
@@ -2010,6 +2081,7 @@ fn request_id_reused() -> ApiResult {
 /// The answer to an instruction that was just queued: 201 when it was let go at once, 202 while it
 /// waits. Its own refusal by the Executor is told as such; the settled attempt stays.
 async fn answer_queued(state: &AppState, sid: &str, attempt_id: &str) -> ApiResult {
+    continuity_api::take(state, sid, "accepted").await;
     if let Some(refusal) = queue_api::pass_for(state, attempt_id).await {
         return refusal;
     }
@@ -2048,7 +2120,7 @@ pub async fn create_session(
     detached(create_session_now(state, headers, req)).await
 }
 
-async fn create_session_now(
+pub(super) async fn create_session_now(
     state: AppState,
     headers: HeaderMap,
     req: CreateSessionRequest,
@@ -3201,6 +3273,7 @@ async fn stop_result(state: &AppState, sid: &str, command_id: &str) -> ApiResult
 }
 
 async fn stop_view(state: &AppState, sid: &str, verified: bool, replayed: bool) -> ApiResult {
+    continuity_api::observe(state, sid).await;
     match full_view(state, sid).await {
         Ok(mut v) => {
             v["cancellation"] = json!({

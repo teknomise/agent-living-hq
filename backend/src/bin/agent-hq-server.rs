@@ -46,6 +46,8 @@ use tokio::sync::mpsc;
 mod attention_api;
 #[path = "../commands_api.rs"]
 mod commands_api;
+#[path = "../continuity_api.rs"]
+mod continuity_api;
 #[path = "../queue_api.rs"]
 mod queue_api;
 #[path = "../sessions_api.rs"]
@@ -2311,6 +2313,7 @@ async fn main() {
     }
     sessions_api::reconcile_open_attempts_on_start(&state).await;
     commands_api::resolve_open_commands_on_start(&state).await;
+    let stopping = state.clone();
     let app = Router::new()
         .route("/healthz", get(healthz))
         .route("/executor/status", get(executor_status))
@@ -2337,6 +2340,8 @@ async fn main() {
             get(sessions_api::list_sessions).post(sessions_api::create_session),
         )
         .route("/requests/{id}", get(sessions_api::find_request))
+        .route("/sessions/{sid}/continuity", get(continuity_api::get))
+        .route("/sessions/{sid}/recovery", post(continuity_api::act))
         .route("/attention", get(attention_api::list))
         .route("/attention/{id}", get(attention_api::get))
         .route(
@@ -2367,8 +2372,14 @@ async fn main() {
         std::process::id()
     );
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            use tokio::signal::unix::{signal, SignalKind};
+            let mut term = signal(SignalKind::terminate()).expect("SIGTERM handler");
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            continuity_api::take_all_open(&stopping).await;
         })
         .await
         .expect("serve");

@@ -367,6 +367,9 @@ pub enum EvidenceSource {
     ExecutorExit,
     /// The Executor's cancellation report proves the whole boundary is empty.
     ExecutorCancel,
+    /// E04.09: the host has booted again since this attempt was spawned: nothing of it can be
+    /// alive. It says that the execution ended, never how the work went.
+    HostRebooted,
 }
 
 impl EvidenceSource {
@@ -376,6 +379,7 @@ impl EvidenceSource {
             Self::LedgerAbsent => "ledger_absent",
             Self::ExecutorExit => "executor_exit",
             Self::ExecutorCancel => "executor_cancel",
+            Self::HostRebooted => "host_rebooted",
         }
     }
 }
@@ -386,6 +390,8 @@ pub struct AttemptFacts<'a> {
     pub executor_session_id: &'a str,
     /// Executor instance bound at dispatch (empty = unknown: E03 / R2A row).
     pub executor_instance_id: &'a str,
+    /// The boot of the host it was spawned in (empty = not known).
+    pub host_boot_id: &'a str,
     pub started_ms: i64,
     pub now_ms: i64,
 }
@@ -545,6 +551,35 @@ impl TerminalEvidence {
                     return Err("COMPLETED needs a successful exit".into());
                 }
                 Ok(())
+            }
+            EvidenceSource::HostRebooted => {
+                // A stop that was asked for and never proven ends as what was asked.
+                let ends_as = if from == AttemptPhase::CancelUnverified {
+                    AttemptPhase::Cancelled
+                } else {
+                    AttemptPhase::Failed
+                };
+                if to != ends_as {
+                    return Err(format!(
+                        "an execution cut off by a reboot ends as {ends_as:?}"
+                    ));
+                }
+                if !same_executor_session() {
+                    return Err("evidence is from a different Executor session".into());
+                }
+                let now = self
+                    .report
+                    .as_ref()
+                    .and_then(|r| r["host_boot_id"].as_str());
+                match now {
+                    Some(now) if !now.is_empty() && !a.host_boot_id.is_empty() => {
+                        if now == a.host_boot_id {
+                            return Err("the host has not booted again".into());
+                        }
+                        Ok(())
+                    }
+                    _ => Err("the boot of this execution or of the host is not known".into()),
+                }
             }
             EvidenceSource::ExecutorCancel => {
                 if to != AttemptPhase::Cancelled {
@@ -732,6 +767,7 @@ mod tests {
             command_id: "cmd-1",
             executor_session_id: "esid-1",
             executor_instance_id: "exi-1",
+            host_boot_id: "",
             started_ms: 0,
             now_ms: 100_000,
         }
@@ -916,6 +952,38 @@ mod tests {
     }
 
     #[test]
+    fn only_another_boot_of_the_host_ends_an_attempt() {
+        use AttemptPhase::*;
+        let rebooted = |now: &str| TerminalEvidence {
+            report: Some(serde_json::json!({"host_boot_id": now})),
+            ..ev(EvidenceSource::HostRebooted)
+        };
+        let booted = AttemptFacts {
+            host_boot_id: "boot-1",
+            ..facts()
+        };
+        for from in [Running, Unknown] {
+            assert!(rebooted("boot-2").validate(from, Failed, &booted).is_ok());
+        }
+        let stopped = rebooted("boot-2");
+        assert!(stopped
+            .validate(CancelUnverified, Cancelled, &booted)
+            .is_ok());
+        assert!(stopped.validate(CancelUnverified, Failed, &booted).is_err());
+        assert!(rebooted("boot-1")
+            .validate(Unknown, Failed, &booted)
+            .is_err());
+        assert!(rebooted("").validate(Unknown, Failed, &booted).is_err());
+        assert!(rebooted("boot-2")
+            .validate(Unknown, Completed, &booted)
+            .is_err());
+        // An attempt whose boot was never recorded is not judged by it.
+        assert!(rebooted("boot-2")
+            .validate(Unknown, Failed, &facts())
+            .is_err());
+    }
+
+    #[test]
     fn running_never_goes_back_to_executing() {
         use AttemptPhase::*;
         assert!(!Running.can_transition_to(Executing));
@@ -940,6 +1008,7 @@ mod tests {
             command_id: "cmd-1",
             executor_session_id: "",
             executor_instance_id: "",
+            host_boot_id: "",
             started_ms: 0,
             now_ms: 100_000,
         };
@@ -980,6 +1049,7 @@ mod tests {
             command_id: "cmd-1",
             executor_session_id: "",
             executor_instance_id: "",
+            host_boot_id: "",
             started_ms: 90_000,
             now_ms: 100_000,
         };

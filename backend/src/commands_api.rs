@@ -221,6 +221,11 @@ pub(super) async fn resolve(state: &AppState, c: &CommandOut) -> Result<bool, St
         // `false`: somebody did send it a moment ago.
         return Ok(journal.command_withdraw(&c.command_id).await?);
     }
+    // A stop of what an earlier Executor left (E04.09) is about processes, not about the attempt.
+    let leftovers = c.command_type == "session.stop" && c.target == "leftovers";
+    if leftovers && was == CommandState::Uncertain {
+        return Ok(true);
+    }
     let mut answer = ask(state, c, false).await?;
     if answer["error_code"] == "NOT_FOUND" {
         if !absence_is_proof(c, &answer["ledger"]) {
@@ -264,7 +269,9 @@ pub(super) async fn resolve(state: &AppState, c: &CommandOut) -> Result<bool, St
     let (effect, detail) = outcome.split_once(':').unwrap_or((outcome, ""));
     let mut to = state_of(effect);
     let mut reason = if effect == "applied" { "" } else { detail };
-    if c.command_type == "session.stop" && effect == "applied" && detail != "CANCELLED" {
+    if leftovers && effect == "applied" {
+        (to, reason) = (CommandState::Uncertain, "OUTCOME_NOT_CONFIRMED");
+    } else if c.command_type == "session.stop" && effect == "applied" && detail != "CANCELLED" {
         note_unverified_stop(&journal, c).await;
         (to, reason) = (CommandState::Uncertain, "STOP_NOT_VERIFIED");
     }

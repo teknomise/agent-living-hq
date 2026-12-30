@@ -104,6 +104,8 @@ pub struct AttemptOut {
     /// R2B F2: Executor instance (boot) that spawned this attempt's process. Set once, with the
     /// first dispatch acknowledgement. Empty = unknown (row older than R2B); never guessed.
     pub executor_instance_id: String,
+    /// E04.09: the boot of the host the process was spawned in. Empty = unknown, never guessed.
+    pub host_boot_id: String,
     /// E04.02: the last thing that kept HQ from observing or proving this attempt:
     /// `{code, detail, since_ms, cleared_ms}`. An explanation, never evidence. Empty = none.
     pub disturbance_json: String,
@@ -301,6 +303,7 @@ pub(crate) struct AttemptHead {
     client_request_id: String,
     executor_session_id: String,
     executor_instance_id: String,
+    host_boot_id: String,
     started_ms: i64,
 }
 
@@ -460,6 +463,20 @@ pub struct RegistryDiagnostic {
     pub created_ms: i64,
 }
 
+/// One consistent reading of a session (`Journal::load_view`).
+pub struct SessionRows {
+    pub session: AgentSessionOut,
+    pub attempts: Vec<AttemptOut>,
+    pub claim: Option<ActiveClaim>,
+    pub diagnostics: Vec<RegistryDiagnostic>,
+    pub queue: Vec<crate::queue_store::QueueOut>,
+    /// Everything that waits, in its order: for the place of this session in line.
+    pub waiting: Vec<crate::queue_store::QueueOut>,
+    pub writers: Vec<crate::queue_store::WriterOut>,
+    pub attention: Vec<crate::attention::Attention>,
+    pub commands: Vec<crate::command_ledger::CommandOut>,
+}
+
 #[derive(Debug, SurrealValue)]
 struct SidRow {
     sid: String,
@@ -481,6 +498,7 @@ const ATTEMPT_COLS: &str = "attempt_id, sid, attempt_no, executor_session_id, co
     output_truncated, exit_json, report_json, spawn_count, baseline_json ?? '' AS baseline_json, \
     evidence_json ?? '' AS evidence_json, executor_epoch ?? 0 AS executor_epoch, \
     executor_instance_id ?? '' AS executor_instance_id, \
+    host_boot_id ?? '' AS host_boot_id, \
     disturbance_json ?? '' AS disturbance_json, \
     res_cpu_milli ?? 0 AS res_cpu_milli, res_memory_bytes ?? 0 AS res_memory_bytes, \
     res_pids ?? 0 AS res_pids, res_policy_rev ?? '' AS res_policy_rev, \
@@ -751,7 +769,7 @@ impl Journal {
                  SELECT {SESSION_COLS} FROM agent_session WHERE sid=$sid; \
                  SELECT attempt_id, attempt_no, phase, command_id, client_request_id, \
                    executor_session_id, executor_instance_id ?? '' AS executor_instance_id, \
-                   started_ms FROM execution_attempt WHERE sid=$sid ORDER BY attempt_no ASC; \
+                   host_boot_id ?? '' AS host_boot_id, started_ms FROM execution_attempt WHERE sid=$sid ORDER BY attempt_no ASC; \
                  SELECT sid, attempt_id, attempt_no, claimed_ms FROM session_active_attempt \
                    WHERE sid=$sid; \
                  COMMIT TRANSACTION;"
@@ -1034,6 +1052,76 @@ impl Journal {
         Ok(rows)
     }
 
+    /// Everything the view of one session is made of, read in ONE transaction (R3-04): no write can
+    /// come between the session, its attempts and what they hold.
+    pub async fn load_view(&self, sid: &str) -> Result<Option<SessionRows>, DbError> {
+        use crate::{attention, command_ledger, queue_store};
+        let mut resp = self
+            .client
+            .query(format!(
+                "BEGIN TRANSACTION; \
+                 SELECT {SESSION_COLS} FROM agent_session WHERE sid=$sid; \
+                 SELECT {ATTEMPT_COLS} FROM execution_attempt WHERE sid=$sid ORDER BY attempt_no ASC; \
+                 SELECT sid, attempt_id, attempt_no, claimed_ms FROM session_active_attempt \
+                   WHERE sid=$sid; \
+                 SELECT sid, attempt_id, code, detail, created_ms FROM registry_diagnostic \
+                   WHERE sid=$sid ORDER BY created_ms ASC, code ASC; \
+                 SELECT {queue} FROM work_queue WHERE hq_session_id=$sid ORDER BY seq ASC; \
+                 SELECT {queue} FROM work_queue WHERE state='WAITING' ORDER BY priority DESC, seq ASC; \
+                 SELECT {writer} FROM workspace_writer WHERE hq_session_id=$sid; \
+                 SELECT {attention} FROM attention_item WHERE hq_session_id=$sid \
+                   ORDER BY created_ms ASC; \
+                 SELECT {command} FROM command_intent WHERE hq_session_id=$sid \
+                   ORDER BY created_ms ASC, seq ASC; \
+                 COMMIT TRANSACTION;",
+                queue = queue_store::QUEUE_COLS,
+                writer = queue_store::WRITER_COLS,
+                attention = attention::COLS,
+                command = command_ledger::COLS,
+            ))
+            .bind(("sid", sid.to_string()))
+            .run()
+            .await?;
+        // Statement 0 is BEGIN.
+        let sessions: Vec<AgentSessionOut> = resp.take(1)?;
+        let claims: Vec<ActiveClaim> = resp.take(3)?;
+        let Some(session) = sessions.into_iter().next() else {
+            return Ok(None);
+        };
+        Ok(Some(SessionRows {
+            session,
+            attempts: resp.take(2)?,
+            claim: claims.into_iter().next(),
+            diagnostics: resp.take(4)?,
+            queue: resp.take(5)?,
+            waiting: resp.take(6)?,
+            writers: resp.take(7)?,
+            attention: resp.take(8)?,
+            commands: resp.take(9)?,
+        }))
+    }
+
+    /// Attempts of any session on this workspace that were open at, or after, `since_ms`.
+    pub async fn attempts_in_workspace(
+        &self,
+        workspace_id: &str,
+        since_ms: i64,
+    ) -> Result<Vec<AttemptOut>, DbError> {
+        let mut resp = self
+            .client
+            .query(format!(
+                "SELECT {ATTEMPT_COLS} FROM execution_attempt \
+                 WHERE sid IN (SELECT VALUE sid FROM agent_session WHERE workspace_id=$wid) \
+                   AND (phase NOT IN [{ENDED_PHASES}] OR ended_ms >= $since) \
+                 ORDER BY started_ms ASC;"
+            ))
+            .bind(("wid", workspace_id.to_string()))
+            .bind(("since", since_ms))
+            .run()
+            .await?;
+        Ok(resp.take(0)?)
+    }
+
     /// Diagnostics the registry recorded for contradictory data of one session.
     pub async fn list_diagnostics(&self, sid: &str) -> Result<Vec<RegistryDiagnostic>, DbError> {
         let mut resp = self
@@ -1263,6 +1351,7 @@ impl Journal {
                         command_id: &cur.command_id,
                         executor_session_id: &cur.executor_session_id,
                         executor_instance_id: &cur.executor_instance_id,
+                        host_boot_id: &cur.host_boot_id,
                         started_ms: cur.started_ms,
                         now_ms: crate::events::now_ms() as i64,
                     },

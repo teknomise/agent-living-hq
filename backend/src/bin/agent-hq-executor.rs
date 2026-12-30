@@ -22,7 +22,8 @@ use agent_hq_backend::framing::{read_frame, write_frame};
 use agent_hq_backend::identity;
 use agent_hq_backend::ledger::{ClaimOutcome, DispatchOutcome, Ledger, LedgerRecord, RecordState};
 use agent_hq_backend::oc_api::Api;
-use agent_hq_backend::procfs::ProcInfo;
+use agent_hq_backend::pidfd;
+use agent_hq_backend::procfs::{self, ProcInfo};
 use agent_hq_backend::resources::{self, Amounts, Capacity, Held, Policy, Report, Roots, Settings};
 use agent_hq_backend::session::{is_never_created, DirectExit, OwnedSession, Progress};
 use agent_hq_backend::session_state::{
@@ -1146,7 +1147,7 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
             "workdir",
             "resources",
         ],
-        "CancelRequest" => &["grace_ms"],
+        "CancelRequest" => &["grace_ms", "leftovers"],
         "QueryState" => &[
             "idempotency_key",
             "void_if_absent",
@@ -2952,6 +2953,107 @@ fn already_ended(shared: &Shared, parsed: &Parsed, entry: &SessionEntry) -> Opti
     }))
 }
 
+/// Which boot of this host is running. A process of another boot is certainly gone, whatever
+/// boundary there was or was not. Empty when the kernel does not say.
+fn host_boot_id() -> String {
+    #[cfg(feature = "test-support")]
+    if let Some(said) = std::env::var_os("AHQ_TEST_BOOT_ID_FILE")
+        .and_then(|file| std::fs::read_to_string(file).ok())
+    {
+        return said.trim().to_string();
+    }
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// E04.09 (E0402-R2): end what an earlier Executor left running. A process is signalled only when it
+/// still carries the random token the ledger recorded for this execution, or is its very root (same
+/// start time), and it is checked again right before the signal. Ending them frees the slot; it
+/// proves nothing about processes that shed the token, so the attempt stays unresolved.
+async fn stop_leftovers(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
+    let record = {
+        let ledger = shared.ledger.lock().expect("ledger mutex poisoned");
+        ledger
+            .records()
+            .into_iter()
+            .find(|r| r.session_id.as_deref() == Some(&parsed.session_id))
+    };
+    let Some(record) = record else {
+        return with_effect(
+            err_response(&parsed.request_id, "NOT_FOUND", "unknown session_id"),
+            "refused",
+        );
+    };
+    // The processes as they were seen carrying the token: a signal checks that very identity
+    // again, so a pid that was given to somebody else meanwhile is left alone.
+    let living = || -> Result<Vec<ProcInfo>, String> {
+        let seen = containment::by_token().map_err(|e| e.to_string())?;
+        let mut all = record
+            .anchor_id
+            .as_ref()
+            .and_then(|token| seen.get(token))
+            .cloned()
+            .unwrap_or_default();
+        if let (Some(pid), Some(start)) = (record.pid, record.starttime) {
+            let root = procfs::read_stat_optional(pid).ok().flatten();
+            if let Some(root) = root.filter(|p| p.starttime == start) {
+                if !all.iter().any(|p| p.pid == pid) {
+                    all.push(root);
+                }
+            }
+        }
+        all.retain(ProcInfo::is_active);
+        Ok(all)
+    };
+    // Test builds can play a process that will not go.
+    let stays =
+        cfg!(feature = "test-support") && std::env::var_os("AHQ_TEST_LEFTOVERS_STAY").is_some();
+    let mut signalled = std::collections::BTreeSet::new();
+    for signal in [libc::SIGTERM, libc::SIGKILL] {
+        let left = match living() {
+            Ok(left) => left,
+            Err(m) => {
+                return with_effect(
+                    err_response(&parsed.request_id, "SURVEY_FAILED", &m),
+                    "refused",
+                )
+            }
+        };
+        for process in left.iter().filter(|_| !stays) {
+            if pidfd::signal_verified(process, signal).is_ok() {
+                signalled.insert(process.pid);
+            }
+        }
+        for _ in 0..40 {
+            if living().is_ok_and(|l| l.is_empty()) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+    let left: Vec<u32> = match living() {
+        Ok(l) => l.iter().map(|p| p.pid).collect(),
+        Err(m) => {
+            return with_effect(
+                err_response(&parsed.request_id, "SURVEY_FAILED", &m),
+                "uncertain",
+            )
+        }
+    };
+    with_effect(
+        json!({
+            "protocol_version": 1,
+            "type": "QueryResponse",
+            "request_id": parsed.request_id,
+            "ok": true,
+            "session_id": parsed.session_id,
+            "leftovers": {"signalled": signalled, "left": left},
+        }),
+        "applied",
+    )
+}
+
 async fn handle_cancel(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
     let Some(entry_arc) = get_entry(shared, &parsed.session_id) else {
         let started_before = {
@@ -2960,6 +3062,9 @@ async fn handle_cancel(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
             ledger.records().iter().any(of)
         };
         if started_before {
+            if parsed.payload["leftovers"] == true {
+                return stop_leftovers(shared, parsed).await;
+            }
             return with_effect(
                 err_response(
                     &parsed.request_id,
@@ -3274,6 +3379,7 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
         // created the process the answer is about.
         if let Some(obj) = response.as_object_mut() {
             obj.insert("executor_instance_id".into(), json!(shared.instance_id));
+            obj.insert("host_boot_id".into(), json!(host_boot_id()));
             let mut facts = shared.ledger_facts();
             if let Some(mark) = parsed.payload.get("ledger_mark") {
                 let ledger = shared.ledger.lock().expect("ledger mutex poisoned");
