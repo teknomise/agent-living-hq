@@ -1,0 +1,13 @@
+# OpenCode 2.5.1, provider tiruan, tanpa jaringan (probe/order.py)
+# GET /api/session/{id}/message: terbaru dulu
+MSG idle      created 1798617301507
+MSG assistant created 1798617301487
+MSG user      say DONE 2
+MSG idle      created 1798617295582
+MSG assistant created 1798617295552
+MSG user      say DONE 1
+# /api/event selama diam 60 detik: hanya baris komentar, tanpa data
+IDLE +1s : heartbeat
+IDLE +16s : heartbeat
+IDLE +31s : heartbeat
+IDLE +46s : heartbeat

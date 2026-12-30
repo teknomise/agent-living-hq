@@ -1,0 +1,17 @@
+PASS  1 Agent HQ opened and signed in
+PASS  2-3 a first session with a technical task
+PASS  4-5 two more sessions wait in line - [1,2]
+PASS  6 a permission request waits
+PASS  8 after a browser reload request and queue are there
+PASS  9-10 after a Control Plane restart it goes on
+PASS  11 the checkpoint names task, native session and the request - [5,"attention_requested"]
+PASS  12 one waiting instruction cancelled
+PASS  7,13 answered in the browser, the first job done
+PASS  14 the next session started by itself
+PASS  14b its result
+PASS  15 the follow-up stays on the same native session
+PASS  16 results and the command history - [["session.create","COMPLETED"],["session.permission","COMPLETED"],["session.message","COMPLETED"],["session.permission","COMPLETED"]]
+PASS  16b the provider is shown as observed - ["opencode/big-pickle","available"]
+PASS  17 nothing is reserved or held afterwards - [["completed","completed","cancelled"],{"held":0,"limit":1,"unresolved":0},{"cpu_milli":0,"memory_bytes":0,"pids":0},{"paused":false,"waiting":0}]
+PASS  no page errors
+NOT-OK 0

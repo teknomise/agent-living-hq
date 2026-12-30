@@ -1,0 +1,11 @@
+Q1-kuota-habis-tidak-menahan :: TOTAL passed=77 failed=4  :: quota::tests::a_time_is_taken_only_from_who_named_it result: t06_t14_t15_an_exhausted_quota_needs_somebody t09_a_restart_while_held t11_another_model_is_not_blocked result: 
+Q2-semua-model-diblokir :: TOTAL passed=80 failed=1  :: t11_another_model_is_not_blocked result: 
+Q3-penjadwal-tidak-menahan :: TOTAL passed=74 failed=7  :: t06_t14_t15_an_exhausted_quota_needs_somebody t05_t13_a_rate_limit_without_a_time_backs_off t04_t10_a_rate_limit_with_its_time t07_authentication_needs_somebody t09_a_restart_while_held t08_a_provider_that_is_down_for_a_while t11_another_model_is_not_blocked result: 
+Q4-laporan-ganda-dihitung :: TOTAL passed=80 failed=1  :: quota::tests::backoff_grows_with_attempts_not_with_reports result: 
+Q5-tidak-pernah-minta-orang :: TOTAL passed=77 failed=4  :: quota::tests::a_time_is_taken_only_from_who_named_it result: t07_authentication_needs_somebody t06_t14_t15_an_exhausted_quota_needs_somebody t09_a_restart_while_held result: 
+Q6-backoff-tidak-tumbuh :: TOTAL passed=79 failed=2  :: quota::tests::backoff_grows_with_attempts_not_with_reports result: t05_t13_a_rate_limit_without_a_time_backs_off result: 
+Q7-rute-bawaan-diabaikan :: TOTAL passed=74 failed=7  :: t05_t13_a_rate_limit_without_a_time_backs_off t06_t14_t15_an_exhausted_quota_needs_somebody t04_t10_a_rate_limit_with_its_time t07_authentication_needs_somebody t09_a_restart_while_held t08_a_provider_that_is_down_for_a_while t11_another_model_is_not_blocked result: 
+Q8-semua-galat-berarti-habis :: TOTAL passed=80 failed=1  :: quota::tests::only_availability_errors_say_something result: 
+Q9-retry-after-diabaikan :: TOTAL passed=78 failed=3  :: quota::tests::a_time_is_taken_only_from_who_named_it result: t04_t10_a_rate_limit_with_its_time t17_a_runtime_that_waits_by_itself result: 
+Q10-sukses-tidak-membuka :: TOTAL passed=79 failed=2  :: t01_t02_t03_unknown_until_observed_and_never_blocking_by_itself t04_t10_a_rate_limit_with_its_time result: 
+SELESAI

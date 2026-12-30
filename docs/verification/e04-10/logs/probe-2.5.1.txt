@@ -1,0 +1,58 @@
+PROVIDERS {"location":{"directory":"/tmp/w"},"data":[]}
+USAGE (200, '{"location":{"directory":"/tmp/w"},"data":null}')
+== ok
++-0s session.execution.started {}
++-0s session.usage.updated {"cost": 0, "tokens": {"input": 11, "output": 3, "reasoning": 0, "cache": {"read": 0, "write": 0}}}
++-0s session.step.ended {"cost": 0, "tokens": {"input": 11, "output": 3, "reasoning": 0, "cache": {"read": 0, "write": 0}}}
++-0s session.usage.updated {"cost": 0, "tokens": {"input": 22, "output": 6, "reasoning": 0, "cache": {"read": 0, "write": 0}}}
++-0s session.execution.succeeded {}
+== r429ra
++-0s session.execution.started {}
++-0s session.retry.scheduled {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}, "retryAfterMs": 3600000}, "attempt": 2, "in_s": 900.0}
+== r429short
++-0s session.execution.started {}
++-0s session.retry.scheduled {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}, "retryAfterMs": 1000}, "attempt": 2, "in_s": 2.3}
++2s session.retry.scheduled {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}, "retryAfterMs": 1000}, "attempt": 3, "in_s": 4.6}
++76s session.retry.scheduled {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}, "retryAfterMs": 1000}, "attempt": 11, "in_s": 9.9}
++86s session.step.failed {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}, "retryAfterMs": 1000}}
++86s session.execution.failed {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}, "retryAfterMs": 1000}}
+== r429
++-0s session.execution.started {}
++-0s session.retry.scheduled {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}}, "attempt": 2, "in_s": 2.0}
++2s session.retry.scheduled {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}}, "attempt": 3, "in_s": 3.7}
++72s session.retry.scheduled {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}}, "attempt": 11, "in_s": 8.4}
++81s session.step.failed {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}}}
++81s session.execution.failed {"error": {"type": "provider.rate-limit", "message": "Rate limit reached", "status": 429, "response": {"body": "{\"error\": {\"message\": \"Rate limit reached\", \"type\": \"rate_limit_error\"}}"}}}
+== quota
++-0s session.execution.started {}
++-0s session.step.failed {"error": {"type": "provider.quota", "message": "You exceeded your current quota", "status": 429, "response": {"body": "{\"error\": {\"message\": \"You exceeded your current quota\", \"type\": \"insufficient_quota\", \"code\": \"insufficient_quota\"}}"}}}
++-0s session.execution.failed {"error": {"type": "provider.quota", "message": "You exceeded your current quota", "status": 429, "response": {"body": "{\"error\": {\"message\": \"You exceeded your current quota\", \"type\": \"insufficient_quota\", \"code\": \"insufficient_quota\"}}"}}}
+== free
++-0s session.execution.started {}
++-0s session.step.failed {"error": {"type": "provider.free-limit", "message": "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", "status": 429, "response": {"body": "{\"type\": \"error\", \"error\": {\"type\": \"FreeUsageLimitE
++-0s session.execution.failed {"error": {"type": "provider.free-limit", "message": "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", "status": 429, "response": {"body": "{\"type\": \"error\", \"error\": {\"type\": \"FreeUsageLimitE
+== pay
++-0s session.execution.started {}
++-0s session.step.failed {"error": {"type": "provider.quota", "message": "Payment required", "status": 402, "response": {"body": "{\"error\": {\"message\": \"Payment required\", \"type\": \"billing_error\"}}"}}}
++-0s session.execution.failed {"error": {"type": "provider.quota", "message": "Payment required", "status": 402, "response": {"body": "{\"error\": {\"message\": \"Payment required\", \"type\": \"billing_error\"}}"}}}
+== auth
++-0s session.execution.started {}
++0s session.step.failed {"error": {"type": "provider.auth", "message": "Invalid API key", "status": 401, "response": {"body": "{\"error\": {\"message\": \"Invalid API key\", \"type\": \"authentication_error\"}}"}}}
++0s session.execution.failed {"error": {"type": "provider.auth", "message": "Invalid API key", "status": 401, "response": {"body": "{\"error\": {\"message\": \"Invalid API key\", \"type\": \"authentication_error\"}}"}}}
+== down
++0s session.execution.started {}
++0s session.retry.scheduled {"error": {"type": "provider.internal", "message": "Service unavailable", "status": 503, "response": {"body": "{\"error\": {\"message\": \"Service unavailable\", \"type\": \"server_error\"}}"}}, "attempt": 2, "in_s": 2.3}
++2s session.retry.scheduled {"error": {"type": "provider.internal", "message": "Service unavailable", "status": 503, "response": {"body": "{\"error\": {\"message\": \"Service unavailable\", \"type\": \"server_error\"}}"}}, "attempt": 3, "in_s": 3.5}
++75s session.retry.scheduled {"error": {"type": "provider.internal", "message": "Service unavailable", "status": 503, "response": {"body": "{\"error\": {\"message\": \"Service unavailable\", \"type\": \"server_error\"}}"}}, "attempt": 11, "in_s": 8.5}
++84s session.step.failed {"error": {"type": "provider.internal", "message": "Service unavailable", "status": 503, "response": {"body": "{\"error\": {\"message\": \"Service unavailable\", \"type\": \"server_error\"}}"}}}
++84s session.execution.failed {"error": {"type": "provider.internal", "message": "Service unavailable", "status": 503, "response": {"body": "{\"error\": {\"message\": \"Service unavailable\", \"type\": \"server_error\"}}"}}}
+== provider hits
+      2 auth
+     12 down
+      2 free
+      2 ok
+      2 pay
+      2 quota
+     12 r429
+      2 r429ra
+     12 r429short
