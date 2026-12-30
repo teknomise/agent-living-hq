@@ -1,4 +1,4 @@
-//! Session registry schema (versions 2-9) and repair of historical rows.
+//! Session registry schema (versions 2-11) and repair of historical rows.
 //!
 //! Every step runs at EVERY Control Plane start and is idempotent; `schema_version` only records
 //! when a version was first applied. An interrupted start is therefore completed by the next one.
@@ -81,7 +81,10 @@ impl Journal {
         self.define(9, &[field.to_string()]).await?;
         self.record_version(9).await?;
         self.migrate_v10().await?;
-        self.record_version(10).await
+        self.record_version(10).await?;
+        // E04.03, E04.04: the queue and the workspace reservations (`queue_store`).
+        self.migrate_v11().await?;
+        self.record_version(11).await
     }
 
     /// E04.05: what an attempt was given, and the row every admission has to pass. Older attempts

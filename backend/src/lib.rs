@@ -23,6 +23,7 @@ pub mod liveness;
 pub mod oc_api;
 pub mod pidfd;
 pub mod procfs;
+pub mod queue_store;
 pub mod request_identity;
 pub mod resources;
 pub mod session;

@@ -453,7 +453,9 @@ impl Journal {
                 .query(
                     "UPDATE command_intent SET state='DISPATCHED', send_count += 1, \
                      ledger_ref=$ref, ledger_entries=$n, ledger_head=$head, dispatched_ms=$now, updated_ms=$now \
-                     WHERE command_id=$cid AND state='ACCEPTED' RETURN VALUE command_id;",
+                     WHERE command_id=$cid AND state='ACCEPTED' AND 'QUEUED' NOT IN (SELECT VALUE phase \
+                       FROM execution_attempt WHERE attempt_id = $parent.attempt_id) \
+                     RETURN VALUE command_id;",
                 )
                 .bind(("ref", ledger["ref"].as_str().unwrap_or("").to_string()))
                 .bind(("n", ledger["entries"].as_i64().unwrap_or(0)))

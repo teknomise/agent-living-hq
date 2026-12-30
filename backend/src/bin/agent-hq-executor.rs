@@ -1357,6 +1357,17 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
             ),
         );
     }
+    // The workspace was reserved by its real place. A name that leads somewhere else by now would
+    // start the runtime in a place nobody reserved (E04.04).
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).ok();
+    let expected = real(&shared.config.workspace_root).map(|r| r.join(&workdir_name));
+    if expected.is_none() || real(&workspace_path) != expected {
+        return err_response(
+            &parsed.request_id,
+            "WORKSPACE_NOT_FOUND",
+            "the workspace directory is a link to another place",
+        );
+    }
     let workspace_str = match workspace_path.to_str() {
         Some(s) => s.to_string(),
         None => {

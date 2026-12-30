@@ -809,7 +809,8 @@ const V8_FIELDS: [&str; 18] = [
 /// Take a fully migrated, empty database back to the schema of an older version.
 async fn downgrade(db: &Db, version: i64) {
     let mut q = String::from("REMOVE FIELD disturbance_json ON execution_attempt; DEFINE FIELD OVERWRITE state ON command_intent TYPE string;");
-    q += "REMOVE INDEX command_intent_session ON command_intent; REMOVE TABLE resource_guard;";
+    q += "REMOVE INDEX command_intent_session ON command_intent; REMOVE TABLE resource_guard; \
+          REMOVE TABLE work_queue; REMOVE TABLE workspace_writer;";
     for name in [
         "cpu_milli",
         "memory_bytes",
@@ -892,7 +893,7 @@ async fn shapes_from(version: i64) {
         .await
         .unwrap();
     let versions: Vec<i64> = r.take(0).unwrap();
-    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "{ctx}");
+    assert_eq!(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], "{ctx}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

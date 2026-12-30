@@ -19,6 +19,7 @@
 use super::commands_api::{
     command_problem, command_view, detached, joined, send_once, settle, settle_by_effect, Sent,
 };
+use super::queue_api;
 use super::{
     auth_error, authenticate_request, ipc_call, is_revoked, mirror_new_events, random_hex,
     require_csrf, send_spawn, spawn_payload, AppState, SpawnRequest,
@@ -29,14 +30,14 @@ use agent_hq_backend::command_ledger::{
 };
 use agent_hq_backend::db::DbError;
 use agent_hq_backend::liveness::{lifecycle, retry_pause_ms, Facts, Link, Slots};
+use agent_hq_backend::queue_store::Enqueue;
 use agent_hq_backend::request_identity::{clip, task_text, RequestPayload};
 use agent_hq_backend::resources::{
-    decide, within_policy, Amounts, Held, Policy, Reason, Report, SLOT_EXHAUSTED,
-    UNRESOLVED_EXECUTION,
+    decide, Amounts, Held, Reason, Report, SLOT_EXHAUSTED, UNRESOLVED_EXECUTION,
 };
 use agent_hq_backend::session_state::{
     AttemptPhase, EvidenceSource, Freshness, RegistryError, TerminalEvidence,
-    CAPACITY_INSUFFICIENT, LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED, RUNTIME_BUSY,
+    LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED,
 };
 use agent_hq_backend::session_store::{
     AgentSessionOut, AttemptOut, AttemptReport, Holder, NewAttempt, NewSession, Observation,
@@ -144,7 +145,10 @@ fn journal_of(
 
 /// Server-side workspace resolution (T2). The returned value is a single directory name that
 /// is re-validated against the configured root on every dispatch (symlink swap / removal).
-fn resolve_workspace_dir(state: &AppState, canonical_path: &str) -> Result<String, ApiResult> {
+pub(super) fn resolve_workspace_dir(
+    state: &AppState,
+    canonical_path: &str,
+) -> Result<String, ApiResult> {
     let Some(root) = state.workspace_root.clone() else {
         return Err(err(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -287,6 +291,9 @@ fn attempt_view(a: &AttemptOut) -> Value {
         "note": match a.attempt_phase() {
             AttemptPhase::CancelUnverified => json!(
                 "Permintaan berhenti dikirim, tetapi penghentian proses belum terverifikasi; eksekusi baru diblokir."
+            ),
+            AttemptPhase::Queued => json!(
+                "Menunggu giliran; belum ada proses yang dijalankan."
             ),
             AttemptPhase::Unknown if report.is_object() => json!(
                 "Runtime sudah berhenti, tetapi proses yang dijalankannya belum terbukti berhenti; eksekusi baru diblokir sampai proses itu selesai."
@@ -767,6 +774,10 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
     if is_terminal(&attempt) {
         return Ok(Recon::Terminal);
     }
+    if attempt.attempt_phase() == AttemptPhase::Queued {
+        // Never sent: there is nothing to ask the Executor.
+        return Ok(Recon::Gone);
+    }
     let was = attempt.attempt_phase();
     // 1) Dispatch outcome not yet known (lost ACK / CP crash / acknowledgement not persisted): ask
     //    the Executor ledger by the command id. NEVER spawn from here.
@@ -890,7 +901,11 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
         )?;
         return Ok(Recon::Live);
     }
-    set_observed(&attempt.attempt_id, &resp["runtime"]);
+    // "It waits for an answer" is shown together with the question, further down, not before it.
+    let asks = resp["runtime"]["state"] == "waiting_permission";
+    if !asks {
+        set_observed(&attempt.attempt_id, &resp["runtime"]);
+    }
     if resp["runtime"]["resources"].is_object() {
         set_usage(&executor_sid, &resp["runtime"]["resources"]);
     }
@@ -1040,7 +1055,12 @@ async fn reconcile_attempt(state: &AppState, sid: &str, attempt_no: i64) -> Resu
         })
         .await
     {
-        Ok(()) => set_pending(sid, pending),
+        Ok(()) => {
+            set_pending(sid, pending);
+            if asks {
+                set_observed(&attempt.attempt_id, &resp["runtime"]);
+            }
+        }
         Err(RegistryError::StaleReport(why)) => {
             eprintln!("[agent-hq-server] report for {sid}#{attempt_no} refused: {why}");
             return distrust(&journal, &attempt).await;
@@ -1231,6 +1251,7 @@ fn spawn_watcher(state: AppState, sid: String, attempt_no: i64) {
             }
         }
         watchers().lock().expect("watchers poisoned").remove(&key);
+        queue_api::ring();
     });
 }
 
@@ -1336,7 +1357,7 @@ pub async fn reconcile_open_attempts_on_start(state: &AppState) {
 /// after the request may have reached the Executor — an error answer, a lost ACK, or a failure to
 /// store the acknowledgement — is NOT evidence that nothing runs: the attempt keeps its claim and a
 /// watcher settles it from the Executor ledger by command id. Nothing is dispatched twice.
-async fn dispatch_attempt(
+pub(super) async fn dispatch_attempt(
     state: &AppState,
     principal: &str,
     session: &AgentSessionOut,
@@ -1362,30 +1383,16 @@ async fn dispatch_attempt(
         Err(e) => return Err(registry_failure(&e)),
     }
     let watch = || spawn_watcher(state.clone(), session.sid.clone(), attempt.attempt_no);
-    // Recorded while nobody could tell what the host has: the reservation comes first.
-    let mut reserved = Reservation::from(attempt);
-    if reserved.policy_revision.is_empty() {
-        let room = match Room::now(state).await {
-            Ok(room) => room,
-            Err(e) => {
-                watch();
-                return Err(e);
-            }
-        };
-        if room.measured.is_none() {
-            // Not sent; the same as an Executor that cannot be reached.
-            watch();
-            return Ok(());
-        }
-        let admit = |open: &[Holder]| room.admit(open);
-        reserved = match journal.reserve_for(&attempt.attempt_id, &admit).await {
-            Ok(Ok(r)) => r,
-            Ok(Err(reasons)) => {
-                watch();
-                return Err(refused_by_registry(&reasons));
-            }
-            Err(e) => return Err(registry_failure(&e)),
-        };
+    // Both reservations come first; the scheduler makes them (E04.03, E04.04). An instruction from
+    // before there was a queue may have none: it is looked up and settled, not sent.
+    let reserved = Reservation::from(attempt);
+    let writer = journal
+        .writer_of(&attempt.attempt_id)
+        .await
+        .map_err(journal_failure)?;
+    if reserved.policy_revision.is_empty() || writer.is_none_or(|w| w.state != "HELD") {
+        watch();
+        return Ok(());
     }
     if attempt.baseline_json.is_empty() {
         capture_baseline(state, &session.workspace_id, &attempt.attempt_id).await;
@@ -1413,18 +1420,17 @@ async fn dispatch_attempt(
     let accepted = status == StatusCode::CREATED || status == StatusCode::OK;
     let executor_sid = str_of(&body, "session_id");
     let code = str_of(&body, "error_code");
-    // Nothing was sent by this request. The watcher settles the attempt: from the Executor ledger if
-    // somebody else sent it, or as never ran when nobody does within the window.
-    match code {
-        "EXECUTOR_UNREACHABLE" | "COMMAND_ALREADY_SENT" => {
-            watch();
+    // Nothing was sent by this call. It goes back to its place in the queue, unless somebody else sent
+    // it after all; then the watcher settles it from the Executor ledger.
+    if ["EXECUTOR_UNREACHABLE", "COMMAND_ALREADY_SENT", "NOT_SENT"].contains(&code) {
+        if let Ok(true) = journal.requeue_unsent(&attempt.attempt_id).await {
             return Ok(());
         }
-        "NOT_SENT" => {
-            watch();
-            return Err((status, Json(body["cause"].clone())));
-        }
-        _ => {}
+        watch();
+        return match code {
+            "NOT_SENT" => Err((status, Json(body["cause"].clone()))),
+            _ => Ok(()),
+        };
     }
     if accepted && !executor_sid.is_empty() {
         let bound = journal
@@ -1489,78 +1495,63 @@ async fn dispatch_attempt(
 /// (what runs on the host and what the host has left; it looks again when the instruction arrives),
 /// and that of the registry (what was given to attempts that are still open). The second also holds
 /// when the Executor and its ledger are both gone.
-struct Room {
-    slots: Slots,
-    /// `None`: the Executor could not be asked. Then only slots are counted, and the way things go on
-    /// is the usual one for an Executor that does not answer: nothing is sent.
-    measured: Option<Arc<Report>>,
-    /// The last policy that is known.
-    policy: Option<Policy>,
+pub(super) struct Room {
+    measured: Arc<Report>,
     executor_instance_id: String,
 }
 
 impl Room {
-    /// Ask the Executor now. `Err`: it is busy with something, whatever the registry says.
-    async fn now(state: &AppState) -> Result<Self, ApiResult> {
-        let answer = super::ping_executor(state, true).await.ok();
-        let by = answer.as_ref().map_or(&Value::Null, |a| &a["native_busy"]);
+    /// Ask the Executor now. `Err`: it starts nothing at the moment, whatever the registry says.
+    pub(super) async fn now(state: &AppState) -> Result<Self, Vec<Reason>> {
+        let closed = |code, resource| {
+            Err(vec![Reason {
+                code,
+                resource,
+                needed: None,
+                available: None,
+            }])
+        };
+        let Ok(answer) = super::ping_executor(state, true).await else {
+            return closed("EXECUTOR_UNAVAILABLE", "executor");
+        };
+        if answer["closing"] == true {
+            return closed("EXECUTOR_CLOSING", "executor");
+        }
+        let by = &answer["native_busy"];
         if by.is_object() {
-            let owner = by["owner"].as_str().unwrap_or("unknown");
-            let code = match owner {
-                "this_executor" => SLOT_EXHAUSTED,
+            let code = match by["owner"].as_str() {
+                Some("this_executor") => SLOT_EXHAUSTED,
                 _ => UNRESOLVED_EXECUTION,
             };
-            let reason = Reason {
+            return Err(vec![Reason {
                 code,
                 resource: "slot",
                 needed: Some(1),
                 available: Some(0),
-            };
-            return Err(refusal(&[reason], owner));
+            }]);
         }
         let seen = super::executor_seen(state);
-        let last = seen.resources.map(|(_, r)| r);
-        Ok(Self {
-            slots: seen.slots,
-            policy: last.as_ref().map(|r| r.policy.clone()),
-            measured: last.filter(|_| answer.is_some()),
-            executor_instance_id: seen.instance_id,
-        })
+        match seen.resources {
+            Some((_, measured)) => Ok(Self {
+                measured,
+                executor_instance_id: seen.instance_id,
+            }),
+            None => closed("EXECUTOR_UNAVAILABLE", "executor"),
+        }
     }
 
     /// Decide next to what is held, and cut the share. Looks only; the registry asks again whenever
     /// somebody else was admitted meanwhile.
-    fn admit(&self, open: &[Holder]) -> Result<Reservation, Vec<Reason>> {
-        let share = self.policy.as_ref().and_then(Policy::share);
-        let held = held_by(open, share.unwrap_or_default());
-        let reasons = match (&self.measured, &self.policy) {
-            (Some(r), _) => decide(r, &held),
-            // Not asked just now is no reason to give away more than there is.
-            (None, Some(policy)) => within_policy(policy, &held),
-            (None, None) => match self.slots {
-                Slots::Limited(n) if held.slots >= n as u64 => vec![Reason {
-                    code: if held.unresolved > 0 {
-                        UNRESOLVED_EXECUTION
-                    } else {
-                        SLOT_EXHAUSTED
-                    },
-                    resource: "slot",
-                    needed: Some(1),
-                    available: Some(0),
-                }],
-                // Without a policy the share stays empty. Then `dispatch_attempt` asks for it later.
-                _ => Vec::new(),
-            },
-        };
+    pub(super) fn admit(&self, open: &[Holder]) -> Result<Reservation, Vec<Reason>> {
+        let policy = &self.measured.policy;
+        let share = policy.share().unwrap_or_default();
+        let reasons = decide(&self.measured, &held_by(open, share));
         if !reasons.is_empty() {
             return Err(reasons);
         }
         Ok(Reservation {
-            amounts: share.unwrap_or_default(),
-            policy_revision: self
-                .policy
-                .as_ref()
-                .map_or(String::new(), |p| p.revision.clone()),
+            amounts: share,
+            policy_revision: policy.revision.clone(),
             executor_instance_id: self.executor_instance_id.clone(),
         })
     }
@@ -1599,12 +1590,9 @@ fn slot_free(attempt_id: &str) -> bool {
     observed_of(attempt_id)["slot_free"] == true
 }
 
-/// Before "no room" is said because of other executions: the last answer about them may be old. True
+/// Before somebody waits because of other executions: the last answer about them may be old. True
 /// when that changed something. Never more than a few questions.
-async fn holders_changed(state: &AppState, reasons: &[Reason]) -> bool {
-    if !reasons.iter().any(Reason::is_about_slots) {
-        return false;
-    }
+pub(super) async fn holders_changed(state: &AppState) -> bool {
     let Ok(journal) = journal_of(state) else {
         return false;
     };
@@ -1629,41 +1617,6 @@ async fn holders_changed(state: &AppState, reasons: &[Reason]) -> bool {
         changed |= ended || lost || slot_free(&a.attempt_id);
     }
     changed
-}
-
-/// No room. `RUNTIME_BUSY`: another execution is in the way. `CAPACITY_INSUFFICIENT`: the host is.
-/// Whose the other execution is, is not told: it may belong to somebody else.
-fn refusal(reasons: &[Reason], owner: &str) -> ApiResult {
-    let slots = reasons.iter().find(|r| r.is_about_slots());
-    let (code, text) = match slots {
-        Some(_) => (
-            RUNTIME_BUSY,
-            "another native execution is not proven ended; they do not run side by side yet",
-        ),
-        None => (
-            CAPACITY_INSUFFICIENT,
-            "this host has no room for another execution now",
-        ),
-    };
-    let (status, Json(mut v)) = err(StatusCode::CONFLICT, code, text);
-    v["reason"] = json!(slots.or(reasons.first()).map(|r| r.code));
-    if slots.is_some() {
-        v["owner"] = json!(owner);
-    }
-    v["admission"] = json!({"decision": "refused", "reasons": reasons});
-    (status, Json(v))
-}
-
-fn refused_by_registry(reasons: &[Reason]) -> ApiResult {
-    let unresolved = reasons.iter().any(|r| r.code == UNRESOLVED_EXECUTION);
-    refusal(
-        reasons,
-        if unresolved {
-            "unresolved_execution"
-        } else {
-            "this_executor"
-        },
-    )
 }
 
 /// What an execution uses, by its id at the Executor.
@@ -1712,6 +1665,7 @@ fn attempt_resources(a: &AttemptOut) -> Value {
     json!({
         "reservation": {
             "state": match () {
+                _ if a.attempt_phase() == AttemptPhase::Queued => "none",
                 _ if !recorded => "not_recorded",
                 _ if is_terminal(a) => "released",
                 _ if slot_free(&a.attempt_id) => "released_without_end",
@@ -1761,6 +1715,10 @@ pub async fn get_resources(State(state): State<AppState>, headers: HeaderMap) ->
         Ok(all) => all.into_iter().map(|s| s.sid).collect(),
         Err(m) => return journal_failure(m),
     };
+    let waiting = match journal.waiting().await {
+        Ok(w) => w.len(),
+        Err(m) => return journal_failure(m),
+    };
     let holders: Vec<Holder> = open.iter().map(Holder::from).collect();
     let report = seen.resources.map(|(_, r)| r);
     let usual = report.as_ref().and_then(|r| r.policy.share());
@@ -1801,6 +1759,7 @@ pub async fn get_resources(State(state): State<AppState>, headers: HeaderMap) ->
                 "unresolved": held.unresolved,
             },
             "reserved": held.amounts,
+            "queue": {"waiting": waiting, "paused": state.queue_paused},
             "used_by_executions": {
                 "cpu_milli": sum("cpu_milli"),
                 "memory_bytes": sum("memory_bytes"),
@@ -1818,15 +1777,6 @@ pub async fn get_resources(State(state): State<AppState>, headers: HeaderMap) ->
             })).collect::<Vec<_>>(),
         })),
     )
-}
-
-/// A refusal, unless the very same instruction was accepted in the meantime: given twice at the same
-/// time it is one instruction, and the host may be busy with it.
-async fn refused_unless_accepted(
-    refusal: ApiResult,
-    earlier: impl std::future::Future<Output = Option<ApiResult>>,
-) -> ApiResult {
-    earlier.await.unwrap_or(refusal)
 }
 
 /// The command was sent and what came of it could not be stored. Never a 4xx: those say that nothing
@@ -1918,12 +1868,40 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
         );
     }
     v["lifecycle"] = lifecycle_of(state, &s, &attempts, &v);
+    if let Some(last) = attempts.last() {
+        let (queue, writer) = place_in_line(journal, last)
+            .await
+            .map_err(journal_failure)?;
+        v["queue"] = queue;
+        v["workspace_reservation"] = writer;
+    }
     v["resources"] = attempts
         .iter()
         .find(|a| !is_terminal(a))
         .or(attempts.last())
         .map_or(Value::Null, attempt_resources);
     Ok(v)
+}
+
+/// The queue entry of an attempt, with its place among everything that waits, and its hold on the
+/// workspace. Null = there is none (an attempt from before E04.03).
+async fn place_in_line(
+    journal: &agent_hq_backend::journal::Journal,
+    a: &AttemptOut,
+) -> Result<(Value, Value), DbError> {
+    let entry = journal.queue_entry(&a.attempt_id).await?;
+    let mut position = None;
+    if entry.as_ref().is_some_and(|e| e.state == "WAITING") {
+        let all = journal.waiting().await?;
+        position = all.iter().position(|e| e.attempt_id == a.attempt_id);
+    }
+    let writer = journal.writer_of(&a.attempt_id).await?;
+    Ok((
+        entry.map_or(Value::Null, |e| {
+            queue_api::queue_view(&e, position.map(|p| p + 1))
+        }),
+        writer.as_ref().map_or(Value::Null, queue_api::writer_view),
+    ))
 }
 
 /// The runtime of the attempt the session speaks for, as far as it is known (`liveness`).
@@ -1989,7 +1967,6 @@ async fn earlier_answer(state: &AppState, earlier: RegisterOutcome) -> ApiResult
                 "session_id": sid,
             })),
         ),
-        RegisterOutcome::Refused(reasons) => refused_by_registry(&reasons),
         RegisterOutcome::RequestIdReused | RegisterOutcome::Created => request_id_reused(),
     }
 }
@@ -2002,31 +1979,36 @@ fn request_id_reused() -> ApiResult {
     )
 }
 
-/// The Control Plane may have died between registering a session and dispatching it. The replay
-/// sends that first attempt with its recorded command id, if `dispatch_attempt` finds that safe.
-async fn redrive_first_attempt(state: &AppState, principal: &str, session: &AgentSessionOut) {
-    let Ok(journal) = journal_of(state) else {
-        return;
-    };
-    let Ok(Some(first)) = journal
-        .list_attempts(&session.sid)
-        .await
-        .map(|a| a.into_iter().next())
-    else {
-        return;
-    };
-    if is_terminal(&first) || !first.executor_session_id.is_empty() {
-        return;
+/// The answer to an instruction that was just queued: 201 when it was let go at once, 202 while it
+/// waits. Its own refusal by the Executor is told as such; the settled attempt stays.
+async fn answer_queued(state: &AppState, sid: &str, attempt_id: &str) -> ApiResult {
+    if let Some(refusal) = queue_api::pass_for(state, attempt_id).await {
+        return refusal;
     }
-    let workspace = journal.get_workspace(&session.workspace_id).await;
-    let Ok(Some(workspace)) = workspace else {
-        return;
-    };
-    if workspace.owner_principal != principal {
-        return;
+    match full_view(state, sid).await {
+        Ok(v) if v["queue"]["state"] == "WAITING" => (StatusCode::ACCEPTED, Json(v)),
+        Ok(v) => (StatusCode::CREATED, Json(v)),
+        Err(e) => e,
     }
-    if let Ok(dir) = resolve_workspace_dir(state, &workspace.canonical_path) {
-        let _ = dispatch_attempt(state, principal, session, &first, &dir).await;
+}
+
+/// What one execution is given under the policy known now. For showing; it is cut anew when the
+/// instruction is let go.
+fn usual_need(state: &AppState) -> Enqueue {
+    let known = super::executor_seen(state).resources;
+    Enqueue {
+        priority: 0,
+        need: known
+            .and_then(|(_, r)| r.policy.share())
+            .unwrap_or_default(),
+    }
+}
+
+/// Look at the queue for a repeated request whose instruction was not sent yet: it stands there under
+/// its one command id, so repeating the request never adds a second one.
+async fn look_again(state: &AppState, attempt: &AttemptOut) {
+    if !is_terminal(attempt) && attempt.executor_session_id.is_empty() {
+        let _ = queue_api::pass_for(state, &attempt.attempt_id).await;
     }
 }
 
@@ -2080,7 +2062,10 @@ async fn create_session_now(
         Ok(None) => {}
         Ok(Some(earlier)) => {
             if let RegisterOutcome::Replayed(session) = &earlier {
-                redrive_first_attempt(&state, &principal, session).await;
+                let crid = &req.client_request_id;
+                if let Ok(Some(first)) = journal.find_attempt_by_request(&session.sid, crid).await {
+                    look_again(&state, &first).await;
+                }
             }
             return earlier_answer(&state, earlier).await;
         }
@@ -2098,24 +2083,10 @@ async fn create_session_now(
             "workspace owned by another principal",
         );
     }
-    let dir = match resolve_workspace_dir(&state, &workspace.canonical_path) {
-        Ok(d) => d,
-        Err(e) => return e,
-    };
-    let accepted = || async {
-        match journal
-            .earlier_registration(&principal, &req.client_request_id, &payload)
-            .await
-        {
-            Ok(None) => None,
-            Ok(Some(earlier)) => Some(earlier_answer(&state, earlier).await),
-            Err(m) => Some(journal_failure(m)),
-        }
-    };
-    let room = match Room::now(&state).await {
-        Ok(room) => room,
-        Err(e) => return refused_unless_accepted(e, accepted()).await,
-    };
+    // A workspace that cannot be used is refused now; one that is only taken is waited for.
+    if let Err(e) = resolve_workspace_dir(&state, &workspace.canonical_path) {
+        return e;
+    }
     let sid = format!("ses-{}", random_hex(10));
     let title: String = prompt.chars().take(60).collect();
     let attempt_id = format!("{sid}-a1");
@@ -2156,39 +2127,14 @@ async fn create_session_now(
         profile_principal: &principal,
         profile_revision: profile_revision.unwrap_or(0),
     };
-    let admit = |open: &[Holder]| room.admit(open);
-    let mut registered = journal.register_session_within(&new, Some(&admit)).await;
-    if let Ok(RegisterOutcome::Refused(reasons)) = &registered {
-        if holders_changed(&state, reasons).await {
-            registered = journal.register_session_within(&new, Some(&admit)).await;
-        }
-    }
-    match registered {
-        Ok(RegisterOutcome::Created) => {}
-        Ok(RegisterOutcome::Refused(reasons)) => {
-            return refused_unless_accepted(refused_by_registry(&reasons), accepted()).await
-        }
+    match journal
+        .register_session_queued(&new, &usual_need(&state))
+        .await
+    {
+        Ok(RegisterOutcome::Created) => answer_queued(&state, &sid, &attempt_id).await,
         // A concurrent request with this id won: answer from it, dispatch nothing here.
-        Ok(earlier) => return earlier_answer(&state, earlier).await,
-        Err(m) => return registry_failure(&m),
-    }
-    let session = match journal.get_agent_session(&sid).await {
-        Ok(Some(s)) => s,
-        Ok(None) => return vanished("session"),
-        Err(m) => return journal_failure(m),
-    };
-    let attempt = match journal.get_attempt(&attempt_id).await {
-        Ok(Some(a)) => a,
-        Ok(None) => return vanished("attempt"),
-        Err(m) => return journal_failure(m),
-    };
-    if let Err(e) = dispatch_attempt(&state, &principal, &session, &attempt, &dir).await {
-        // The session record (with its FAILED attempt) stays; surface the failure.
-        return e;
-    }
-    match full_view(&state, &sid).await {
-        Ok(v) => (StatusCode::CREATED, Json(v)),
-        Err(e) => e,
+        Ok(earlier) => earlier_answer(&state, earlier).await,
+        Err(m) => registry_failure(&m),
     }
 }
 
@@ -2197,7 +2143,6 @@ async fn create_session_now(
 /// dispatched (same command id).
 async fn replay_followup(
     state: &AppState,
-    principal: &str,
     session: &AgentSessionOut,
     client_request_id: &str,
     prompt: &str,
@@ -2216,7 +2161,11 @@ async fn replay_followup(
             Ok(all) if all.iter().any(|c| c.request_id == client_request_id) => {
                 return Some(request_id_reused())
             }
-            Ok(_) => return None,
+            Ok(_) => match cancelled_in_queue(journal, &session.sid, client_request_id).await {
+                Ok(None) => return None,
+                Ok(Some(_)) => return Some(request_id_reused()),
+                Err(m) => return Some(journal_failure(m)),
+            },
             Err(m) => return Some(journal_failure(m)),
         },
         Err(m) => return Some(journal_failure(m)),
@@ -2224,16 +2173,21 @@ async fn replay_followup(
     if existing.prompt != prompt {
         return Some(request_id_reused());
     }
-    if existing.executor_session_id.is_empty() && !is_terminal(&existing) {
-        match followup_dir(state, session).await {
-            Ok(dir) => {
-                let _ = dispatch_attempt(state, principal, session, &existing, &dir).await;
-            }
-            // Not sent from here; what became of it is looked up all the same.
-            Err(_) => spawn_watcher(state.clone(), session.sid.clone(), existing.attempt_no),
-        }
-    }
+    look_again(state, &existing).await;
     Some(replayed_view(state, &session.sid).await)
+}
+
+/// The attempt that request `id` took out of the queue, if it did.
+async fn cancelled_in_queue(
+    journal: &agent_hq_backend::journal::Journal,
+    sid: &str,
+    id: &str,
+) -> Result<Option<String>, DbError> {
+    let all = journal.session_queue(sid).await?;
+    Ok(all
+        .into_iter()
+        .find(|e| !id.is_empty() && e.cancel_request_id == id)
+        .map(|e| e.attempt_id))
 }
 
 async fn followup_dir(state: &AppState, session: &AgentSessionOut) -> Result<String, ApiResult> {
@@ -2290,16 +2244,15 @@ async fn post_message_now(
         Err(e) => return e,
     };
     let id = &req.client_request_id;
-    let replay = || replay_followup(&state, &principal, &session, id, &prompt);
+    let replay = || replay_followup(&state, &session, id, &prompt);
     // Before any check that may have changed since: an instruction that was carried out is reported
     // as such, also when its workspace has gone in the meantime (N3).
     if let Some(answer) = replay().await {
         return answer;
     }
-    let dir = match followup_dir(&state, &session).await {
-        Ok(d) => d,
-        Err(e) => return e,
-    };
+    if let Err(e) = followup_dir(&state, &session).await {
+        return e;
+    }
     let attempts = match journal.list_attempts(&sid).await {
         Ok(a) => a,
         Err(m) => return journal_failure(m),
@@ -2321,6 +2274,11 @@ async fn post_message_now(
                 "the previous instruction is unresolved (stop or outcome not verified); \
                  a new instruction is blocked until it is verified",
             ),
+            AttemptPhase::Queued => err(
+                StatusCode::CONFLICT,
+                "ATTEMPT_QUEUED",
+                "the previous instruction still waits for its turn",
+            ),
             _ => err(
                 StatusCode::CONFLICT,
                 "ATTEMPT_RUNNING",
@@ -2340,10 +2298,6 @@ async fn post_message_now(
             "no native OpenCode session id was observed for this session; resume is refused",
         );
     }
-    let room = match Room::now(&state).await {
-        Ok(room) => room,
-        Err(e) => return refused_unless_accepted(e, replay()).await,
-    };
     let no = last.attempt_no + 1;
     let attempt_id = format!("{sid}-a{no}");
     let command_id = format!("hq-{sid}-a{no}");
@@ -2359,61 +2313,33 @@ async fn post_message_now(
         prompt: &prompt,
         native_session_id: &session.native_session_id,
     };
-    let admit = |open: &[Holder]| room.admit(open);
-    let mut opened = journal.open_attempt_within(&new, Some(&admit)).await;
-    if let Ok(OpenOutcome::Refused(reasons)) = &opened {
-        if holders_changed(&state, reasons).await {
-            opened = journal.open_attempt_within(&new, Some(&admit)).await;
-        }
-    }
-    match opened {
-        Ok(OpenOutcome::Opened) => {}
-        Ok(OpenOutcome::Refused(reasons)) => {
-            return refused_unless_accepted(refused_by_registry(&reasons), replay()).await
-        }
-        Ok(OpenOutcome::ActiveAttempt) => {
-            return err(
-                StatusCode::CONFLICT,
-                "ATTEMPT_RUNNING",
-                "another instruction is still running for this session",
-            );
-        }
-        Ok(OpenOutcome::Unresolved) => {
-            return err(
-                StatusCode::CONFLICT,
-                "ATTEMPT_UNRESOLVED",
-                "an earlier instruction is unresolved, or the session's history is contradictory \
+    match journal.open_attempt_queued(&new, &usual_need(&state)).await {
+        Ok(OpenOutcome::Opened) => answer_queued(&state, &sid, &attempt_id).await,
+        Ok(OpenOutcome::ActiveAttempt) => err(
+            StatusCode::CONFLICT,
+            "ATTEMPT_RUNNING",
+            "another instruction is still running for this session",
+        ),
+        Ok(OpenOutcome::Unresolved) => err(
+            StatusCode::CONFLICT,
+            "ATTEMPT_UNRESOLVED",
+            "an earlier instruction is unresolved, or the session's history is contradictory \
                  (see diagnostics); a new instruction is blocked until it is verified",
-            );
-        }
+        ),
         Ok(OpenOutcome::NumberMismatch { .. }) => {
             // Another instruction was opened AND finished since the attempts were read.
-            return err(
+            err(
                 StatusCode::CONFLICT,
                 "REGISTRY_CONFLICT",
                 "the session changed while this instruction was being opened; send it again",
-            );
+            )
         }
         // The same request arrived twice at once and the other one opened the attempt.
-        Ok(OpenOutcome::DuplicateRequest) => {
-            return match replay().await {
-                Some(answer) => answer,
-                None => vanished("attempt"),
-            };
-        }
-        Err(m) => return registry_failure(&m),
-    }
-    let attempt = match journal.get_attempt(&attempt_id).await {
-        Ok(Some(a)) => a,
-        Ok(None) => return vanished("attempt"),
-        Err(m) => return journal_failure(m),
-    };
-    if let Err(e) = dispatch_attempt(&state, &principal, &session, &attempt, &dir).await {
-        return e;
-    }
-    match full_view(&state, &sid).await {
-        Ok(v) => (StatusCode::CREATED, Json(v)),
-        Err(e) => e,
+        Ok(OpenOutcome::DuplicateRequest) => match replay().await {
+            Some(answer) => answer,
+            None => vanished("attempt"),
+        },
+        Err(m) => registry_failure(&m),
     }
 }
 
@@ -2430,9 +2356,18 @@ pub async fn list_sessions(State(state): State<AppState>, headers: HeaderMap) ->
         Ok(s) => s,
         Err(m) => return journal_failure(m),
     };
+    let waiting = match journal.waiting().await {
+        Ok(w) => w,
+        Err(m) => return journal_failure(m),
+    };
     let mut items = Vec::new();
     for s in &sessions {
         let mut v = session_summary(s);
+        // One session has at most one instruction that waits.
+        let place = waiting.iter().position(|e| e.hq_session_id == s.sid);
+        v["queue"] = place.map_or(Value::Null, |i| {
+            queue_api::queue_view(&waiting[i], Some(i + 1))
+        });
         let attempts = match journal.list_attempts(&s.sid).await {
             Ok(a) => a,
             Err(m) => return journal_failure(m),
@@ -2833,12 +2768,25 @@ async fn cancel_session_now(
             }
         }
     }
+    match cancelled_in_queue(&journal, &sid, &request_id).await {
+        Ok(None) => {}
+        Ok(Some(a)) if req.attempt_id.as_ref().is_some_and(|said| *said != a) => {
+            return request_id_reused()
+        }
+        Ok(Some(_)) => return stop_view(&state, &sid, true, true).await,
+        Err(m) => return journal_failure(m),
+    }
     if req
         .attempt_id
         .as_ref()
         .is_some_and(|a| *a != last.attempt_id)
     {
         return stale_command();
+    }
+    match take_from_queue(&journal, &last, &principal, &request_id).await {
+        Ok(false) => {}
+        Ok(true) => return stop_view(&state, &sid, true, false).await,
+        Err(e) => return e,
     }
     if !is_terminal(&last) {
         let _ = reconcile_attempt(&state, &sid, last.attempt_no).await;
@@ -3074,8 +3022,49 @@ async fn cancel_session_now(
     };
     let result = json!({"stop_verified": stopped});
     settle(&state, &c.command_id, to, why, &result, &response).await;
+    if stopped {
+        queue_api::ring();
+    }
     stop_view(&state, &sid, stopped, false).await
 }
+
+/// Cancel an instruction that still waits. `Ok(false)`: it does not wait any more, so it has to be
+/// stopped like any other. While it is on its way to the Executor neither is possible yet, and that
+/// is waited for: the two ways of ending it exclude each other in the registry.
+async fn take_from_queue(
+    journal: &agent_hq_backend::journal::Journal,
+    attempt: &AttemptOut,
+    principal: &str,
+    request_id: &str,
+) -> Result<bool, ApiResult> {
+    let t0 = std::time::Instant::now();
+    loop {
+        let now = match journal.get_attempt(&attempt.attempt_id).await {
+            Ok(Some(a)) => a,
+            Ok(None) => return Err(vanished("attempt")),
+            Err(m) => return Err(journal_failure(m)),
+        };
+        match now.attempt_phase() {
+            AttemptPhase::Queued => {
+                let done = journal
+                    .cancel_queued(&attempt.attempt_id, principal, request_id)
+                    .await
+                    .map_err(|e| registry_failure(&e))?;
+                if done {
+                    queue_api::ring();
+                    return Ok(true);
+                }
+            }
+            AttemptPhase::Requested
+                if now.executor_session_id.is_empty() && t0.elapsed() < ON_ITS_WAY => {}
+            _ => return Ok(false),
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// How long a stop waits for an instruction that is being sent right now.
+const ON_ITS_WAY: Duration = Duration::from_secs(10);
 
 fn ended_before_stop() -> ApiResult {
     err(

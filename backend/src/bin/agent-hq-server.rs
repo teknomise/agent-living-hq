@@ -44,6 +44,8 @@ use tokio::sync::mpsc;
 
 #[path = "../commands_api.rs"]
 mod commands_api;
+#[path = "../queue_api.rs"]
+mod queue_api;
 #[path = "../sessions_api.rs"]
 mod sessions_api;
 
@@ -79,6 +81,8 @@ struct AppState {
     executor: Arc<Mutex<ExecutorSeen>>,
     /// Rung when the Executor answers again, or another one answers: whoever waits looks at once.
     executor_back: Arc<tokio::sync::Notify>,
+    /// Set by the operator: the queue takes everything in and lets nothing go.
+    queue_paused: bool,
     /// May revoke accounts. (There are no roles yet.)
     operator: String,
     drop_spawn_ack: bool,
@@ -2254,6 +2258,7 @@ async fn main() {
         ),
         executor: Arc::default(),
         executor_back: Arc::default(),
+        queue_paused: env_any(&["AHQ_QUEUE_PAUSED"]).is_some_and(|v| v == "1"),
         operator: env_any(&["AHQ_INITIAL_OWNER_PRINCIPAL"]).unwrap_or_default(),
         socket_path,
         counter: Arc::new(AtomicU64::new(1)),
@@ -2275,6 +2280,8 @@ async fn main() {
         login_attempts: Arc::new(Mutex::new(HashMap::new())),
     };
     spawn_heartbeat(state.clone());
+    // First of all: what was let go and never sent goes back to its place.
+    queue_api::spawn_scheduler(state.clone()).await;
     sessions_api::reconcile_open_attempts_on_start(&state).await;
     commands_api::resolve_open_commands_on_start(&state).await;
     let app = Router::new()

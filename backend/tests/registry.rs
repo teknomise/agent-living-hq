@@ -6,6 +6,7 @@
 //! behaviour (concurrent follow-ups, a single spawn, UNKNOWN blocking) is in `tests/sessions.rs`.
 
 use agent_hq_backend::journal::Journal;
+use agent_hq_backend::queue_store::{Admitted, Enqueue, WriterOut};
 use agent_hq_backend::resources::{Amounts, Reason};
 use agent_hq_backend::session_state::{
     AttemptPhase, EvidenceSource, ExecutionState, RegistryError, TerminalEvidence,
@@ -13,6 +14,7 @@ use agent_hq_backend::session_state::{
 use agent_hq_backend::session_store::{
     Holder, NewAttempt, NewSession, Observation, OpenOutcome, RegisterOutcome, Reservation,
 };
+use agent_hq_backend::workspace::Place;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -33,11 +35,16 @@ fn surreal_bin() -> String {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("bind ephemeral")
-        .local_addr()
-        .expect("local addr")
-        .port()
+    // Above the ports the kernel gives to outgoing connections: any of those could be taken again
+    // before the process this port is for binds it.
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(61_000);
+    loop {
+        let port = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert!(port >= 61_000, "no port left");
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 struct Db {
@@ -578,7 +585,6 @@ async fn concurrent_followups_open_exactly_one_attempt() {
                 refused += 1;
             }
             OpenOutcome::DuplicateRequest => panic!("distinct request ids"),
-            OpenOutcome::Refused(_) => panic!("no admission was asked for"),
         }
     }
     assert_eq!(opened, 1, "exactly one follow-up opens an attempt");
@@ -1031,31 +1037,42 @@ async fn executor_generation_is_recorded_once_and_ended_attempts_are_frozen() {
 }
 
 /// E04.05 T04, without chance: every caller has looked before any of them writes. `room` is what the
-/// budget gives. Returns how many got in. Each caller has a thread of its own, because it blocks: a
-/// blocked worker of the runtime could be the one that has to run the database driver.
-async fn all_look_first(callers: usize, room: i64) -> i64 {
+/// budget gives; `ws` says where each of them works. Returns how many got in. Each caller has a thread
+/// of its own, because it blocks: a blocked worker of the runtime could be the one that has to run the
+/// database driver.
+async fn all_look_first(ws: &[&str], room: i64) -> i64 {
     let db = Db::start().await;
     let j = Arc::new(db.journal().await);
     j.migrate().await.expect("migrate");
-    let together = Arc::new(std::sync::Barrier::new(callers));
+    let together = Arc::new(std::sync::Barrier::new(ws.len()));
     let mut tasks = Vec::new();
-    for i in 0..callers {
+    for (i, ws) in ws.iter().enumerate() {
+        let (sid, crid) = (format!("ses-b{i}"), format!("req-barrier-{i}"));
+        let (aid, cmd) = (format!("ses-b{i}-a1"), format!("hq-ses-b{i}-a1"));
+        let n = new_session(&sid, &crid, &aid, &cmd);
+        let got = j.register_session_queued(&n, &Enqueue::default()).await;
+        assert!(matches!(got, Ok(RegisterOutcome::Created)), "{got:?}");
+        let place = Place {
+            path: ws.to_string(),
+            chain: Vec::new(),
+        };
         let (j, together) = (Arc::clone(&j), Arc::clone(&together));
         let rt = tokio::runtime::Handle::current();
         let caller = async move {
             let first = std::sync::atomic::AtomicBool::new(true);
-            let admit = |open: &[Holder]| {
+            let decide = |open: &[Holder], writers: &[WriterOut]| {
                 if first.swap(false, Ordering::SeqCst) {
                     assert!(open.is_empty(), "somebody wrote already");
                     together.wait();
                 }
                 let held: i64 = open.iter().map(|h| h.res_cpu_milli).sum();
-                if held + 100 > room * 100 {
+                let taken = writers.iter().any(|w| w.place().overlaps(&place));
+                if taken || held + 100 > room * 100 {
                     return Err(vec![Reason {
-                        code: "CPU_CAPACITY_INSUFFICIENT",
+                        code: "NO",
                         resource: "cpu",
-                        needed: Some(100),
-                        available: Some((room * 100 - held) as u64),
+                        needed: None,
+                        available: None,
                     }]);
                 }
                 Ok(Reservation {
@@ -1068,32 +1085,150 @@ async fn all_look_first(callers: usize, room: i64) -> i64 {
                     executor_instance_id: "exi-t".into(),
                 })
             };
-            let (sid, crid) = (format!("ses-b{i}"), format!("req-barrier-{i}"));
-            let (aid, cmd) = (format!("ses-b{i}-a1"), format!("hq-ses-b{i}-a1"));
-            let n = new_session(&sid, &crid, &aid, &cmd);
-            let got = j.register_session_within(&n, Some(&admit)).await.unwrap();
-            (i, matches!(got, RegisterOutcome::Created))
+            let got = j.admit_queued(&aid, &place, &decide).await.unwrap();
+            (i, got == Admitted::Yes)
         };
         tasks.push(tokio::task::spawn_blocking(move || rt.block_on(caller)));
     }
     let mut won = Vec::new();
     for t in tasks {
-        let (i, created) = t.await.unwrap();
-        won.extend(created.then_some(1 + i as i64));
+        let (i, yes) = t.await.unwrap();
+        won.extend(yes.then_some(1 + i as i64));
     }
-    // What stands in the registry is exactly what the winners were given: nothing lost or doubled.
+    // What stands in the registry is exactly what the winners were given: nothing lost or doubled,
+    // and a workspace for each share.
     let open = j.list_open_attempts().await.unwrap();
     let mut held: Vec<i64> = open.iter().map(|a| a.res_memory_bytes).collect();
     held.sort_unstable();
     won.sort_unstable();
     assert_eq!(held, won);
     assert!(open.iter().all(|a| a.res_cpu_milli == 100), "{open:?}");
+    let mut writers = j.held_writers().await.unwrap();
+    writers.sort_by_key(|w| w.generation);
+    assert!(writers
+        .windows(2)
+        .all(|w| w[0].generation < w[1].generation));
+    let of = |ids: Vec<&String>| {
+        ids.into_iter()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(
+        of(writers.iter().map(|w| &w.attempt_id).collect()),
+        of(open.iter().map(|a| &a.attempt_id).collect())
+    );
+    assert_eq!(j.waiting().await.unwrap().len(), ws.len() - won.len());
     won.len() as i64
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn e0405_admissions_on_the_same_picture_never_exceed_the_budget() {
-    assert_eq!(all_look_first(2, 1).await, 1);
-    assert_eq!(all_look_first(4, 3).await, 3);
-    assert_eq!(all_look_first(3, 3).await, 3);
+    assert_eq!(all_look_first(&["/w/a", "/w/b"], 1).await, 1);
+    assert_eq!(
+        all_look_first(&["/w/a", "/w/b", "/w/c", "/w/d"], 3).await,
+        3
+    );
+    assert_eq!(all_look_first(&["/w/a", "/w/b", "/w/c"], 3).await, 3);
+}
+
+/// E04.04 T06, T08: the same for one place, and for places inside each other, with room for all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn e0404_admissions_on_the_same_picture_give_a_workspace_to_one() {
+    assert_eq!(all_look_first(&["/w/a", "/w/a", "/w/a"], 9).await, 1);
+    assert_eq!(all_look_first(&["/w/a", "/w/a/in"], 9).await, 1);
+    assert_eq!(all_look_first(&["/w/a", "/w/ab", "/w/a"], 9).await, 2);
+}
+
+/// The same without chance: one admission is complete between the look of another one and its write.
+/// The late one looks again, and finds neither the room nor the place it saw.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e0404_an_admission_decided_on_an_old_picture_is_decided_again() {
+    let db = Db::start().await;
+    let j = Arc::new(db.journal().await);
+    j.migrate().await.expect("migrate");
+    for i in 0..2 {
+        let (sid, crid) = (format!("ses-o{i}"), format!("req-old-{i}"));
+        let (aid, cmd) = (format!("ses-o{i}-a1"), format!("hq-ses-o{i}-a1"));
+        let n = new_session(&sid, &crid, &aid, &cmd);
+        j.register_session_queued(&n, &Enqueue::default())
+            .await
+            .unwrap();
+    }
+    let at = |path: &str| Place {
+        path: path.into(),
+        chain: Vec::new(),
+    };
+    let (looked, written) = (
+        Arc::new(std::sync::Barrier::new(2)),
+        Arc::new(std::sync::Barrier::new(2)),
+    );
+    let late = {
+        let (j, looked, written) = (j.clone(), looked.clone(), written.clone());
+        let (rt, place) = (tokio::runtime::Handle::current(), at("/w/a/in"));
+        tokio::task::spawn_blocking(move || {
+            let seen = std::sync::Mutex::new(Vec::new());
+            let decide = |open: &[Holder], writers: &[WriterOut]| {
+                let mut seen = seen.lock().unwrap();
+                seen.push((open.len(), writers.len()));
+                if seen.len() == 1 {
+                    looked.wait();
+                    written.wait();
+                }
+                if writers.iter().any(|w| w.place().overlaps(&place)) {
+                    return Err(Vec::new());
+                }
+                Ok(Reservation::default())
+            };
+            let got = rt.block_on(j.admit_queued("ses-o0-a1", &place, &decide));
+            (got.unwrap(), seen.into_inner().unwrap())
+        })
+    };
+    let l = looked.clone();
+    tokio::task::spawn_blocking(move || l.wait()).await.unwrap();
+    let yes = |_: &[Holder], _: &[WriterOut]| Ok(Reservation::default());
+    let got = j.admit_queued("ses-o1-a1", &at("/w/a"), &yes).await;
+    tokio::task::spawn_blocking(move || written.wait())
+        .await
+        .unwrap();
+    assert_eq!(got.unwrap(), Admitted::Yes);
+    let (got, seen) = late.await.unwrap();
+    assert_eq!(got, Admitted::No(Vec::new()));
+    assert_eq!(seen, [(0, 0), (1, 1)]);
+    let held = j.held_writers().await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].attempt_id, "ses-o1-a1");
+}
+
+/// E04.03 T18, T20: what may have been sent never goes back into the queue, not even while nobody
+/// knows what came of it; it keeps what it holds, and is not sent a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn e0403_what_was_sent_is_not_queued_again() {
+    let db = Db::start().await;
+    let j = db.journal().await;
+    j.migrate().await.expect("migrate");
+    let n = new_session("ses-s0", "req-sent-0", "ses-s0-a1", "hq-ses-s0-a1");
+    j.register_session_queued(&n, &Enqueue::default())
+        .await
+        .unwrap();
+    let place = Place {
+        path: "/w/a".into(),
+        chain: Vec::new(),
+    };
+    let yes = |_: &[Holder], _: &[WriterOut]| Ok(Reservation::default());
+    let ledger = serde_json::json!({"ref": "led-x", "entries": 1, "head": "h"});
+    let begin = || j.command_begin("hq-ses-s0-a1", &ledger);
+    assert!(!begin().await.unwrap(), "it still waits");
+    for _ in 0..2 {
+        let got = j.admit_queued("ses-s0-a1", &place, &yes).await.unwrap();
+        assert_eq!(got, Admitted::Yes);
+        assert!(j.requeue_unsent("ses-s0-a1").await.unwrap());
+        assert!(j.held_writers().await.unwrap().is_empty());
+    }
+    let got = j.admit_queued("ses-s0-a1", &place, &yes).await.unwrap();
+    assert_eq!(got, Admitted::Yes);
+    assert!(begin().await.unwrap());
+    assert!(!j.requeue_unsent("ses-s0-a1").await.unwrap());
+    assert!(j.waiting().await.unwrap().is_empty());
+    assert_eq!(j.held_writers().await.unwrap().len(), 1);
+    assert!(!begin().await.unwrap());
 }

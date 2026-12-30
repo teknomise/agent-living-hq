@@ -795,7 +795,11 @@ async fn e04_concurrent_followups_open_one_attempt_and_one_spawn() {
     );
     assert_eq!(refused.len(), 5, "the others are refused: {results:?}");
     for (_, v) in &refused {
-        assert_eq!(v["error_code"], json!("ATTEMPT_RUNNING"), "{v}");
+        // Where the accepted one is by then does not matter.
+        assert!(
+            ["ATTEMPT_RUNNING", "ATTEMPT_QUEUED"].contains(&v["error_code"].as_str().unwrap()),
+            "{v}"
+        );
     }
 
     // The accepted one runs to completion on the SAME native session; one more spawn only.
@@ -1965,7 +1969,7 @@ async fn r2c_t13_t15_replays_of_damaged_sessions_never_dispatch() {
     let cookie = h.login().await;
     let wid = h.register_workspace(&cookie, "e03-ws").await;
     let j = r2a_journal(&h).await;
-    for name in ["two", "unknown", "lost", "clean"] {
+    for name in ["two", "unknown", "lost"] {
         let sid = format!("ses-r2c-{name}");
         j.register_session(&NewSession {
             sid: &sid,
@@ -2038,12 +2042,19 @@ async fn r2c_t13_t15_replays_of_damaged_sessions_never_dispatch() {
         "{v}"
     );
     assert_eq!(h.spawn_count(), 0, "nothing was dispatched after a restart");
-    // The control: a session that was certainly never sent is still driven by its replay.
-    let body = r2c_body(&wid, "req-r2c-clean1", |_| {});
+    // The control: what waits in the queue goes, but not into the workspace the others may write to.
+    let (s, v) = {
+        let body = r2c_body(&wid, "req-r2c-clean1", |_| {});
+        h.call(&cookie, "POST", "/sessions", Some(&body)).await
+    };
+    assert_eq!((s, &v["status"]), (202, &json!("queued")), "{v}");
+    assert_eq!(v["queue"]["reason"], "WORKSPACE_UNRESOLVED", "{v}");
+    let other = h.register_workspace(&cookie, "other-ws").await;
+    let body = r2c_body(&other, "req-r2c-clean2", |_| {});
     let (s, v) = h.call(&cookie, "POST", "/sessions", Some(&body)).await;
-    assert_eq!(s, 200, "{v}");
-    h.wait_session(&cookie, "ses-r2c-clean", "completed", 30)
-        .await;
+    assert_eq!(s, 201, "{v}");
+    let sid = v["id"].as_str().unwrap();
+    h.wait_session(&cookie, sid, "completed", 30).await;
     assert_eq!(h.spawn_count(), 1);
 }
 

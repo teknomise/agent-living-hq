@@ -263,6 +263,7 @@ pub fn lifecycle(f: &Facts<'_>, executor: &ExecutorSeen, freshness: &str) -> Val
             Some(s @ ("stopping" | "force_stopping" | "verifying_stop")) if reachable => s,
             _ => "unverified",
         },
+        AttemptPhase::Queued => "queued",
         AttemptPhase::Requested => "initializing",
         AttemptPhase::Executing => observed.unwrap_or("starting"),
         _ => observed.unwrap_or("running"),
@@ -273,7 +274,7 @@ pub fn lifecycle(f: &Facts<'_>, executor: &ExecutorSeen, freshness: &str) -> Val
         } else {
             "not_started"
         }
-    } else if !started && f.phase == AttemptPhase::Requested {
+    } else if !started && matches!(f.phase, AttemptPhase::Queued | AttemptPhase::Requested) {
         "not_started"
     } else if !reachable {
         "unverifiable"
@@ -343,6 +344,7 @@ pub fn lifecycle(f: &Facts<'_>, executor: &ExecutorSeen, freshness: &str) -> Val
         "failure": failure,
         "actions": {
             "stop": can(stop),
+            "cancel_queue": can((f.phase != AttemptPhase::Queued).then_some("NOT_QUEUED")),
             "send_message": can(message),
             "answer_permission": can(answer),
         },

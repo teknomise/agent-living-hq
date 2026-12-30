@@ -7,6 +7,9 @@
 include!("support/session_harness.rs");
 
 use agent_hq_backend::command_ledger::{CommandOut, CommandState};
+use agent_hq_backend::queue_store::Admitted;
+use agent_hq_backend::session_store::Reservation;
+use agent_hq_backend::workspace::Place;
 
 const WS: &str = "e03-ws";
 
@@ -133,10 +136,10 @@ const ASK: &str = "ASK Create ASKED.txt containing exactly ASKED_OK.";
 // ------------------------------------------------------------------ stored first, sent once
 
 /// T01 + T06: while the Executor cannot take it, the command is stored with everything needed to
-/// trace it, and marked as not sent. A Control Plane that dies there sends nothing after its
-/// restart; the browser's own repetition sends it, once.
+/// trace it, and marked as not sent. It waits in the queue (E04.03), so the next Control Plane sends
+/// it, once, and the browser's own repetition adds nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn t01_t06_intent_is_stored_first_and_a_crash_before_sending_sends_nothing() {
+async fn t01_t06_intent_is_stored_first_and_sent_once_after_a_crash() {
     let (mut h, cookie, wid) = server().await;
     signal(&h.executor, libc::SIGSTOP);
     let request = body(&wid, ONE, "req-t01-0001");
@@ -162,8 +165,6 @@ async fn t01_t06_intent_is_stored_first_and_a_crash_before_sending_sends_nothing
     kill_server(&mut h).await;
     signal(&h.executor, libc::SIGCONT);
     h.spawn_server().await;
-    tokio::time::sleep(Duration::from_secs(4)).await;
-    assert_eq!(h.spawn_count(), 0, "a restart sends nothing by itself");
     let (s, v) = h.call(&cookie, "POST", "/sessions", Some(&request)).await;
     assert_eq!((s, &v["id"]), (200, &json!(c.hq_session_id)), "{v}");
     h.wait_session(&cookie, &c.hq_session_id, "completed", 40)
@@ -382,6 +383,17 @@ async fn lost_on_the_way(h: &mut Harness, cookie: &str, wid: &str, crid: &str) -
         }) => c,
     };
     kill_server(h).await;
+    // Let go, but not by a Control Plane that would send it.
+    let place = Place::of(&h.workspace_root.join("e03-ws")).unwrap();
+    let share = Reservation {
+        policy_revision: "rp-test".into(),
+        ..Default::default()
+    };
+    let got = j
+        .admit_queued(&c.attempt_id, &place, &|_, _| Ok(share.clone()))
+        .await
+        .unwrap();
+    assert_eq!(got, Admitted::Yes);
     assert!(j
         .command_begin(&c.command_id, &binding(&bound, &bound.ledger_ref))
         .await
@@ -477,10 +489,11 @@ async fn changed_ledger(crid: &str, grow: bool, change: impl FnOnce(&PathBuf, &[
     assert_eq!((h.spawn_count(), log_count(&h, "prompt ")), (spawns, 2));
 }
 
-/// T08: the database does not say in time whether "sent" was stored (it was). Then nothing is sent,
-/// now or later, and a repetition does not send it either.
+/// T08 + E04.03 T20: the database does not say in time whether "sent" was stored. Then nothing is sent
+/// on that ground. The instruction goes back to the queue, or is settled as never sent if the late
+/// commit was faster. It is never sent twice, whatever the browser repeats.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn t08_a_database_timeout_with_an_ambiguous_commit_sends_nothing() {
+async fn t08_a_database_timeout_with_an_ambiguous_commit_never_sends_twice() {
     let (h, cookie, wid) = server().await;
     r2b_sql(
         &h,
@@ -489,33 +502,29 @@ async fn t08_a_database_timeout_with_an_ambiguous_commit_sends_nothing() {
     .await;
     let request = body(&wid, ONE, "req-t08-0001");
     let (s, v) = h.call(&cookie, "POST", "/sessions", Some(&request)).await;
-    assert!(s >= 500, "{s} {v}");
-    let c = until("the late commit", 15, || async {
-        only_command(&h)
-            .await
-            .filter(|c| c.command_state() != CommandState::Accepted)
-    })
-    .await;
-    assert_eq!(
-        (c.command_state(), c.send_count),
-        (CommandState::Dispatched, 1)
-    );
-    r2b_sql(&h, "REMOVE EVENT slow ON command_intent;").await;
+    assert!(s == 202 || s >= 500, "{s} {v}");
+    let c = only_command(&h).await.unwrap();
+    assert_eq!((h.spawn_count(), log_count(&h, "prompt ")), (0, 0));
     let (s, v) = h.call(&cookie, "POST", "/sessions", Some(&request)).await;
     assert_eq!((s, &v["id"]), (200, &json!(c.hq_session_id)), "{v}");
-    h.wait_session(&cookie, &c.hq_session_id, "failed", 60)
-        .await;
-    assert_eq!((h.spawn_count(), log_count(&h, "prompt ")), (0, 0));
+    r2b_sql(&h, "REMOVE EVENT slow ON command_intent;").await;
+    let end = until("settled", 90, || async {
+        let path = format!("/sessions/{}", c.hq_session_id);
+        let (_, v) = h.call(&cookie, "GET", &path, None).await;
+        ["completed", "failed"]
+            .contains(&v["status"].as_str()?)
+            .then_some(v)
+    })
+    .await;
+    let sent = u64::from(end["status"] == "completed");
+    let effects = (h.spawn_count(), log_count(&h, "prompt "));
+    assert_eq!(effects, (sent, sent as usize), "{end}");
     let after = commands(&h, &cookie, &c.hq_session_id).await;
-    assert_eq!(
-        (after.len(), &after[0]["state"]),
-        (1, &json!("REJECTED")),
-        "{after:?}"
-    );
+    assert_eq!((after.len(), &after[0]["send_count"]), (1, &json!(1)));
 }
 
-/// T15: no Executor. Nothing is lost or invented: the command waits as not sent, and the browser's
-/// repetition sends it once the Executor is back.
+/// T15: no Executor. Nothing is lost or invented: the command waits as not sent, and is sent once
+/// when the Executor is back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn t15_an_unreachable_executor_leaves_the_command_unsent() {
     let (mut h, cookie, wid) = server().await;
@@ -523,7 +532,7 @@ async fn t15_an_unreachable_executor_leaves_the_command_unsent() {
     let _ = executor.kill().await;
     let request = body(&wid, ONE, "req-t15-0001");
     let (s, v) = h.call(&cookie, "POST", "/sessions", Some(&request)).await;
-    assert!([200, 201].contains(&s), "{s} {v}");
+    assert_eq!((s, &v["status"]), (202, &json!("queued")), "{v}");
     let c = only_command(&h).await.unwrap();
     assert_eq!(
         (c.command_state(), c.send_count),

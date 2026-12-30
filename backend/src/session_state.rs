@@ -16,6 +16,8 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionState {
     Created,
+    /// Accepted and waiting for its turn (E04.03). Nothing was sent.
+    Queued,
     Starting,
     Running,
     Completed,
@@ -27,8 +29,9 @@ pub enum ExecutionState {
     Unknown,
 }
 
-pub const EXECUTION_STATES: [ExecutionState; 8] = [
+pub const EXECUTION_STATES: [ExecutionState; 9] = [
     ExecutionState::Created,
+    ExecutionState::Queued,
     ExecutionState::Starting,
     ExecutionState::Running,
     ExecutionState::Completed,
@@ -42,6 +45,7 @@ impl ExecutionState {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Created => "created",
+            Self::Queued => "queued",
             Self::Starting => "starting",
             Self::Running => "running",
             Self::Completed => "completed",
@@ -66,6 +70,7 @@ impl ExecutionState {
     /// Execution state a session shows for an attempt phase (E03 `status_for_phase`).
     pub fn for_phase(phase: AttemptPhase) -> Self {
         match phase {
+            AttemptPhase::Queued => Self::Queued,
             AttemptPhase::Requested | AttemptPhase::Executing => Self::Starting,
             AttemptPhase::Running | AttemptPhase::ReconciledRunning => Self::Running,
             AttemptPhase::Completed => Self::Completed,
@@ -82,8 +87,10 @@ impl ExecutionState {
     /// * `created` / live states (`starting`, `running`, `unknown`) may move forward to any other
     ///   state (the watcher may first observe a later phase than the dispatcher wrote);
     /// * `running` never goes back to `starting` (R2B F3);
-    /// * settled states only leave through a new attempt (`starting`); the registry performs that
-    ///   move only inside `open_attempt`;
+    /// * settled states only leave through a new attempt (`queued` or `starting`); the registry
+    ///   performs that move only inside `open_attempt`;
+    /// * `queued` is let go (`starting`) or cancelled; only a new attempt leads there (E04.03; the
+    ///   registry itself puts back what was let go and never sent);
     /// * `cancel_unverified` is unresolved: it never leaves through a new attempt, only to
     ///   `cancelled` once cleanup is verified with evidence.
     pub fn can_transition_to(self, to: Self) -> bool {
@@ -94,9 +101,13 @@ impl ExecutionState {
             return false;
         }
         match self {
+            Self::Completed | Self::Failed | Self::Cancelled => {
+                matches!(to, Self::Starting | Self::Queued)
+            }
+            _ if to == Self::Queued => false,
+            Self::Queued => matches!(to, Self::Starting | Self::Cancelled),
             Self::Running => to != Self::Starting,
             Self::Created | Self::Starting | Self::Unknown => true,
-            Self::Completed | Self::Failed | Self::Cancelled => to == Self::Starting,
             Self::CancelUnverified => to == Self::Cancelled,
         }
     }
@@ -111,6 +122,8 @@ impl fmt::Display for ExecutionState {
 /// Attempt-level phase (`execution_attempt.phase`). Values are the Executor's own phases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttemptPhase {
+    /// Waiting for its turn (E04.03): it holds nothing on the host and was not sent.
+    Queued,
     Requested,
     Executing,
     Running,
@@ -122,7 +135,8 @@ pub enum AttemptPhase {
     CancelUnverified,
 }
 
-pub const ATTEMPT_PHASES: [AttemptPhase; 9] = [
+pub const ATTEMPT_PHASES: [AttemptPhase; 10] = [
+    AttemptPhase::Queued,
     AttemptPhase::Requested,
     AttemptPhase::Executing,
     AttemptPhase::Running,
@@ -137,6 +151,7 @@ pub const ATTEMPT_PHASES: [AttemptPhase; 9] = [
 impl AttemptPhase {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Queued => "QUEUED",
             Self::Requested => "REQUESTED",
             Self::Executing => "EXECUTING",
             Self::Running => "RUNNING",
@@ -176,14 +191,18 @@ impl AttemptPhase {
     /// (executing/running/reconciled/unknown) move among themselves, and into any ended phase,
     /// which additionally needs `TerminalEvidence`; ended phases are sinks; an unverified
     /// cancellation can only be resolved to `cancelled`. Same-phase writes are idempotent.
+    ///
+    /// No report moves an attempt into or out of `queued`: it is let go, put back or cancelled by
+    /// `admit_queued`, `requeue_unsent` and `cancel_queued` alone, which also write what goes with it.
     pub fn can_transition_to(self, to: Self) -> bool {
         if self == to {
             return true;
         }
-        if to == Self::Requested {
+        if to == Self::Requested || to == Self::Queued {
             return false;
         }
         match self {
+            Self::Queued => false,
             Self::Running | Self::ReconciledRunning => to != Self::Executing,
             Self::Requested | Self::Executing | Self::Unknown => true,
             Self::Completed | Self::Failed | Self::Cancelled => false,
@@ -258,7 +277,7 @@ impl Freshness {
     }
 
     pub fn derive(state: ExecutionState, last_observed_ms: i64, now_ms: i64) -> Self {
-        if state.is_settled() || state == ExecutionState::Created {
+        if state.is_settled() || matches!(state, ExecutionState::Created | ExecutionState::Queued) {
             return Self::Final;
         }
         if last_observed_ms <= 0 {
@@ -637,7 +656,7 @@ mod tests {
         use ExecutionState::*;
         for from in [Completed, Failed, Cancelled] {
             for to in EXECUTION_STATES {
-                let ok = to == from || to == Starting;
+                let ok = to == from || to == Starting || to == Queued;
                 assert_eq!(from.can_transition_to(to), ok, "{from} -> {to}");
             }
         }
@@ -662,7 +681,9 @@ mod tests {
         for from in [Created, Starting, Running, Unknown] {
             for to in EXECUTION_STATES {
                 // R2B F3: running -> starting is a regression, not a forward move.
-                let ok = (to != Created || from == Created) && (from, to) != (Running, Starting);
+                let ok = (to != Created || from == Created)
+                    && to != Queued
+                    && (from, to) != (Running, Starting);
                 assert_eq!(from.can_transition_to(to), ok, "{from} -> {to}");
             }
         }
@@ -968,7 +989,25 @@ mod tests {
             }
         }
         for to in ATTEMPT_PHASES {
-            assert!(Requested.can_transition_to(to));
+            assert_eq!(Requested.can_transition_to(to), to != Queued, "{to}");
+        }
+    }
+
+    /// E04.03: a report about a runtime cannot be about work that still waits.
+    #[test]
+    fn no_report_moves_an_attempt_into_or_out_of_the_queue() {
+        for p in ATTEMPT_PHASES
+            .iter()
+            .filter(|p| **p != AttemptPhase::Queued)
+        {
+            assert!(!AttemptPhase::Queued.can_transition_to(*p), "{p}");
+            assert!(!p.can_transition_to(AttemptPhase::Queued), "{p}");
+        }
+        assert!(AttemptPhase::Queued.is_unresolved());
+        for to in EXECUTION_STATES {
+            use ExecutionState::*;
+            let ok = matches!(to, Queued | Starting | Cancelled);
+            assert_eq!(Queued.can_transition_to(to), ok, "{to}");
         }
     }
 
@@ -990,6 +1029,7 @@ mod tests {
     fn phase_to_state_mapping_matches_e03() {
         use AttemptPhase as P;
         use ExecutionState as S;
+        assert_eq!(S::for_phase(P::Queued), S::Queued);
         assert_eq!(S::for_phase(P::Requested), S::Starting);
         assert_eq!(S::for_phase(P::Executing), S::Starting);
         assert_eq!(S::for_phase(P::Running), S::Running);
@@ -1016,6 +1056,7 @@ mod tests {
         assert_eq!(Freshness::derive(Unknown, 0, now), Freshness::Unknown);
         assert_eq!(Freshness::derive(Completed, 0, now), Freshness::Final);
         assert_eq!(Freshness::derive(Created, 0, now), Freshness::Final);
+        assert_eq!(Freshness::derive(Queued, 0, now), Freshness::Final);
     }
 
     #[test]

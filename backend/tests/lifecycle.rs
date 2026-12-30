@@ -6,8 +6,6 @@
 include!("support/session_harness.rs");
 include!("support/lab.rs");
 
-use agent_hq_backend::session_store::NewSession;
-
 /// T01: start, wait for a person, run, end; every step can be seen, and the end is proven. Then the
 /// Executor itself is shut down while something runs: the runtime is ended with it, that end is
 /// kept, and the next Executor hands it on.
@@ -97,10 +95,10 @@ async fn t02_a_crash_with_a_tool_at_work() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn t03_t04_t17_an_executor_that_dies_and_its_successor() {
     let mut lab = lab().await;
-    let done = lab.create(ONE, "req-l03-0001").await;
-    lab.h
-        .wait_session(&lab.cookie, &done, "completed", 30)
-        .await;
+    let other = lab.workspace("other-ws").await;
+    let (_, v) = lab.try_create(&other, ONE, "req-l03-0001").await;
+    let done = v["id"].as_str().unwrap().to_string();
+    lab.completed(&done).await;
     let sid = lab.create("HOLD TOOL DETACH", "req-l03-0002").await;
     let v = lab.running(&sid).await;
     let first = v["lifecycle"]["executor"]["instance_id"].clone();
@@ -147,19 +145,19 @@ async fn t03_t04_t17_an_executor_that_dies_and_its_successor() {
         .try_create(&lab.wid, "HOLD TOOL DETACH", "req-l03-0002")
         .await;
     assert_eq!((s, &v["id"]), (200, &json!(sid)), "{v}");
-    let (s, v) = lab.say(&done, ONE, "req-l03-0003").await;
-    assert_eq!((s, code(&v)), (409, "RUNTIME_BUSY"), "{v}");
-    assert_eq!(v["owner"], "earlier_executor");
-    assert_eq!((lab.h.spawn_count(), prompts(&lab.h)), (2, 2));
+    let a = lab.say(&done, ONE, "req-l03-0003").await;
+    waits(&a, &["UNRESOLVED_EXECUTION"]);
+    let a = lab.try_create(&lab.wid, ONE, "req-l03-0005").await;
+    let same_place = waits(&a, &["WORKSPACE_UNRESOLVED", "UNRESOLVED_EXECUTION"]);
+    assert_eq!((lab.h.spawn_count(), prompts(&lab.h)), (2, 1));
 
-    // Once nothing is left the host is free again. The attempt is not: nobody saw it end.
+    // Once nothing is left the host is free again, and what waited there goes. The attempt is not:
+    // nobody saw it end, so its workspace stays closed.
     kill(tool);
     gone(tool).await;
-    let (s, v) = lab.say(&done, ONE, "req-l03-0004").await;
-    assert_eq!(s, 201, "{v}");
-    lab.h
-        .wait_session(&lab.cookie, &done, "completed", 30)
-        .await;
+    lab.completed(&done).await;
+    lab.waits_for(&same_place, &["WORKSPACE_UNRESOLVED"]).await;
+    assert_eq!(lab.h.spawn_count(), 3);
     lab.still_held(&sid).await;
     let v = lab.get(&sid).await;
     assert_eq!(v["lifecycle"]["runtime_liveness"], "unverifiable");
@@ -323,17 +321,14 @@ async fn t10_t15_an_orphan_keeps_the_stop_unverified() {
     assert!(pid_alive(tool));
     lab.still_held(&sid).await;
     let other = lab.h.register_workspace(&lab.cookie, "other-ws").await;
-    let (s, v) = lab.try_create(&other, ONE, "req-l10-0002").await;
-    assert_eq!((s, code(&v)), (409, "RUNTIME_BUSY"), "{v}");
+    let a = lab.try_create(&other, ONE, "req-l10-0002").await;
+    let next = waits(&a, &["EXECUTION_SLOT_EXHAUSTED"]);
 
     // When it is gone, others need not wait for this session's owner; the verdict on this session
     // still does.
     kill(tool);
     gone(tool).await;
-    until("room for others", 10, || async {
-        (lab.try_create(&other, ONE, "req-l10-0002").await.0 == 201).then_some(())
-    })
-    .await;
+    lab.completed(&next).await;
     lab.still_held(&sid).await;
     let (s, v) = lab.post(&sid, "cancel", json!({})).await;
     assert_eq!((s, &v["status"]), (200, &json!("cancelled")), "{v}");
@@ -364,13 +359,12 @@ async fn a_process_nobody_recorded_still_keeps_others_out() {
     let _foreign = marked("led-other.exi-x.1-1-1".into());
     let mut left = marked(format!("{id}.exi-earlier.1-1-1"));
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let (s, v) = lab.try_create(&lab.wid, ONE, "req-left-0001").await;
-    assert_eq!((s, code(&v)), (409, "RUNTIME_BUSY"), "{v}");
-    assert_eq!(v["owner"], "earlier_executor");
+    let a = lab.try_create(&lab.wid, ONE, "req-left-0001").await;
+    let sid = waits(&a, &["UNRESOLVED_EXECUTION"]);
     assert!(left.try_wait().unwrap().is_none(), "not signalled");
+    assert_eq!(lab.h.spawn_count(), 0);
     let _ = left.kill().await;
-    let (s, v) = lab.try_create(&lab.wid, ONE, "req-left-0001").await;
-    assert_eq!(s, 201, "{v}");
+    lab.completed(&sid).await;
 }
 
 /// The same instruction given many times at once is one instruction, not "busy with itself".
@@ -392,13 +386,12 @@ async fn a_repeated_instruction_is_not_refused_because_of_itself() {
     assert_eq!(lab.h.spawn_count(), 1);
 }
 
-/// The same, with the order of events forced (g5): the instruction is looked up, not found, and then
-/// waits for the Executor, which is held still. Meanwhile it is accepted through another request.
-/// The Executor then says "busy": the answer is the accepted instruction, not a refusal.
+/// The same, with the order of events forced (g5): the instruction waits for an Executor that is held
+/// still, and arrives a second time meanwhile. Both answers name the one session, which then waits
+/// behind the one that runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_instruction_accepted_meanwhile_is_answered_as_accepted() {
+async fn an_instruction_repeated_while_the_executor_hangs_is_one_instruction() {
     let mut lab = lab().await;
-    // A question that waits longer than the pause below. The heartbeat must not end it either.
     for (name, value) in &mut lab.h.server_env {
         if *name == "AHQ_EXECUTOR_HEARTBEAT_TIMEOUT_MS" {
             *value = "10000".into();
@@ -410,75 +403,54 @@ async fn an_instruction_accepted_meanwhile_is_answered_as_accepted() {
     lab.h.restart_server_sigkill().await;
     let running = lab.create(HOLD, "req-g5-0001").await;
     lab.running(&running).await;
-    let j = r2a_journal(&lab.h).await;
     lab.signal(libc::SIGSTOP);
-    let prompt = "Say hello.";
-    let ((s, v), ()) = tokio::join!(lab.try_create(&lab.wid, prompt, "req-g5-0002"), async {
+    let later = |ms: u64| {
+        let lab = &lab;
+        async move {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            lab.try_create(&lab.wid, "Say hello.", "req-g5-0002").await
+        }
+    };
+    let (a, b, ()) = tokio::join!(later(0), later(700), async {
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        j.register_session(&NewSession {
-            sid: "ses-g5-twin",
-            owner: "owner",
-            client_request_id: "req-g5-0002",
-            workspace_id: &lab.wid,
-            workspace_name: "e03-ws",
-            title: prompt,
-            prompt,
-            attempt_id: "ses-g5-twin-a1",
-            command_id: "hq-ses-g5-twin-a1",
-            work_context_json: "{}",
-            scope: None,
-            acceptance: None,
-            profile_principal: "owner",
-            profile_revision: 0,
-        })
-        .await
-        .unwrap();
         lab.signal(libc::SIGCONT);
     });
-    assert_eq!((s, &v["id"]), (200, &json!("ses-g5-twin")), "{v}");
+    assert_eq!(a.1["id"], b.1["id"], "{a:?} {b:?}");
+    let sid = a.1["id"].as_str().unwrap();
+    lab.waits_for(sid, &["WORKSPACE_BUSY", "EXECUTION_SLOT_EXHAUSTED"])
+        .await;
+    assert_eq!(count_rows(&lab.h, "work_queue").await, 2);
     assert_eq!(lab.h.spawn_count(), 1);
 }
 
-/// "Busy" is said before anything is stored, and it only concerns new work: the running session is
-/// answered and stopped as always.
+/// New work that has to wait leaves nothing at the Executor, and only new work waits: the running
+/// session is answered and stopped as always.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn busy_leaves_nothing_behind_and_blocks_no_answer() {
+async fn waiting_work_leaves_the_host_alone_and_blocks_no_answer() {
     let lab = lab().await;
     let done = lab.create(ONE, "req-busy-0001").await;
-    lab.h
-        .wait_session(&lab.cookie, &done, "completed", 30)
-        .await;
+    lab.completed(&done).await;
     let sid = lab.create(ASK, "req-busy-0002").await;
     let v = lab
         .see(&sid, "asking", |l| {
             l["runtime_state"] == "waiting_permission"
         })
         .await;
-    let counts = || async {
-        let mut rows = Vec::new();
-        for table in [
-            "agent_session",
-            "execution_attempt",
-            "session_active_attempt",
-            "command_intent",
-        ] {
-            rows.push(count_rows(&lab.h, table).await);
-        }
+    let host = || {
         let ledger = std::fs::read_to_string(lab.h.state_dir.join("ledger.jsonl")).unwrap();
-        (rows, ledger.lines().count(), lab.h.spawn_count())
+        (ledger.lines().count(), lab.h.spawn_count())
     };
-    let before = counts().await;
-    let (s, a) = lab.try_create(&lab.wid, ONE, "req-busy-0003").await;
-    assert_eq!((s, code(&a)), (409, "RUNTIME_BUSY"), "{a}");
-    let (s, a) = lab.say(&done, ONE, "req-busy-0004").await;
-    assert_eq!((s, code(&a)), (409, "RUNTIME_BUSY"), "{a}");
-    assert_eq!(counts().await, before);
-    let (s, a) = lab.try_create(&lab.wid, ASK, "req-busy-0002").await;
-    assert_eq!(
-        (s, &a["id"]),
-        (200, &json!(sid)),
-        "a repetition is no new work: {a}"
+    let before = host();
+    let busy = ["WORKSPACE_BUSY", "EXECUTION_SLOT_EXHAUSTED"];
+    let next = waits(
+        &lab.try_create(&lab.wid, HOLD, "req-busy-0003").await,
+        &busy,
     );
+    let behind = ["WORKSPACE_QUEUED"];
+    waits(&lab.say(&done, ONE, "req-busy-0004").await, &behind);
+    assert_eq!(host(), before);
+    let (s, a) = lab.try_create(&lab.wid, ASK, "req-busy-0002").await;
+    assert_eq!((s, &a["id"]), (200, &json!(sid)), "a repetition: {a}");
 
     let rid = v["pending_permissions"][0]["id"].as_str().unwrap();
     let (s, a) = lab
@@ -489,13 +461,15 @@ async fn busy_leaves_nothing_behind_and_blocks_no_answer() {
         )
         .await;
     assert_eq!(s, 200, "{a}");
-    lab.h.wait_session(&lab.cookie, &sid, "completed", 30).await;
-    let sid = lab.create(HOLD, "req-busy-0005").await;
-    lab.running(&sid).await;
-    let (s, _) = lab.try_create(&lab.wid, ONE, "req-busy-0003").await;
-    assert_eq!(s, 409);
-    let (s, a) = lab.post(&sid, "cancel", json!({})).await;
+    lab.completed(&sid).await;
+    lab.running(&next).await;
+    let (s, a) = lab.post(&next, "cancel", json!({})).await;
     assert_eq!((s, &a["status"]), (200, &json!("cancelled")), "{a}");
+    until("the follow-up", 30, || async {
+        let v = lab.get(&done).await;
+        (v["status"] == "completed" && v["attempts"][1]["phase"] == "COMPLETED").then_some(())
+    })
+    .await;
 }
 
 /// The Executor and its ledger are both lost while something runs. Nobody can tell any more what
@@ -526,9 +500,10 @@ async fn a_lost_ledger_opens_no_slot() {
             lab.h.restart_server_sigkill().await;
             lab.link("responsive").await;
         }
-        let (s, v) = lab.try_create(&other, ONE, "req-lost-0002").await;
-        assert_eq!((s, code(&v)), (409, "RUNTIME_BUSY"), "{v}");
-        assert_eq!(v["owner"], "unresolved_execution");
+        lab.see(&sid, "unknown", |l| l["runtime_state"] == "unverified")
+            .await;
+        let a = lab.try_create(&other, ONE, "req-lost-0002").await;
+        waits(&a, &["UNRESOLVED_EXECUTION"]);
         let v = lab.get(&sid).await;
         assert_eq!(v["lifecycle"]["failure"]["code"], "LEDGER_NOT_COMPARABLE");
         assert_eq!(v["lifecycle"]["runtime_state"], "unverified");
@@ -699,8 +674,8 @@ async fn t16_an_executor_lost_after_it_took_a_command() {
     assert_eq!((lab.h.spawn_count(), prompts(&lab.h)), (1, 1));
 }
 
-/// Native executions do not run side by side: the second instruction is refused, whichever way it
-/// comes, and leaves nothing behind. Of several at the same time one gets through.
+/// Native executions do not run side by side. Of several at the same time one gets through, the others
+/// wait, and none of them learns whose the running one is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn one_native_execution_at_a_time() {
     let lab = lab().await;
@@ -719,23 +694,23 @@ async fn one_native_execution_at_a_time() {
     let answers = futures_util::future::join_all(calls).await;
     let started: Vec<_> = answers.iter().filter(|(s, _)| *s == 201).collect();
     assert_eq!(started.len(), 1, "{answers:?}");
-    for (s, v) in answers.iter().filter(|(s, _)| *s != 201) {
-        assert_eq!((*s, code(v)), (409, "RUNTIME_BUSY"), "{v}");
-        let text = v.to_string();
-        assert!(!text.contains("exec-") && !text.contains("pids"), "{text}");
-    }
-    assert_eq!(lab.h.spawn_count(), 1);
     let sid = started[0].1["id"].as_str().unwrap();
-    lab.running(sid).await;
-    let j = r2a_journal(&lab.h).await;
-    let rows = j.list_agent_sessions("owner").await.unwrap().len();
-    let (s, v) = lab.try_create(&other, ONE, "req-one-0005").await;
-    assert_eq!((s, code(&v)), (409, "RUNTIME_BUSY"), "{v}");
-    assert_eq!(j.list_agent_sessions("owner").await.unwrap().len(), rows);
+    for (s, v) in answers.iter().filter(|(s, _)| *s != 201) {
+        assert_eq!((*s, &v["status"]), (202, &json!("queued")), "{v}");
+        let text = v.to_string();
+        assert!(!text.contains("exec-") && !text.contains(sid), "{text}");
+        let id = v["id"].as_str().unwrap();
+        lab.running(sid).await;
+        assert_eq!(lab.h.spawn_count(), 1);
+        let (s, v) = lab.post(id, "cancel", json!({})).await;
+        assert_eq!((s, &v["status"]), (200, &json!("cancelled")), "{v}");
+    }
+    let next = lab.try_create(&other, ONE, "req-one-0005").await;
+    let next = next.1["id"].as_str().unwrap();
     let (s, v) = lab.post(sid, "cancel", json!({})).await;
     assert_eq!(s, 200, "{v}");
-    let (s, v) = lab.try_create(&other, ONE, "req-one-0005").await;
-    assert_eq!(s, 201, "the same id may be used again: {v}");
+    lab.completed(next).await;
+    assert_eq!(lab.h.spawn_count(), 2);
 }
 
 /// Whoever is not logged in learns nothing about the Executor.

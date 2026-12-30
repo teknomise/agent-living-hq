@@ -117,63 +117,80 @@ async fn t01_t02_the_capacity_of_this_environment() {
     assert_eq!(s, 401, "{body}");
 }
 
-/// T03 + T19: the reservation is on record before anything is sent. The Executor is gone, so the
-/// instruction never arrives anywhere; the reservation was made all the same, and is not kept.
+/// T03 (and T11 of E04.03): at the very moment the command is marked as sent, the share of the host and
+/// the workspace are on record. The database itself writes down what it sees then.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn t03_the_reservation_comes_before_the_dispatch() {
-    let mut lab = lab().await;
+    let lab = lab().await;
     let policy = lab.resources().await["policy"].clone();
-    lab.kill_executor().await;
-    let (_, v) = lab.try_create(&lab.wid, ONE, "req-r03-0001").await;
-    let j = r2a_journal(&lab.h).await;
-    let sessions = j.list_agent_sessions("owner").await.unwrap();
-    assert_eq!(sessions.len(), 1, "{v}");
-    let a = lab.attempt(&sessions[0].sid).await;
-    assert_eq!(json!(a.res_policy_rev), policy["revision"], "{v}");
+    r2b_sql(
+        &lab.h,
+        "DEFINE TABLE seen SCHEMALESS; \
+         DEFINE EVENT early ON command_intent \
+         WHEN $before.state = 'ACCEPTED' AND $after.state = 'DISPATCHED' THEN { CREATE seen SET \
+           rev = (SELECT VALUE res_policy_rev FROM execution_attempt WHERE attempt_id = $after.attempt_id)[0], \
+           ws = (SELECT VALUE state FROM workspace_writer WHERE attempt_id = $after.attempt_id)[0]; };",
+    )
+    .await;
+    let sid = lab.create(ONE, "req-r03-0001").await;
+    let mut r = ask_db(&lab.h, "SELECT VALUE [rev, ws] FROM seen;").await;
+    let seen: Vec<Vec<String>> = r.take(0).unwrap();
+    let revision = policy["revision"].as_str().unwrap();
+    assert_eq!(seen, [[revision, "HELD"]]);
+    let a = lab.attempt(&sid).await;
     assert_eq!(json!(a.res_cpu_milli), policy["attempt"][0]);
     assert_eq!(json!(a.res_memory_bytes), policy["attempt"][1]);
     assert_eq!(json!(a.res_pids), policy["attempt"][2]);
     assert!(a.res_instance_id.starts_with("exi-"), "{a:?}");
-    assert_eq!(lab.h.spawn_count(), 0);
 }
 
-/// T03, the other way round: nothing is known about the host yet. The instruction is kept as not sent
-/// (E04.06) and without a reservation, and it is not sent before it has one, also not when there is
-/// no room by then.
+/// T03, the other way round: nothing is known about the host yet, or it has no room. The instruction
+/// waits without a reservation. When there is room it goes by itself, once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn t03_nothing_is_sent_without_a_reservation() {
     let mut lab = lab().await;
     lab.kill_executor().await;
     lab.h.restart_server_sigkill().await;
-    let sid = lab.create(ONE, "req-r3b-0001").await;
-    assert_eq!(lab.attempt(&sid).await.res_policy_rev, "");
+    let a = lab.try_create(&lab.wid, ONE, "req-r3b-0001").await;
+    let sid = waits(&a, &["EXECUTOR_UNAVAILABLE"]);
     lab.h.executor_env = vec![("AHQ_MIN_FREE_DISK_MB", "1000000000".into())];
     lab.h.spawn_executor().await;
+    until("the disk", 20, || async {
+        (why(&lab.get(&sid).await).first() == Some(&"DISK_PRESSURE")).then_some(())
+    })
+    .await;
     let (s, v) = lab.try_create(&lab.wid, ONE, "req-r3b-0001").await;
     assert_eq!((s, &v["id"]), (200, &json!(sid)), "{v}");
     let a = lab.attempt(&sid).await;
     assert_eq!(
         (a.phase.as_str(), a.res_policy_rev.as_str()),
-        ("REQUESTED", "")
+        ("QUEUED", "")
     );
     assert_eq!(lab.h.spawn_count(), 0);
     lab.kill_executor().await;
     lab.h.executor_env.clear();
     lab.h.spawn_executor().await;
-    let (s, v) = lab.try_create(&lab.wid, ONE, "req-r3b-0001").await;
-    assert_eq!((s, &v["id"]), (200, &json!(sid)), "{v}");
+    lab.completed(&sid).await;
     let a = lab.attempt(&sid).await;
     assert!(
         a.res_policy_rev.starts_with("rp-") && a.res_pids > 0,
         "{a:?}"
     );
-    lab.h.wait_session(&lab.cookie, &sid, "completed", 30).await;
     assert_eq!(lab.h.spawn_count(), 1);
 }
 
-/// T04 + T05 + T08 + T11 + T19: ten at the same time, room for three. Three get in, seven are
-/// refused with the reason and leave nothing. A repetition reserves nothing again. What ended gives
-/// its share back, and somebody else gets it.
+/// Ten workspaces, or as many as asked for.
+async fn places(lab: &Lab, n: usize) -> Vec<String> {
+    let mut all = Vec::new();
+    for i in 0..n {
+        all.push(lab.workspace(&format!("ws-{i}")).await);
+    }
+    all
+}
+
+/// T04 + T05 + T08 + T11 + T19: ten at the same time, room for three. Three get in, seven wait, with
+/// the reason and with nothing on the host. A repetition reserves nothing again. What ended gives its
+/// share back, and the first one in the queue gets it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn t04_t05_t08_t11_reservations_never_exceed_the_budget() {
     let lab = lab_with(&[
@@ -184,48 +201,62 @@ async fn t04_t05_t08_t11_reservations_never_exceed_the_budget() {
         ("AHQ_ATTEMPT_PIDS", "8"),
     ])
     .await;
+    let wids = places(&lab, 10).await;
     let before = lab.traces().await;
     let ids: Vec<String> = (0..10).map(|i| format!("req-r04-{i:04}")).collect();
-    let calls = ids.iter().map(|id| lab.try_create(&lab.wid, HOLD, id));
+    let calls = ids
+        .iter()
+        .zip(&wids)
+        .map(|(id, w)| lab.try_create(w, HOLD, id));
     let answers = futures_util::future::join_all(calls).await;
+    for (s, v) in &answers {
+        assert!([201, 202].contains(s), "{v}");
+    }
+    until("three run", 20, || async {
+        (lab.h.spawn_count() == 3).then_some(())
+    })
+    .await;
+    let after = lab.traces().await;
+    assert_eq!([0, 1, 2, 3].map(|i| after[i] - before[i]), [10, 10, 10, 3]);
+    assert_eq!(lab.balance().await, 3);
+    let mut line = Vec::new();
     let mut started = Vec::new();
-    for (id, (s, v)) in ids.iter().zip(&answers) {
-        if *s == 201 {
-            started.push((id, v["id"].as_str().unwrap()));
+    for (n, (_, v)) in answers.iter().enumerate() {
+        let sid = v["id"].as_str().unwrap();
+        let v = lab.get(sid).await;
+        if v["status"] != "queued" {
+            started.push((n, sid));
             continue;
         }
-        assert_eq!((*s, code(v)), (409, "CAPACITY_INSUFFICIENT"), "{v}");
-        assert_eq!(v["reason"], "CPU_CAPACITY_INSUFFICIENT");
-        assert_eq!(v["admission"]["reasons"][0]["needed"], 100, "{v}");
-        assert!(!v.to_string().contains("ses-"), "names a session: {v}");
+        let v = lab.waits_for(sid, &["CPU_CAPACITY_INSUFFICIENT"]).await;
+        assert_eq!(v["queue"]["reasons"][0]["needed"], 100, "{v}");
+        assert_eq!(v["resources"]["reservation"]["state"], "none", "{v}");
+        line.push((v["queue"]["position"].as_u64().unwrap(), sid));
     }
-    assert_eq!(started.len(), 3, "{answers:?}");
-    let after = lab.traces().await;
-    assert_eq!([0, 1, 2, 3].map(|i| after[i] - before[i]), [3, 3, 3, 3]);
-    let open = lab.balance().await;
+    line.sort_unstable();
+    let positions: Vec<u64> = line.iter().map(|(p, _)| *p).collect();
+    assert_eq!(positions, (1..=7).collect::<Vec<_>>());
 
-    let (id, sid) = started[0];
+    let (n, sid) = started[0];
     for _ in 0..3 {
-        let (s, v) = lab.try_create(&lab.wid, HOLD, id).await;
+        let (s, v) = lab.try_create(&wids[n], HOLD, &ids[n]).await;
         assert_eq!((s, &v["id"]), (200, &json!(sid)), "{v}");
     }
     assert_eq!(lab.traces().await, after);
-    assert_eq!(lab.balance().await, open);
+    assert_eq!(lab.balance().await, 3);
 
     lab.running(sid).await;
     lab.stop(sid).await;
-    assert_eq!(lab.balance().await, open - 1);
     let v = lab.get(sid).await;
     assert_eq!(v["resources"]["reservation"]["state"], "released", "{v}");
     assert_eq!(v["resources"]["freshness"], "final");
-    let refused = ids.iter().find(|i| started.iter().all(|(s, _)| s != i));
-    let (s, v) = lab.try_create(&lab.wid, HOLD, refused.unwrap()).await;
-    assert_eq!(s, 201, "the same id may be used again: {v}");
-    assert_eq!(lab.balance().await, open);
+    lab.running(line[0].1).await;
+    assert_eq!(lab.balance().await, 3);
+    assert_eq!(lab.get(line[1].1).await["queue"]["position"], 1);
 }
 
-/// T04, the finding: the Executor does not answer the question about its host in time. The budget is
-/// known all the same, and nothing is given beyond it.
+/// T04, the finding: the Executor does not answer the question about its host in time. Then nothing
+/// is let go at all.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn t04_no_answer_is_no_way_around_the_budget() {
     let lab = lab_with(&[
@@ -236,15 +267,15 @@ async fn t04_no_answer_is_no_way_around_the_budget() {
         ("AHQ_ATTEMPT_PIDS", "8"),
     ])
     .await;
+    let other = lab.workspace("other-ws").await;
     let sid = lab.create(HOLD, "req-r4n-0001").await;
     lab.running(&sid).await;
-    let before = lab.traces().await;
     lab.signal(libc::SIGSTOP);
-    let (s, v) = lab.try_create(&lab.wid, ONE, "req-r4n-0002").await;
-    assert_eq!((s, code(&v)), (409, "CAPACITY_INSUFFICIENT"), "{v}");
-    assert_eq!(v["reason"], "CPU_CAPACITY_INSUFFICIENT");
-    assert_eq!(lab.traces().await, before);
+    let a = lab.try_create(&other, ONE, "req-r4n-0002").await;
+    let next = waits(&a, &["EXECUTOR_UNAVAILABLE"]);
     lab.signal(libc::SIGCONT);
+    lab.waits_for(&next, &["CPU_CAPACITY_INSUFFICIENT"]).await;
+    assert_eq!(lab.h.spawn_count(), 1);
 }
 
 /// T04, what "200 instead of 300" was: one runtime of three has ended. Its share comes back, the
@@ -260,13 +291,14 @@ async fn t04_a_runtime_that_ends_gives_back_its_own_share_only() {
     ])
     .await;
     let mut sids = Vec::new();
-    for id in ["req-r4e-0001", "req-r4e-0002", "req-r4e-0003"] {
-        let sid = lab.create(HOLD, id).await;
+    for (i, wid) in places(&lab, 3).await.iter().enumerate() {
+        let (_, v) = lab.try_create(wid, HOLD, &format!("req-r4e-{i:04}")).await;
+        let sid = v["id"].as_str().unwrap().to_string();
         lab.running(&sid).await;
         sids.push(sid);
     }
     assert_eq!(lab.balance().await, 3);
-    kill(lab.pid("e03-ws", "fake-server.pid").await);
+    kill(lab.pid("ws-2", "fake-server.pid").await);
     lab.h
         .wait_session(&lab.cookie, &sids[2], "failed", 30)
         .await;
@@ -288,21 +320,21 @@ async fn t04_a_message_needs_room_too() {
     ])
     .await;
     let mut sids = Vec::new();
-    for id in ["req-r4m-0001", "req-r4m-0002"] {
-        let sid = lab.create(ONE, id).await;
-        lab.h.wait_session(&lab.cookie, &sid, "completed", 30).await;
+    for (i, wid) in places(&lab, 2).await.iter().enumerate() {
+        let (_, v) = lab.try_create(wid, ONE, &format!("req-r4m-{i:04}")).await;
+        let sid = v["id"].as_str().unwrap().to_string();
+        lab.completed(&sid).await;
         sids.push(sid);
     }
     let (a, b) = tokio::join!(
         lab.say(&sids[0], HOLD, "req-r4m-0003"),
         lab.say(&sids[1], HOLD, "req-r4m-0004")
     );
-    let refused: Vec<_> = [&a, &b].into_iter().filter(|(s, _)| *s != 201).collect();
-    assert_eq!(refused.len(), 1, "{a:?} {b:?}");
-    let v = &refused[0].1;
-    assert_eq!((refused[0].0, code(v)), (409, "CAPACITY_INSUFFICIENT"));
-    assert_eq!(v["reason"], "PID_CAPACITY_INSUFFICIENT");
-    assert_eq!(count_rows(&lab.h, "execution_attempt").await, 3);
+    let waiting: Vec<_> = [&a, &b].into_iter().filter(|(s, _)| *s != 201).collect();
+    assert_eq!(waiting.len(), 1, "{a:?} {b:?}");
+    assert_eq!(waiting[0].0, 202);
+    let sid = waiting[0].1["id"].as_str().unwrap();
+    lab.waits_for(sid, &["PID_CAPACITY_INSUFFICIENT"]).await;
     assert_eq!(lab.h.spawn_count(), 3);
 }
 
@@ -311,9 +343,9 @@ async fn t04_a_message_needs_room_too() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn t06_t13_the_slot_and_a_control_plane_restart() {
     let mut lab = lab().await;
+    let other = lab.workspace("other-ws").await;
     let sid = lab.create(HOLD, "req-r06-0001").await;
     lab.running(&sid).await;
-    let before = lab.traces().await;
     let held = lab.resources().await;
     assert_eq!(
         held["slots"],
@@ -327,11 +359,10 @@ async fn t06_t13_the_slot_and_a_control_plane_restart() {
             lab.h.restart_server_sigkill().await;
             lab.link("responsive").await;
         }
-        let (s, v) = lab.try_create(&lab.wid, ONE, "req-r06-0002").await;
-        assert_eq!((s, code(&v)), (409, "RUNTIME_BUSY"), "{v}");
-        assert_eq!(v["reason"], "EXECUTION_SLOT_EXHAUSTED", "{v}");
-        assert_eq!(reasons(&v), ["EXECUTION_SLOT_EXHAUSTED"]);
-        assert_eq!(lab.traces().await, before);
+        let a = lab.try_create(&other, ONE, "req-r06-0002").await;
+        waits(&a, &["EXECUTION_SLOT_EXHAUSTED"]);
+        assert!(!a.1.to_string().contains(&sid), "names a session: {}", a.1);
+        assert_eq!(lab.h.spawn_count(), 1);
         let now = lab.resources().await;
         assert_eq!(now["reserved"], held["reserved"]);
         assert_eq!(now["slots"], held["slots"]);
@@ -339,19 +370,23 @@ async fn t06_t13_the_slot_and_a_control_plane_restart() {
         assert_eq!(v["resources"]["reservation"], given);
     }
     lab.stop(&sid).await;
+    let (_, v) = lab.try_create(&other, ONE, "req-r06-0002").await;
+    lab.completed(v["id"].as_str().unwrap()).await;
     let v = lab.resources().await;
     assert_eq!(v["slots"]["held"], 0, "{v}");
     assert_eq!(v["reserved"]["memory_bytes"], 0);
-    lab.create(ONE, "req-r06-0002").await;
 }
 
-/// T07 - T10 + T15 + T19: each shortage by itself, by name, and nothing is left of what was refused:
-/// no session, no attempt, no command, no process. `required` without a delegated cgroup means that
+/// T07 - T10 + T15 + T19: each shortage by itself, by name. What waits for it is one entry and nothing
+/// on the host. `required` without a delegated cgroup means that
 /// nothing runs without limits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn t07_t08_t09_t10_t15_t19_every_refusal_has_its_reason_and_leaves_nothing() {
+async fn t07_t08_t09_t10_t15_t19_every_shortage_has_its_reason_and_starts_nothing() {
     let mut lab = lab().await;
     let before = lab.traces().await;
+    lab.kill_executor().await;
+    let a = lab.try_create(&lab.wid, ONE, "req-r07-0001").await;
+    let sid = waits(&a, &["EXECUTOR_UNAVAILABLE"]);
     let cases: [(&[(&str, &str)], &str); 5] = [
         (
             &[
@@ -379,20 +414,24 @@ async fn t07_t08_t09_t10_t15_t19_every_refusal_has_its_reason_and_leaves_nothing
     ];
     for (env, want) in cases {
         lab.restart_executor_with(env).await;
-        let (s, v) = lab.try_create(&lab.wid, ONE, "req-r07-0001").await;
-        assert_eq!((s, code(&v)), (409, "CAPACITY_INSUFFICIENT"), "{want}: {v}");
-        assert_eq!(v["reason"], want, "{v}");
-        assert!(reasons(&v).iter().all(|r| *r == want), "{v}");
-        assert_eq!(lab.traces().await, before, "{want}");
+        until(want, 20, || async {
+            let v = lab.get(&sid).await;
+            let all = why(&v);
+            (!all.is_empty() && all.iter().all(|r| *r == want)).then_some(())
+        })
+        .await;
+        let now = lab.traces().await;
+        let new = [0, 1, 2, 3].map(|i| now[i] - before[i]);
+        assert_eq!(new, [1, 1, 1, 0], "{want}");
         let told = lab.resources().await;
         assert_eq!(told["admission"]["decision"], "refused");
         assert!(reasons(&told).contains(&want), "{told}");
         assert_eq!(told["slots"]["held"], 0);
     }
-    // Enough again: the very same request goes through.
+    // Enough again: it goes by itself.
     lab.restart_executor_with(&[]).await;
-    let sid = lab.create(ONE, "req-r07-0001").await;
-    lab.h.wait_session(&lab.cookie, &sid, "completed", 30).await;
+    lab.completed(&sid).await;
+    assert_eq!(lab.h.spawn_count(), 1);
 }
 
 /// T12: nobody can tell what became of an execution. Its share stays taken, and that is said.
@@ -417,9 +456,8 @@ async fn t12_an_unknown_end_keeps_its_reservation() {
     lab.link("responsive").await;
     lab.see(&sid, "unknown", |l| l["runtime_state"] == "unverified")
         .await;
-    let (s, v) = lab.try_create(&lab.wid, ONE, "req-r12-0002").await;
-    assert_eq!((s, code(&v)), (409, "RUNTIME_BUSY"), "{v}");
-    assert_eq!(v["reason"], "UNRESOLVED_EXECUTION");
+    let a = lab.try_create(&lab.wid, ONE, "req-r12-0002").await;
+    waits(&a, &["WORKSPACE_UNRESOLVED", "UNRESOLVED_EXECUTION"]);
     let v = lab.resources().await;
     assert_eq!(v["slots"], json!({"limit": 1, "held": 1, "unresolved": 1}));
     assert_eq!(v["reserved"], held);
@@ -433,29 +471,26 @@ async fn t12_an_unknown_end_keeps_its_reservation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn t14_a_crash_of_the_executor_frees_nothing_by_itself() {
     let mut lab = lab().await;
+    let other = lab.workspace("other-ws").await;
     let sid = lab.create("HOLD TOOL DETACH", "req-r14-0001").await;
     lab.running(&sid).await;
     let held = lab.resources().await["reserved"].clone();
     let tool = lab.pid("e03-ws", "tool.pid").await;
-    let before = lab.traces().await;
     lab.kill_executor().await;
     lab.link("disconnected").await;
     let v = lab.resources().await;
     assert_eq!(v["freshness"], "stale", "{v}");
     assert_eq!((&v["reserved"], &v["slots"]["held"]), (&held, &json!(1)));
-    let (s, v) = lab.try_create(&lab.wid, ONE, "req-r14-0002").await;
-    assert_eq!((s, code(&v)), (409, "RUNTIME_BUSY"), "{v}");
+    let a = lab.try_create(&other, ONE, "req-r14-0002").await;
+    let next = waits(&a, &["EXECUTOR_UNAVAILABLE"]);
     lab.h.spawn_executor().await;
     lab.link("responsive").await;
-    let (s, v) = lab.try_create(&lab.wid, ONE, "req-r14-0002").await;
-    assert_eq!((s, code(&v)), (409, "RUNTIME_BUSY"), "{v}");
-    assert_eq!(v["reason"], "UNRESOLVED_EXECUTION", "{v}");
+    lab.waits_for(&next, &["UNRESOLVED_EXECUTION"]).await;
     assert_eq!(lab.resources().await["reserved"], held);
-    assert_eq!(lab.traces().await, before);
+    assert_eq!(lab.h.spawn_count(), 1);
 
     kill(tool);
     gone(tool).await;
-    let next = lab.create(ONE, "req-r14-0002").await;
     lab.h
         .wait_session(&lab.cookie, &next, "completed", 30)
         .await;

@@ -28,11 +28,16 @@ fn surreal_bin() -> String {
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("bind ephemeral")
-        .local_addr()
-        .expect("local addr")
-        .port()
+    // Above the ports the kernel gives to outgoing connections: any of those could be taken again
+    // before the process this port is for binds it.
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(61_000);
+    loop {
+        let port = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert!(port >= 61_000, "no port left");
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 const FAKE_OPENCODE: &str = r#"#!/bin/bash
@@ -457,7 +462,9 @@ impl Harness {
                 "server start timeout"
             );
             if matches!(child.try_wait(), Ok(Some(_))) {
-                panic!("server exited during startup");
+                let log = self.dir.join(format!("server-{port}.log"));
+                let said = std::fs::read_to_string(log).unwrap_or_default();
+                panic!("server exited during startup: {said}");
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -674,5 +681,9 @@ async fn r2c_other_login(h: &Harness, principal: &str) -> String {
 }
 
 fn oc_log(h: &Harness) -> String {
-    std::fs::read_to_string(h.workspace_root.join("e03-ws/.fake-oc.log")).unwrap_or_default()
+    oc_log_of(h, "e03-ws")
+}
+
+fn oc_log_of(h: &Harness, ws: &str) -> String {
+    std::fs::read_to_string(h.workspace_root.join(ws).join(".fake-oc.log")).unwrap_or_default()
 }

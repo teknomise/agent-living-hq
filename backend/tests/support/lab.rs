@@ -37,6 +37,24 @@ fn code(v: &Value) -> &str {
     v["error_code"].as_str().unwrap_or("")
 }
 
+/// Accepted, and waiting for `reasons` (E04.03). Returns the session.
+fn waits(answer: &(u16, Value), reasons: &[&str]) -> String {
+    let (s, v) = answer;
+    assert!([200, 202].contains(s), "{s} {v}");
+    assert_eq!(v["status"], "queued", "{v}");
+    assert_eq!(why(v), reasons, "{v}");
+    assert_eq!(v["queue"]["reason"], reasons[0], "{v}");
+    v["id"].as_str().unwrap().to_string()
+}
+
+fn why(v: &Value) -> Vec<&str> {
+    let all = v["queue"]["reasons"].as_array();
+    all.into_iter()
+        .flatten()
+        .map(|r| r["code"].as_str().unwrap())
+        .collect()
+}
+
 async fn until<T, F: std::future::Future<Output = Option<T>>>(
     what: &str,
     secs: u64,
@@ -53,6 +71,25 @@ async fn until<T, F: std::future::Future<Output = Option<T>>>(
 }
 
 impl Lab {
+    /// Another directory in the root, registered.
+    async fn workspace(&self, name: &str) -> String {
+        std::fs::create_dir_all(self.h.workspace_root.join(name)).unwrap();
+        self.h.register_workspace(&self.cookie, name).await
+    }
+
+    async fn completed(&self, sid: &str) -> Value {
+        self.h.wait_session(&self.cookie, sid, "completed", 40).await
+    }
+
+    /// Wait until the entry waits for exactly this.
+    async fn waits_for(&self, sid: &str, reasons: &[&str]) -> Value {
+        until("the reason in the queue", 20, || async {
+            let v = self.get(sid).await;
+            (v["status"] == "queued" && why(&v) == reasons).then_some(v)
+        })
+        .await
+    }
+
     async fn try_create(&self, wid: &str, prompt: &str, crid: &str) -> (u16, Value) {
         let b = json!({"workspace_id": wid, "prompt": prompt, "client_request_id": crid});
         self.h
@@ -142,8 +179,9 @@ impl Lab {
     }
 
     async fn kill_executor(&mut self) {
-        let mut child = self.h.executor.take().unwrap();
-        let _ = child.kill().await;
+        if let Some(mut child) = self.h.executor.take() {
+            let _ = child.kill().await;
+        }
     }
 
     /// Not ended, by any account, and nothing new can start in this session.
@@ -176,6 +214,12 @@ async fn gone(pid: i32) {
 }
 
 async fn count_rows(h: &Harness, table: &str) -> i64 {
+    let q = format!("RETURN array::len(SELECT id FROM {table});");
+    let n: Option<i64> = ask_db(h, &q).await.take(0).unwrap();
+    n.unwrap()
+}
+
+async fn ask_db(h: &Harness, q: &str) -> surrealdb::IndexedResults {
     let c = surrealdb::Surreal::<surrealdb::engine::any::Any>::init();
     let url = format!("ws://127.0.0.1:{}", h.surreal_port);
     c.connect(url).await.unwrap();
@@ -186,9 +230,7 @@ async fn count_rows(h: &Harness, table: &str) -> i64 {
     .await
     .unwrap();
     c.use_ns("e03ns").use_db("e03").await.unwrap();
-    let q = format!("RETURN array::len(SELECT id FROM {table});");
-    let n: Option<i64> = c.query(q).await.unwrap().take(0).unwrap();
-    n.unwrap()
+    c.query(q).await.unwrap()
 }
 
 fn prompts(h: &Harness) -> usize {
