@@ -648,3 +648,15 @@ slot or workspace. Nothing is switched to another model or provider. Evidence an
 - `AHQ_QUOTA_BACKOFF_MS`: first pause when no retry time was named (default 30000, doubles, at most 30 min).
 - `GET /sessions/{sid}/continuity` carries `provider`.
 - Attention kind `quota` (only when a person is needed), action `retry_now`.
+
+## Revocation, default-model routes and runtime version (E04 closure, schema v15)
+
+- `POST /admin/revoke` is stored (table `revocation`), ends every login of the account and survives restarts.
+  There is no operation that takes it back. `503 REVOCATION_NOT_STORED` = refused now, repeat the call.
+  A Control Plane that cannot read the table does not start. `GET /admin/revocations` is for the operator.
+- A provider hold for a session without a model applies only under the runtime configuration that chose
+  that model: a digest of the files that decide OpenCode 2.5.1's default (`src/runtime.rs`). A change made
+  by the provider or by connecting an account is not seen; `retry_now` remains.
+- `AHQ_OPENCODE_BIN` (or `POC03_OPENCODE_BIN`) must be a full path; without one no native execution starts.
+  `GET /executor/status` and the continuity view report `runtime.version` and `runtime.compatibility`;
+  only 2.5.1 is `verified`.

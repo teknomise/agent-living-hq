@@ -280,6 +280,9 @@ async fn authenticate_request(
         };
         let token_hash = sha256_hex(&token);
         match journal.get_session(&token_hash).await {
+            Ok(Some(session)) if is_revoked(state, &session.principal) => {
+                return Err(revoked_answer())
+            }
             Ok(Some(session)) if !session.revoked && (session.expires_ms as u64) > now_ms() => {
                 return Ok((session.principal, true));
             }
@@ -299,9 +302,17 @@ async fn authenticate_request(
         }
     }
     match authenticate(headers, &state.tokens) {
+        Ok(principal) if is_revoked(state, &principal) => Err(revoked_answer()),
         Ok(principal) => Ok((principal, false)),
         Err(err) => Err(err),
     }
+}
+
+fn revoked_answer() -> (StatusCode, Value) {
+    (
+        StatusCode::FORBIDDEN,
+        json!({"error": "principal revoked", "error_code": "REVOKED"}),
+    )
 }
 
 fn origin_ok(headers: &HeaderMap) -> bool {
@@ -1379,6 +1390,10 @@ async fn login_handler(
             .into_response();
     }
     clear_login_failures(&state, &rate_key);
+    if is_revoked(&state, &req.principal) {
+        let (status, body) = revoked_answer();
+        return (status, Json(body)).into_response();
+    }
     let principal = req.principal.clone();
     // Rotation: revoke any previous sessions for this principal.
     let _ = journal.revoke_user_sessions(&principal).await;
@@ -1674,13 +1689,60 @@ async fn admin_revoke(
             }
         }
     }
+    // Refused from this moment, whether or not it can be stored. It is reported as made only when
+    // a restart would keep it.
     if let Some(journal) = &state.journal {
-        let _ = journal.revoke_principal(&req.principal, 2).await;
+        let stored = journal
+            .store_revocation(&req.principal, &caller, now_ms() as i64)
+            .await;
+        let commands = journal.revoke_principal(&req.principal, 2).await;
+        if let Err(e) = stored.map_err(|e| format!("{e:?}")).and(commands) {
+            eprintln!(
+                "[agent-hq-server] revocation of {} by {caller} NOT STORED: {e}",
+                req.principal
+            );
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "error": "access is refused now but the decision was not stored; repeat it",
+                    "error_code": "REVOCATION_NOT_STORED",
+                })),
+            );
+        }
     }
+    eprintln!(
+        "[agent-hq-server] access of {} revoked by {caller}",
+        req.principal
+    );
     (
         StatusCode::OK,
         Json(json!({"revoked": req.principal, "sessions_bumped": bumped_sessions})),
     )
+}
+
+/// Who was revoked, by whom and when: for the operator only.
+async fn admin_revocations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    let (caller, _) = match authenticate_request(&state, &headers).await {
+        Ok(p) => p,
+        Err(e) => return auth_error(e),
+    };
+    if state.operator.is_empty() || caller != state.operator {
+        return forbidden("only the operator reads the revocations");
+    }
+    let rows = match &state.journal {
+        Some(journal) => journal.revocations().await,
+        None => Ok(Vec::new()),
+    };
+    match rows {
+        Ok(rows) => (StatusCode::OK, Json(json!({"revocations": rows}))),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": "journal unavailable", "error_code": "JOURNAL_UNAVAILABLE"})),
+        ),
+    }
 }
 
 /// Who is asking for a change: logged in, not revoked, and (with a cookie) from our own pages.
@@ -2236,6 +2298,18 @@ async fn main() {
         _ => None,
     };
 
+    // Fail closed: a Control Plane that cannot read who was revoked serves nobody.
+    let revoked: HashSet<String> = match &journal {
+        Some(journal) => match journal.revocations().await {
+            Ok(rows) => rows.into_iter().map(|r| r.principal).collect(),
+            Err(err) => {
+                eprintln!("[agent-hq-server] revocations cannot be read: {err}");
+                std::process::exit(1);
+            }
+        },
+        None => HashSet::new(),
+    };
+
     let workspace_root: Option<PathBuf> = match env_any(&[
         "AHQ_WORKSPACE_ROOT",
         "POC07_WORKSPACE_ROOT",
@@ -2295,7 +2369,7 @@ async fn main() {
         owners: Arc::new(Mutex::new(HashMap::new())),
         grants: Arc::new(Mutex::new(HashMap::new())),
         revisions: Arc::new(Mutex::new(HashMap::new())),
-        revoked: Arc::new(Mutex::new(HashSet::new())),
+        revoked: Arc::new(Mutex::new(revoked)),
         tokens,
         journal,
         queue_cap,
@@ -2330,6 +2404,7 @@ async fn main() {
         .route("/executions/{id}/cancel", post(cancel_execution))
         .route("/executions/{id}/input", post(input_execution))
         .route("/admin/revoke", post(admin_revoke))
+        .route("/admin/revocations", get(admin_revocations))
         .route("/admin/grant", post(admin_grant))
         .route("/auth/login", post(login_handler))
         .route("/auth/logout", post(logout_handler))

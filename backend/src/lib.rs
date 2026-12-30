@@ -30,6 +30,7 @@ pub mod quota;
 pub mod recovery;
 pub mod request_identity;
 pub mod resources;
+pub mod revocation;
 pub mod runtime;
 pub mod session;
 mod session_migrations;
