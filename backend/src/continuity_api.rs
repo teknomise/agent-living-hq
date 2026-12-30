@@ -192,7 +192,7 @@ fn turn(sid: &str) -> Arc<tokio::sync::Mutex<()>> {
 
 /// Write down where the work stands. A failure is told and does not stop what the caller does.
 pub(super) async fn take(state: &AppState, sid: &str, reason: &str) {
-    if let Err(e) = try_take(state, sid, reason, None).await {
+    if let Err(e) = try_take(state, sid, Some(reason), None).await {
         eprintln!("[agent-hq-server] checkpoint of {sid} ({reason}) not written: {e}");
     }
 }
@@ -203,7 +203,8 @@ const MOVED: &str = "the workspace changed since it was looked at";
 async fn try_take(
     state: &AppState,
     sid: &str,
-    reason: &str,
+    // `None`: say why from what is read here, the same rows the content is made of.
+    reason: Option<&str>,
     expected: Option<&str>,
 ) -> Result<(), String> {
     let Some(journal) = state.journal.clone() else {
@@ -274,6 +275,15 @@ async fn try_take(
                    "reason": i.reason, "native_request_id": i.native_request_id})
         })
         .collect();
+    let reason = reason.unwrap_or(match last.attempt_phase() {
+        AttemptPhase::Completed => "instruction_completed",
+        AttemptPhase::Failed => "execution_failed",
+        AttemptPhase::Cancelled => "execution_stopped",
+        AttemptPhase::Unknown | AttemptPhase::CancelUnverified => "runtime_disturbed",
+        _ if !disturbance(last).is_empty() => "runtime_disturbed",
+        _ if !pending.is_empty() => "attention_requested",
+        _ => "context_changed",
+    });
     let command = rows.commands.last().map_or(
         Value::Null,
         |c| json!({"command_id": c.command_id, "type": c.command_type, "state": c.state}),
@@ -367,21 +377,12 @@ pub(super) async fn observe(state: &AppState, sid: &str) {
     if seen.lock().expect("seen poisoned").get(sid) == Some(&key) {
         return;
     }
-    let reason = match last.attempt_phase() {
-        AttemptPhase::Completed => "instruction_completed",
-        AttemptPhase::Failed => "execution_failed",
-        AttemptPhase::Cancelled => "execution_stopped",
-        AttemptPhase::Unknown | AttemptPhase::CancelUnverified => "runtime_disturbed",
-        _ if !disturbed.is_empty() => "runtime_disturbed",
-        _ if !waiting.is_empty() => "attention_requested",
-        _ => "context_changed",
-    };
-    match try_take(state, sid, reason, None).await {
+    match try_take(state, sid, None, None).await {
         Ok(()) => {
             let mut all = seen.lock().expect("seen poisoned");
             all.insert(sid.to_string(), key);
         }
-        Err(e) => eprintln!("[agent-hq-server] checkpoint of {sid} ({reason}) not written: {e}"),
+        Err(e) => eprintln!("[agent-hq-server] checkpoint of {sid} not written: {e}"),
     }
 }
 
@@ -691,7 +692,7 @@ async fn act_now(state: AppState, headers: HeaderMap, sid: String, req: Act) -> 
             "stop_leftovers" => stop_leftovers(&state, &principal, &seen, &last).await?,
             "review_workspace" => {
                 let looked = req.seen.as_deref().unwrap_or("");
-                try_take(&state, &sid, "workspace_reviewed", Some(looked))
+                try_take(&state, &sid, Some("workspace_reviewed"), Some(looked))
                     .await
                     .map_err(|why| {
                         let (status, code) = if why == MOVED {

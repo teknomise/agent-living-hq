@@ -416,14 +416,20 @@ async fn t13_t14_t19_t20_t25_a_replaced_executor() {
         .await;
     assert_eq!(actions(&v), ["check_again"]);
     lab.h.spawn_executor().await;
+    // What is held is said once the attempt is recorded as unresolved, which may follow the sight
+    // of its leftovers by a moment.
     let v = lab
-        .shows(&sid, "replaced", |v| {
-            codes(v).contains(&"LEFTOVER_PROCESSES") && codes(v).contains(&"EXECUTOR_REPLACED")
+        .shows(&sid, "replaced and held", |v| {
+            [
+                "LEFTOVER_PROCESSES",
+                "EXECUTOR_REPLACED",
+                "WORKSPACE_HELD",
+                "RESOURCE_HELD",
+            ]
+            .iter()
+            .all(|wanted| codes(v).contains(wanted))
         })
         .await;
-    for wanted in ["WORKSPACE_HELD", "RESOURCE_HELD"] {
-        assert!(codes(&v).contains(&wanted), "{v}");
-    }
     assert_eq!(actions(&v), ["check_again", "stop_leftovers"]);
     assert_eq!(mode(&v), "blocked_unresolved");
     assert_ne!(lab.get(&sid).await["status"], "completed");
@@ -799,8 +805,9 @@ async fn t21_leftovers_that_stay_do_not_rewrite_the_attempt() {
     lab.running(&sid).await;
     lab.kill_executor().await;
     lab.h.spawn_executor().await;
-    lab.shows(&sid, "leftovers", |v| {
-        actions(v).contains(&"stop_leftovers")
+    // Settled: an action on a picture that is still changing is refused as stale.
+    lab.shows(&sid, "leftovers, recorded as unresolved", |v| {
+        actions(v).contains(&"stop_leftovers") && codes(v).contains(&"WORKSPACE_HELD")
     })
     .await;
     let (s, a) = lab.recover(&sid, "stop_leftovers").await;
