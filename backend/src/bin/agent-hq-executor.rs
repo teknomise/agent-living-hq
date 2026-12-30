@@ -82,10 +82,10 @@ fn parse_ms(name: &str, fallback: u64) -> u64 {
 }
 
 impl Config {
-    fn from_env() -> Self {
+    fn from_env() -> Result<Self, String> {
         let socket_dir = env_path("POC01_SOCKET_DIR", PathBuf::from("/tmp/agent-hq-poc01-ipc"));
         let socket_path = socket_dir.join("executor.sock");
-        Config {
+        Ok(Config {
             socket_dir,
             socket_path,
             ledger_path: env_path(
@@ -112,8 +112,12 @@ impl Config {
             allow_unverified_cgroup: std::env::var("POC01_ALLOW_UNVERIFIED_CGROUP")
                 .map(|v| v == "1")
                 .unwrap_or(false),
-            unsafe_concurrent_native: std::env::var("AHQ_UNSAFE_CONCURRENT_NATIVE")
-                .is_ok_and(|v| v == "1"),
+            unsafe_concurrent_native: concurrency_switch(
+                std::env::var("AHQ_UNSAFE_CONCURRENT_NATIVE")
+                    .ok()
+                    .as_deref(),
+                cfg!(feature = "test-support"),
+            )?,
             slots: parse_ms("AHQ_MAX_CONCURRENT_EXECUTIONS", 1) as usize,
             sample_every: Duration::from_millis(
                 parse_ms("AHQ_RESOURCE_SAMPLE_MS", 5000).clamp(1000, 60_000),
@@ -147,7 +151,7 @@ impl Config {
                 PathBuf::from("/tmp/agent-hq-poc07-spool"),
             ),
             spool_retention_events: parse_ms("POC07_SPOOL_RETENTION_EVENTS", 10000) as usize,
-        }
+        })
     }
 }
 
@@ -394,6 +398,17 @@ impl SessionEntry {
 /// Whether two executions are kept from writing into the same workspace. They are not: E04.04.
 const WORKSPACES_PROTECTED: bool = false;
 
+/// `AHQ_UNSAFE_CONCURRENT_NATIVE` lifts the one-at-a-time rule for fake runtimes in tests. A normal
+/// build does not have it and refuses to start when it is asked for, rather than go on quietly.
+fn concurrency_switch(asked: Option<&str>, test_build: bool) -> Result<bool, String> {
+    match (asked == Some("1"), test_build) {
+        (true, false) => {
+            Err("AHQ_UNSAFE_CONCURRENT_NATIVE is only for test builds; unset it".into())
+        }
+        (asked, _) => Ok(asked),
+    }
+}
+
 /// Native executions share a user and the host. More than one at a time needs a boundary that is
 /// proven, and workspaces that are kept apart; without either the answer is one, whatever was asked.
 fn allowed_slots(asked: usize, level: Containment, workspaces_protected: bool) -> usize {
@@ -437,6 +452,23 @@ struct Shared {
     cgroups: Result<Cgroups, Vec<String>>,
     /// CPU time of this environment at the last look.
     cpu_seen: std::sync::Mutex<Option<(std::time::Instant, u64)>>,
+}
+
+/// Tests of what follows a refusal: while the file named by `AHQ_TEST_REFUSE_FILE` exists, every
+/// spawn is refused with the code in it, before anything is recorded.
+#[cfg(feature = "test-support")]
+fn injected_refusal(request_id: &str) -> Option<Value> {
+    use std::io::Write;
+    let file = PathBuf::from(std::env::var_os("AHQ_TEST_REFUSE_FILE")?);
+    let code = std::fs::read_to_string(&file).ok()?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file.with_extension("log"));
+    if let Ok(mut log) = log {
+        let _ = writeln!(log, "{}", code.trim());
+    }
+    Some(err_response(request_id, code.trim(), "refused by a test"))
 }
 
 /// The executions that take the native slots, when all of them are taken.
@@ -1388,6 +1420,10 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
         let mut ledger = shared.ledger.lock().expect("ledger mutex poisoned");
         ledger.get(principal, &parsed.idempotency_key).is_some()
     };
+    #[cfg(feature = "test-support")]
+    if let Some(refused) = injected_refusal(&parsed.request_id) {
+        return refused;
+    }
     // Before anything is recorded: a refused instruction leaves no trace and may be given again.
     if !known {
         if let Some(by) = native_busy(shared) {
@@ -3346,7 +3382,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let config = Config::from_env();
+    let config = Config::from_env()?;
     let settings = Settings::from(|name| std::env::var(name).ok())?;
     let retention_ms = parse_ms("POC01_RETENTION_MS", 86_400_000);
     let tombstone_ms = parse_ms("POC01_TOMBSTONE_MS", 604_800_000);
@@ -3462,6 +3498,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use std::future::Future;
+
+    /// The switch for side-by-side fake runtimes opens nothing outside a test build.
+    #[test]
+    fn a_normal_build_refuses_the_concurrency_switch() {
+        assert!(concurrency_switch(Some("1"), false).is_err());
+        assert_eq!(concurrency_switch(Some("1"), true), Ok(true));
+        for unset in [None, Some("0"), Some("")] {
+            assert_eq!(concurrency_switch(unset, false), Ok(false));
+        }
+    }
 
     /// F2 + N1: a spawn that begins or ends during a query. Its records can only change under the
     /// ledger lock, so the lock must be held over both reads.
