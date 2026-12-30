@@ -1,0 +1,29 @@
+# E04.03 + E04.04
+room [--test registry e040]: TOTAL passed=2 failed=0 
+send_queued [--test queue t18_let]: TOTAL passed=0 failed=1 t18_let_go_and_never_sent ... FAILED;result: FAILED;
+fifo [--test queue t]: TOTAL passed=14 failed=2 t04_cancelled_in_the_queue_never_starts ... FAILED;t06_t07_t09_t10_one_writer_per_workspace ... FAILED;result: FAILED;
+order [--test queue t0]: TOTAL passed=1 failed=4 t04_cancelled_in_the_queue_never_starts ... FAILED;t01_t02_t21_one_slot_and_a_line ... FAILED;t06_t07_t09_t10_one_writer_per_workspace ... FAILED;t03_t05_t18_the_queue_outlives_the_control_plane ... FAILED;result: FAILED;
+paused [--test queue a_paused]: TOTAL passed=0 failed=1 a_paused_queue_takes_in_and_lets_nothing_go ... FAILED;result: FAILED;
+cancel_keeps_cmd [--test queue t04]: TOTAL passed=0 failed=1 t04_cancelled_in_the_queue_never_starts ... FAILED;result: FAILED;
+nested [--test queue t08]: TOTAL passed=0 failed=1 t08_a_directory_inside_a_taken_one_is_taken ... FAILED;result: FAILED;
+release_early [--test queue t1]: TOTAL passed=6 failed=4 t06_t07_t09_t10_one_writer_per_workspace ... FAILED;t14_an_unproven_stop_keeps_the_workspace ... FAILED;t16_an_older_owner_releases_nothing ... FAILED;t12_t13_t15_no_proof_no_workspace ... FAILED;result: FAILED;
+requeue_sent [--test commands]: TOTAL passed=32 failed=0 
+writer [--test queue t]: TOTAL passed=11 failed=5 a_directory_replaced_by_a_link_is_judged_by_where_it_leads ... FA;t06_t07_t09_t10_one_writer_per_workspace ... FAILED;t08_a_directory_inside_a_taken_one_is_taken ... FAILED;t14_an_unproven_stop_keeps_the_workspace ... FAILED;t12_t13_t15_no_proof_no_workspace ... FAILED;result: FAILED;
+priority [--test queue the_order]: TOTAL passed=0 failed=1 the_order_and_an_owner_without_access ... FAILED;result: FAILED;
+cancel_late [--test queue t17_cancel_and]: TOTAL passed=0 failed=1 t17_cancel_and_letting_go_exclude_each_other ... FAILED;result: FAILED;
+link_name [--test queue a_dir]: TOTAL passed=1 failed=1 a_directory_replaced_by_a_link_is_judged_by_where_it_leads ... FA;result: FAILED;
+inode [--lib workspace]: TOTAL passed=0 failed=1 workspace::tests::the_same_files_are_one_place_whatever_they_are_;result: FAILED;
+release_other [--test queue t16]: TOTAL passed=1 failed=0 
+requeue_sent2 [--test commands]: TOTAL passed=32 failed=0 
+unproven [--test queue t1]: TOTAL passed=8 failed=2 t12_t13_t15_no_proof_no_workspace ... FAILED;t14_an_unproven_stop_keeps_the_workspace ... FAILED;result: FAILED;
+revoked [--test queue the_order]: TOTAL passed=0 failed=1 the_order_and_an_owner_without_access ... FAILED;result: FAILED;
+admit_gone [--test queue t17]: TOTAL passed=2 failed=0 
+put_back [--test queue t18_let]: TOTAL passed=0 failed=1 t18_let_go_and_never_sent ... FAILED;result: FAILED;
+# ulang, sesudah uji diperkuat / dua lapis dirusak bersama
+requeue_both [--test registry e040]: TOTAL passed=3 failed=1 e0403_what_was_sent_is_not_queued_again ... FAILED;result: FAILED;
+room [--test registry e040]: TOTAL passed=3 failed=1 e0404_an_admission_decided_on_an_old_picture_is_decided_again ...;result: FAILED;
+admit_both [--test queue t17]: TOTAL passed= failed= 
+release_other [--test queue t06]: TOTAL passed=0 failed=1 t06_t07_t09_t10_one_writer_per_workspace ... FAILED;result: FAILED;
+admit_look [--test queue t17]: TOTAL passed= failed= 
+room [--test registry e040]: TOTAL passed=3 failed=1 e0404_an_admission_decided_on_an_old_picture_is_decided_again ...;result: FAILED;
+admit_both [--test queue t17]: TOTAL passed=0 failed=2 t17_cancel_and_letting_go_exclude_each_other ... FAILED;t17_cancel_at_the_moment_of_its_turn ... FAILED;result: FAILED;

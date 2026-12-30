@@ -1,0 +1,8 @@
+fmt=0
+   Compiling agent-hq-backend v0.1.0 (/work)
+    Finished `dev` profile [unoptimized] target(s) in 1m 15s
+build=0
+warning: `agent-hq-backend` (lib test) generated 7 warnings (3 duplicates) (run `cargo clippy --fix --lib -p agent-hq-backend --tests -- ` to apply 1 suggestion)
+warning: `agent-hq-backend` (lib) generated 7 warnings (4 duplicates) (run `cargo clippy --fix --lib -p agent-hq-backend -- ` to apply 3 suggestions)
+warning: `agent-hq-backend` (test "foundation") generated 7 warnings (run `cargo clippy --fix --test "foundation" -p agent-hq-backend -- ` to apply 7 suggestions)
+warning: `agent-hq-backend` (test "streaming") generated 10 warnings (run `cargo clippy --fix --test "streaming" -p agent-hq-backend -- ` to apply 9 suggestions)

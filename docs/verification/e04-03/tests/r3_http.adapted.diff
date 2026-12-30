@@ -1,0 +1,25 @@
+--- /tmp/claude-0/-usr-local-share-ai-projects-agent-living-hq/c9074121-8037-591c-bf59-3b2b7c7e2c8b/scratchpad/r3_http.orig.rs	2026-12-24 14:51:46.245459929 +0000
++++ /tmp/claude-0/-usr-local-share-ai-projects-agent-living-hq/c9074121-8037-591c-bf59-3b2b7c7e2c8b/scratchpad/x/r3_http.rs	2026-12-24 14:51:46.309460871 +0000
+@@ -1167,7 +1167,11 @@
+     }
+     tokio::time::sleep(Duration::from_secs(33)).await;
+     let j = journal(&h).await;
+-    let open = j.list_open_attempts().await.unwrap();
++    // E04.03: what waits is not among the open attempts any more; the question is about all of them.
++    let mut open = Vec::new();
++    for s in j.list_agent_sessions("owner").await.unwrap() {
++        open.extend(j.list_attempts(&s.sid).await.unwrap());
++    }
+     let ids: Vec<String> = open.iter().map(|a| a.sid.clone()).collect();
+     let phases: Vec<String> = open.iter().map(|a| a.phase.clone()).collect();
+     let gets = async { futures_util::future::join_all(ids.iter().map(|sid| view(&h, &cookie, sid))).await };
+@@ -1183,7 +1187,8 @@
+     }
+     println!("R3 J3 queued={} before={phases:?} first_view={:?} end={end:?} spawns={}", ids.len(), views.iter().map(|v| v["attempts"][0]["phase"].clone()).collect::<Vec<_>>(), h.spawn_count());
+     let failed = end.iter().filter(|p| *p == "FAILED").count() as u64;
+-    assert_eq!(h.spawn_count() + failed, ids.len() as u64, "an attempt was called never-ran although it was spawned");
++    let waiting = end.iter().filter(|p| *p == "QUEUED").count() as u64;
++    assert_eq!(h.spawn_count() + failed + waiting, ids.len() as u64, "an attempt was called never-ran although it was spawned");
+ }
+ 
+ /// A reader polls while follow-ups are opened: does one answer ever say "completed" about a session

@@ -376,8 +376,8 @@ when nothing was heard for one interval. `unresponsive` (connected, no answer in
 environment of all its processes, which begins with the ledger and the instance. A pid alone is never
 believed. An instance cannot speak about an attempt bound to another one.
 
-**One native execution at a time.** A second one is refused with 409 `RUNTIME_BUSY` before anything is
-recorded. Two accounts count. The Executor's: any living process of a native execution on this ledger, also
+**One native execution at a time.** A second one waits in the queue (Scheduler, below); nothing of it is
+started. Two accounts count. The Executor's: any living process of a native execution on this ledger, also
 one left by an earlier Executor. The registry's: an open attempt keeps its slot until it ended with proof,
 or until an Executor that has it on its ledger twice found nothing left of it (`slot_free`; that frees the
 slot, not the session). If the ledger is lost, nobody can say that any more and the slot stays taken
@@ -417,20 +417,17 @@ affinity), `effective` (the smaller one), `used`, `available`. What cannot be re
 stops the Executor's start.
 
 **Reservation.** It stands on the execution attempt (`res_*`: amounts, policy revision, Executor instance) and is
-held for as long as the attempt is open; there is no second list. It is written in the transaction that creates
-the attempt, before anything is sent. `resource_guard` makes admissions one at a time: whoever decided on an old
-picture is asked again. When nothing is known about the host yet (no Executor since the Control Plane
-started), the instruction is kept as not sent, without a reservation, and is not sent before it has one. A replay reserves nothing. A proven end, or a start that provably never happened,
+held for as long as the attempt is open; there is no second list. It is written in the transaction that lets the
+attempt go (`admit_queued`), before anything is sent. `resource_guard` makes admissions one at a time: whoever
+decided on an old picture is asked again. What waits in the queue has none. A replay reserves nothing. A proven end, or a start that provably never happened,
 gives it back. `UNKNOWN` and `CANCEL_UNVERIFIED` keep it, except when an Executor that has the attempt on its
 ledger found nothing left on the host (`released_without_end`: the capacity is free, the session is not).
 
-| `reason` | Error code (409) |
-|---|---|
-| `EXECUTION_SLOT_EXHAUSTED`, `UNRESOLVED_EXECUTION` | `RUNTIME_BUSY` |
-| `CPU_` / `MEMORY_` / `PID_CAPACITY_INSUFFICIENT`, `DISK_PRESSURE`, `MEMORY_PRESSURE`, `CONTAINMENT_UNVERIFIED`, `LIMITS_NOT_ENFORCEABLE`, `CAPACITY_UNKNOWN` | `CAPACITY_INSUFFICIENT` |
+Reasons: `EXECUTION_SLOT_EXHAUSTED`, `UNRESOLVED_EXECUTION`, `CPU_` / `MEMORY_` / `PID_CAPACITY_INSUFFICIENT`,
+`DISK_PRESSURE`, `MEMORY_PRESSURE`, `CONTAINMENT_UNVERIFIED`, `LIMITS_NOT_ENFORCEABLE`, `CAPACITY_UNKNOWN`.
 
-`admission.reasons` lists all of them with `needed` and `available`. A refusal leaves no session, attempt, command
-or process, and the same request id may be used again. It is not queued (E04.03). Three more codes come from the
+`admission.reasons` lists all of them with `needed` and `available`. An instruction that finds no
+room is queued, not refused. Three more codes come from the
 Executor and prove that nothing ran: `CAPACITY_INSUFFICIENT`, `POLICY_CHANGED`, `LIMIT_NOT_APPLIED`.
 
 **Limits.** With a delegated cgroup (an administrator's decision:
@@ -469,6 +466,59 @@ repeated because of pressure; pressure only keeps new executions out.
 | `AHQ_RESOURCE_ENFORCEMENT` | `auto` or `required` |
 | `AHQ_RESOURCE_SAMPLE_MS` | 5000 (1000 to 60000) |
 
+## Scheduler and queue (E04.03, schema v11)
+
+A valid instruction is always taken in; when it runs is decided by the scheduler (`queue_api.rs`). What is wrong
+with the instruction itself is refused as before. Stops, queue cancellations and permission answers never wait.
+
+**One way in, one way out.** The transaction that creates the attempt (phase `QUEUED`) and its command
+(`ACCEPTED`, not sent) also creates its `work_queue` row. `admit_queued` is the only way to a runtime: in one
+transaction the attempt becomes `REQUESTED` and gets its share of the host and its workspace. Never one of them
+without the other. `cancel_queued` is the only other way out. Both write the same rows, so exactly one happens.
+A command of a queued attempt cannot be sent, whoever tries (`command_begin`).
+
+**Order.** Higher `priority` first (everything has 0 now), then first come, first served. One pass looks at everything:
+
+| What keeps an entry back | Others behind it |
+|---|---|
+| no slot, no budget, pressure, unresolved execution, no Executor, maintenance | nobody goes; the first in line is the first to go. All shares are equal, so nobody further back would fit either |
+| its workspace is taken (`WORKSPACE_BUSY`, `WORKSPACE_UNRESOLVED`) | go, unless they need the same or an overlapping workspace: `WORKSPACE_QUEUED` |
+| workspace gone or not the owner's any more (`WORKSPACE_UNAVAILABLE`), owner revoked (`OWNER_REVOKED`) | go |
+| quota of a provider: `provider_hold`, always empty | E04.10 |
+
+A pass runs when a request comes, something ends, the Executor returns, and every 2 s while something waits.
+
+**Never twice.** An attempt that was let go and certainly not sent (command still `ACCEPTED`) goes back to its old
+place and gives everything back. Anything that may have been sent is only looked up, never sent again. After a
+restart of the Control Plane the queue is as it was; what was let go before the crash is settled the same way.
+
+| API | |
+|---|---|
+| `POST /sessions`, `POST /sessions/{id}/messages` | 201: let go. **202**: queued (before: 409 `RUNTIME_BUSY` / `CAPACITY_INSUFFICIENT`). 200: replay |
+| `queue` in a session | `state`, `position` (among everything that waits; whose the rest is, is not told), `reason`, `reasons`, `enqueued_ms`, `need` |
+| `POST /sessions/{id}/cancel` | also takes an instruction out of the queue; nothing was started then |
+| 409 `ATTEMPT_QUEUED` | a second message while the first one waits |
+| `GET /resources` | `queue.waiting`, `queue.paused` |
+
+## Workspace reservation (E04.04, schema v11)
+
+At most one execution writes to a workspace. Every runtime with a shell or edit tools is a writer, and that is
+all of them; there is no parallel reading.
+
+**Identity.** Decided by the server when it is somebody's turn, not when the work was queued: the canonical path plus
+`device:inode` of the directory and of everything above it (`workspace.rs`). The same directory under another id, name, link
+or mount is the same place; a directory inside another one overlaps with it. The browser only ever sends the id of a
+registered workspace. The Executor refuses a working directory that is not what the Control Plane resolved.
+
+**Reservation.** One `workspace_writer` row per attempt: workspace, session, attempt, Executor instance, time, and
+`generation`, which only grows. Released in the transaction that ends *its own* attempt with proof, or that puts
+it back unsent. `UNKNOWN`, `CANCEL_UNVERIFIED`, a dead Executor and the passing of time release nothing; there is no
+lease that runs out. A report about an earlier attempt cannot touch a later one's row. Attempts from before v11 that
+are still open get their row at the start.
+
+Not covered: a sub-directory mounted a second time elsewhere, links *inside* a workspace into another one, and a runtime that
+writes elsewhere on purpose. It has the user of the Executor; only a user of its own would stop it.
+
 ## Environment (CP)
 
 | Variable | Meaning |
@@ -483,6 +533,7 @@ repeated because of pressure; pressure only keeps new executions out.
 | `AHQ_WORKSPACE_ROOT` | Canonicalized at startup; workspace endpoints 503 until set/valid |
 | `AHQ_EXECUTOR_QUERY_TIMEOUT_MS` / `AHQ_EXECUTOR_COMMAND_TIMEOUT_MS` | Deadline of a question / a command to the Executor (15000 / 60000; 500 to 300000) |
 | `AHQ_EXECUTOR_HEARTBEAT_MS` / `AHQ_EXECUTOR_HEARTBEAT_TIMEOUT_MS` | Interval / deadline of the heartbeat (10000 / 3000; 500 to 60000 / 200 to 30000) |
+| `AHQ_QUEUE_PAUSED` | `1`: maintenance; instructions are taken in, none is let go |
 | `AHQ_COOKIE_SECURE` | `1` adds the `Secure` cookie attribute |
 
 ## Local development (no Docker)

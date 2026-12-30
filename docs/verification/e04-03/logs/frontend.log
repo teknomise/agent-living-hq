@@ -1,0 +1,123 @@
+ok 1 - mergeEvents dedupes by event_id and orders by stream_seq
+ok 2 - mergeEvents is idempotent for replayed batches
+ok 3 - error mapping helpers classify auth failures
+ok 4 - unresolved statuses cover pending/processing/failed/unknown
+ok 5 - getUnresolvedRequests filters to unresolved
+ok 6 - session scoping filters by sessionId
+ok 7 - getPrimaryAttention returns highest-priority type with total count
+ok 8 - getPrimaryAttention empty session
+ok 9 - getPrimaryAttention respects custom status set (office semantics)
+ok 10 - work review helpers split pending vs history
+ok 11 - proxy forwards the browser Host unchanged so Origin == Host reaches the Control Plane
+ok 12 - a foreign Origin stays foreign through the proxy (CSRF protection not weakened)
+ok 13 - vite.config.ts keeps the safe proxy settings
+ok 14 - resolveDockTier maps breakpoints
+ok 15 - formatRoomLabel title-cases words, preserves &
+ok 16 - parser turns the real runtime event stream into text + tool activity, nothing invented
+ok 17 - parser keeps non-JSON output verbatim and waits for an unfinished last line while streaming
+ok 18 - stream reducer: snapshot baseline, strictly-after events, duplicates ignored, gaps reported
+ok 19 - reload mid-run: a second connection starts from the snapshot, never duplicating text
+ok 20 - session mapping: LIVE only on Executor-proven running; unknown is read-only; model UNVERIFIED
+ok 21 - live attempt text comes from the stream of THAT attempt only
+ok 22 - Communication: LIVE badge, Stop and composer reflect evidence; identity chain is shown
+ok 23 - Communication: no session => the new-session form, never a fabricated session
+ok 24 - browser->server contract: only workspace id, prompt and request id leave the browser
+ok 25 - parser reads official server API events: text deltas merge, tool name from input.started, no unknowns
+ok 26 - live stream keeps official API events as JSON lines after the snapshot head, in order, without duplicates
+ok 27 - permission card appears only for a real runtime request and offers once/reject only
+ok 28 - permission reply contract: only the decision leaves the browser
+ok 29 - work context + evidence come from the server; completion is never acceptance
+ok 30 - a lost Executor is never shown as an end of the work
+ok 31 - a stop under way, an unproven stop and a proven one read differently
+ok 32 - containment is shown as the server states it, never better
+ok 33 - a crash names its cause; a server without lifecycle still works
+ok 34 - a lifecycle frame changes the known Executor state and not the transcript
+ok 35 - two concurrent sends in one session retain stable unique identities; no message dropped
+ok 36 - duplicate message identity in same session is ignored; identical ids across sessions are independent
+ok 37 - independent sends across multiple sessions never modify other sessions
+ok 38 - out-of-order delivery updates target only the correct message + session; duplicates are no-ops
+ok 39 - cannot regress delivery status on sending-only transition
+ok 40 - stale events append transcript but cannot regress lastActivity or summary
+ok 41 - delayed agent messages are uniquely retained; session activity only updates for matching session
+ok 42 - agent message timestamps are emitted; user message timestamps preserved
+ok 43 - permission-related updates interleaved with conversation activity stay session-scoped + monotonic
+ok 44 - unknown message id returns prev; unknown session id returns prev
+ok 45 - the pill names what the work waits for, as the server said it
+ok 46 - queued, working and waiting for a human are three different things
+ok 47 - the other states keep their own names
+ok 48 - from the list alone, without attempts, waiting work is not taken for running work
+ok 49 - work cancelled in the queue is not said to have been stopped
+ok 50 - a position that is not known is not invented, and the workspace row names its token
+ok 51 - an instruction that waits is not shown as delivered
+ok 52 - a command whose answer was lost keeps its id until there is a definite answer
+ok 53 - an answer that is not about the command does not end it
+ok 54 - two simultaneous clicks are one command
+ok 55 - a stop can be repeated after any answer, and keeps its id after a lost one
+ok 56 - an uncertain command is never described as failed or done
+ok 57 - stop and permission reply name the command and the attempt they are for
+ok 58 - runtime permission requests: pending/failed → processing → approved/rejected; terminal replays no-op
+ok 59 - runtime permission requests reject mismatched type + invalid status + unknown id
+ok 60 - runtime permission invalid starting statuses cannot be processed or resolved
+ok 61 - user input requests: unresolved → resolved once; closed statuses cannot reprocess
+ok 62 - formal work reviews: pending → approved/rejected/changes_requested once; no runtime permission leakage
+ok 63 - formal work review invalid state + type checks
+ok 64 - blocked execution requests: pending/failed → resolved retry/dismiss once; type + terminal checks
+ok 65 - attention counters + session status synchronized for every resolution type
+ok 66 - formal work reviews remain distinct from runtime permission requests in rendering data + transformations
+ok 67 - usage and reservation are separate rows with their own numbers
+ok 68 - what was not measured is called unknown and never zero
+ok 69 - the capacity line shows the effective limit, and why nothing can start
+ok 70 - a refusal says why, and the next try is a new command
+ok 71 - the session carries the rows; a server without them still works
+ok 72 - an end by the memory limit is named, with the limit
+ok 73 - accountFromPrincipal uses only the authenticated principal
+ok 74 - createEmptyDataset has no sessions, requests, work items, evidence or tasks
+ok 75 - countConnectedSessions ignores historical and disconnected sessions
+ok 76 - backendStatusFrom distinguishes ok / degraded / unreachable
+ok 77 - HUD shows NO LIVE badge when there is no actual session (backend ok)
+ok 78 - HUD backend indicator never claims LIVE or an agent, in every backend state
+ok 79 - HUD shows LIVE only when a session is actually connected
+ok 80 - Attention Center popover is not rendered by default and opens by interaction state
+ok 81 - App starts with the Attention Center closed and no seeded selection (source guard)
+ok 82 - Office with no sessions renders the standby artwork and no seeded identity
+ok 83 - Office characters are data-driven: a real waiting session produces its own label
+ok 84 - HUD with the authenticated account renders no seeded identity
+ok 85 - Organization view shows the authenticated user and no invented departments
+ok 86 - no source file outside the demo fixture contains seeded identity text
+ok 87 - standby artwork is a separate derived asset; the approved original is untouched
+ok 88 - standby artwork carries no baked-in selection frame around Waiting Area
+ok 89 - standby artwork has no human figures in the Development Room desk row
+ok 90 - Office renders exactly one dynamic selection frame, on the room that is selected
+ok 91 - cloneDataset produces a deep copy
+ok 92 - buildInitialPanels picks active sessions up to maxCount and falls back to first sessions
+ok 93 - getVisiblePanelLimit maps layouts
+ok 94 - markRequestProcessing sets processing and clears error
+ok 95 - applyPermissionDecision approved resolves request, keeps other sessions, marks session live when nothing pending
+ok 96 - applyPermissionDecision rejected uses rejection wording
+ok 97 - applyPermissionDecision unknown request returns prev
+ok 98 - session remains needs-you when another pending request exists
+ok 99 - applyUserInputReply resolves request and updates session status/summary
+ok 100 - applyUserInputReply returns prev when already resolved
+ok 101 - applyResolveBlockedRequest retry resolves, marks session, appends records
+ok 102 - applyResolveBlockedRequest dismiss clears working label
+ok 103 - applyResolveBlockedRequest rejects unknown or already-resolved requests
+ok 104 - canApproveWorkItem enforces safeguards
+ok 105 - applyWorkReviewDecision rejects when not pending
+ok 106 - applyWorkReviewDecision blocks approval when safeguards fail
+ok 107 - applyWorkReviewDecision approved happy path
+ok 108 - applyWorkReviewDecision changes_requested always allowed on pending, session follows pending requests
+ok 109 - addUserMessage appends sending user message without touching permission requests
+ok 110 - markMessageDelivered flips only matching message
+ok 111 - addAgentReply appends agent message quoting user text
+ok 112 - findRoomForTask maps room labels to ids with waiting fallback
+ok 113 - findRoomForTask maps every canonical room id, label, and shortLabel
+ok 114 - getCurrentViewSummary covers workspace modes
+ok 115 - buildSessionTranscript names file and serializes session
+ok 116 - request transformations reject mismatched request kinds
+ok 117 - applyUserInputReply rejects closed statuses instead of reopening them
+ok 118 - applyWorkReviewDecision rewrites only matching pending work_ready_for_review requests
+ok 119 - concurrent same-session requests keep session needs-you until all are resolved
+ok 120 - timeline ids include request identity for concurrent work in one session
+# tests 120
+# pass 120
+# fail 0

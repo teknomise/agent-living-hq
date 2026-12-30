@@ -1,0 +1,7 @@
+test a_directory_replaced_by_a_link_is_judged_by_where_it_leads ... ok
+test t08_a_directory_inside_a_taken_one_is_taken ... ok
+test t06_t07_t09_t10_one_writer_per_workspace ... ok
+test t11_both_reservations_or_none ... ok
+test t16_an_older_owner_releases_nothing ... ok
+test t14_an_unproven_stop_keeps_the_workspace ... ok
+test t12_t13_t15_no_proof_no_workspace ... ok

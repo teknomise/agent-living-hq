@@ -1,0 +1,15 @@
+PASS  1  A runs - {"status":201,"spawns":1}
+PASS  2  B is taken in while A runs - {"attempt_id":"ses-091e4f726966ec19ee9b-a1","checked_ms":1798126497419,"command_id":"hq-ses-091e4f726966ec19ee9b-a1","decided_ms":null,"enqueued_ms":1798126497365,"entry_id":"q-ses-091e4f726966ec19ee9b-a1","need":{"cpu_milli":750,"memory_bytes":1207959552,"pids":192},"position":1,"priority":0,"reason":"EXECUTION_SLOT_EXHAUSTED","reasons":[{"available":0,"code":"EXECUTION_SLOT_EXHAUSTED","needed":1,"resource":"slot"}],"state":"WAITING"}
+PASS  3  C, in the workspace of A, too - {"attempt_id":"ses-a1d1b0d4fac6e4194e29-a1","checked_ms":1798126500054,"command_id":"hq-ses-a1d1b0d4fac6e4194e29-a1","decided_ms":null,"enqueued_ms":1798126499996,"entry_id":"q-ses-a1d1b0d4fac6e4194e29-a1","need":{"cpu_milli":750,"memory_bytes":1207959552,"pids":192},"position":2,"priority":0,"reason":"WORKSPACE_BUSY","reasons":[{"available":null,"code":"WORKSPACE_BUSY","needed":null,"resource":"workspace"},{"available":0,"code":"EXECUTION_SLOT_EXHAUSTED","needed":1,"resource":"slot"}],"state":"WAITING"}
+PASS  4  both wait, nothing was started for them
+PASS  4b the page says so - Mengantre di posisi 2. Workspace ini sedang ditulis oleh sesi lain. Runtime sedang dipakai sesi lain. Berjalan sendiri saat gilirannya.
+PASS  5+6 after a reload the queue is still there - [["queued",2],["queued",1],["running",null]]
+PASS  6b B on the page - Mengantre di posisi 1. Runtime sedang dipakai sesi lain. Berjalan sendiri saat gilirannya.
+PASS  7  B is cancelled in the queue - ["CANCELLED","not_started",1]
+PASS  8  A ends, proven - ["verified",{"acquired_ms":1798126480295,"attempt_id":"ses-c14d77ff4058bd22e70a-a1","executor_instance_id":"exi-7aeaee32382c03087832046f808e48b0","generation":1,"release_reason":"COMPLETED","released_ms":1798126544869,"state":"released"}]
+PASS  9  C went by itself - ["DISPATCHED",{"acquired_ms":1798126544923,"attempt_id":"ses-a1d1b0d4fac6e4194e29-a1","executor_instance_id":"exi-7aeaee32382c03087832046f808e48b0","generation":2,"release_reason":"COMPLETED","released_ms":1798126558262,"state":"released"}]
+PASS  10 identity, result, one start each - {"files":"C_OK","commands":{"a":[["session.create","COMPLETED",1],["session.permission","COMPLETED",1]],"b":[["session.create","REJECTED",0]],"c":[["session.create","COMPLETED",1],["session.permission","COMPLETED",1]]}}
+PASS  10b nothing is held any more - {"slots":{"held":0,"limit":1,"unresolved":0},"queue":{"paused":false,"waiting":0}}
+PASS  never two native runtimes - most at once: 1
+PASS  no page errors
+NOT-OK 0
