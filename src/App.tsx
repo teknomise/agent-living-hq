@@ -11,10 +11,13 @@ import {
   type WorkspaceInfo,
 } from './lib/api';
 import { UI_STATE_KEY, forgetUnanswered, forgetView } from './lib/forgetAccount';
-import { RequestIds, browserStore, commandErrorText, type Unanswered } from './lib/requestIds';
+import { dropSentDraft, loadDrafts, saveDrafts, forgetSend, loadSends, rememberSend } from './lib/conversation';
+import { RequestIds, answerLost, outcomeUnknown, provenNothingRan, browserStore, commandErrorText, type Unanswered } from './lib/requestIds';
+import type { ControlState } from './lib/controls';
+import type { DockHandlers } from './components/ControlDock';
 import { answerable, toAttentionRequest } from './lib/serverAttention';
 import { UnansweredRequests } from './components/UnansweredRequests';
-import { isRunning, toAgentSession } from './lib/runtimeSessions';
+import { asStale, isRunning, toAgentSession } from './lib/runtimeSessions';
 import { detailSignature, keepNewer, mergeSession, orderedSessions } from './lib/workspaceStream';
 import { useWorkspaceStream } from './lib/useWorkspaceStream';
 import { sessionBadge } from './lib/sessionBadge';
@@ -22,6 +25,7 @@ import { useAttentionNotifications } from './lib/useAttentionNotifications';
 import { NotificationSettings } from './components/NotificationSettings';
 import { useAttemptStream } from './lib/useAttemptStream';
 import { NewSessionPanel } from './components/NewSessionPanel';
+import { QuotaReleaseDialog } from './components/QuotaReleaseDialog';
 import {
   AgentSession,
   AttentionRequest,
@@ -167,7 +171,10 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('conversation');
   const [expandedPopout, setExpandedPopout] = useState<boolean>(false);
-  const [commNavigatorOpen, setCommNavigatorOpen] = useState<boolean>(true);
+  // On a narrow screen the list would hide the conversation, so it starts closed there.
+  const [commNavigatorOpen, setCommNavigatorOpen] = useState<boolean>(() => window.innerWidth >= 768);
+  // Details of the Communication workspace, closed until asked for: the conversation gets the room.
+  const [commDetailOpen, setCommDetailOpen] = useState<boolean>(false);
 
   const [selectedRoom, setSelectedRoom] = useState<RoomId>(() => readUiState().room ?? 'waiting');
   const [activeFloor, setActiveFloor] = useState<FloorId>(() => readUiState().floor ?? 'all');
@@ -199,7 +206,10 @@ export default function App() {
   );
 
   // Per-session unsent drafts preserved across mode/layout/focus transitions without cross-session leakage
-  const [sessionDrafts, setSessionDrafts] = useState<Record<string, SessionDraftState>>({});
+  const [sessionDrafts, setSessionDrafts] = useState<Record<string, SessionDraftState>>(() =>
+    loadDrafts(window.sessionStorage),
+  );
+  useEffect(() => saveDrafts(window.sessionStorage, sessionDrafts), [sessionDrafts]);
 
   // E02: authenticated server-backed state (cookie session).
   const [authStatus, setAuthStatus] = useState<'loading' | 'authed' | 'anon' | 'error'>('loading');
@@ -215,6 +225,17 @@ export default function App() {
   const [composingNew, setComposingNew] = useState<boolean>(false);
   const [actionBusy, setActionBusy] = useState<boolean>(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The same words, kept with the session they are about, for its conversation.
+  const [sessionErrors, setSessionErrors] = useState<Record<string, string>>({});
+  const tellSession = useCallback((sessionId: string, text: string | null) => {
+    if (text) setActionError(text);
+    setSessionErrors((prev) => {
+      const next = { ...prev };
+      if (text) next[sessionId] = text;
+      else delete next[sessionId];
+      return next;
+    });
+  }, []);
 
   /** The state of a session each detail was last asked for. */
   const fetched = useRef(new Map<string, string>());
@@ -227,7 +248,12 @@ export default function App() {
         const kept = keepNewer(prev[id], detail);
         return kept === prev[id] ? prev : { ...prev, [id]: kept };
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+        // It is not there (any more) or not the caller's: nothing to wait for.
+        setActiveSessionId((open) => (open === id ? '' : open));
+        return;
+      }
       // Keep what is known and ask again: the change that asked for it may not come twice.
       fetched.current.delete(id);
       window.setTimeout(() => setDetailRetry((n) => n + 1), 3_000);
@@ -237,23 +263,108 @@ export default function App() {
   // Requests without an answer, also from before a reload (E0403-R2). The server is asked what
   // became of them; nothing is sent again without the user.
   const [unanswered, setUnanswered] = useState<Unanswered[]>([]);
+  /** An instruction, remembered by this tab until the server has answered about it. */
+  const sendInstruction = async (parts: unknown[], after?: string) => {
+    const [, sessionId, prompt] = parts as [string, string, string];
+    let sent = '';
+    // This tab sent these words and has no answer: the same request, even when the shared list was
+    // cleared by another tab and this page was reloaded.
+    const prior = loadSends(window.sessionStorage).find((s) => s.sessionId === sessionId && s.prompt === prompt);
+    if (prior) requestIds.adopt(parts, prior.id, prior.after);
+    try {
+      const updated = await requestIds.run(
+        parts,
+        (id, kept) => {
+          sent = id;
+          rememberSend(window.sessionStorage, { id, sessionId, prompt, after: kept ?? undefined });
+          return api.sendMessage(sessionId, prompt, id, kept);
+        },
+        false,
+        after,
+      );
+      forgetSend(window.sessionStorage, sent);
+      return updated;
+    } catch (err) {
+      // A code that says nothing ran settles it too, whatever its status: the words stay a draft.
+      if (!answerLost(err) || provenNothingRan(err)) forgetSend(window.sessionStorage, sent);
+      throw err;
+    }
+  };
+
+  /** The request for a new session that the form has no answer for, and where the user was. */
+  const pendingCreate = useRef<{ id: string; form: number; moves: number } | null>(null);
+  /** Counts what the user opened: another view, another form, another session. */
+  const moves = useRef(0);
+  const formNo = useRef(0);
+  const settleCreate = useCallback((sessionId: string, requestId: string) => {
+    // Only the answer to the request the form is waiting for.
+    const asked = pendingCreate.current;
+    if (!asked || asked.id !== requestId) return;
+    pendingCreate.current = null;
+    setActionError(null);
+    // The form that was sent is closed, never a later one with other words in it.
+    if (asked.form === formNo.current) setComposingNew(false);
+    // And the user is taken there only if they have not gone anywhere meanwhile.
+    if (asked.moves === moves.current) {
+      setActiveSessionId(sessionId);
+      setWorkspaceTab('communication');
+    }
+  }, []);
+
   const findUnanswered = useCallback(async () => {
     for (const r of requestIds.unanswered()) {
       if (r.parts[0] === 'stop') continue; // stopping again is safe
       try {
         const known = await api.findRequest(r.id);
-        if (known.found) requestIds.forget(r.id);
+        if (known.found) {
+          // In one step with forgetting the id: no moment in which the form could make it again.
+          if (known.session_id) settleCreate(known.session_id, r.id);
+          requestIds.forget(r.id);
+          if (r.parts[0] === 'message') {
+            const [, sessionId, prompt] = r.parts as [string, string, string];
+            setSessionDrafts((prev) => dropSentDraft(prev, sessionId, prompt));
+            // It arrived after all, so what was said about it no longer holds.
+            tellSession(sessionId, null);
+            setActionError(null);
+          }
+        }
+      } catch {
+        /* cannot ask: it stays */
+      }
+    }
+    // This tab's own instructions, also when another tab has already cleared the shared list: a
+    // draft that the server has must not stay in the box to be sent a second time.
+    for (const sent of loadSends(window.sessionStorage)) {
+      try {
+        if (!(await api.findRequest(sent.id)).found) continue;
+        forgetSend(window.sessionStorage, sent.id);
+        requestIds.forget(sent.id);
+        setSessionDrafts((prev) => dropSentDraft(prev, sent.sessionId, sent.prompt));
+        tellSession(sent.sessionId, null);
+        setActionError(null);
+      } catch {
+        /* cannot ask: it stays */
+      }
+    }
+    // The same for the form of a new session: it was made, so it is opened instead of made again.
+    if (pendingCreate.current) {
+      try {
+        const asked = pendingCreate.current.id;
+        const made = await api.findRequest(asked);
+        if (made.found && made.session_id) settleCreate(made.session_id, asked);
       } catch {
         /* cannot ask: it stays */
       }
     }
     setUnanswered(requestIds.unanswered().filter((r) => r.parts[0] !== 'stop'));
-  }, []);
+  }, [tellSession, settleCreate]);
   const principal = me?.principal;
+  // Only for another account: taking the list up again would drop what only this page still knows.
   useEffect(() => {
-    if (authStatus !== 'authed' || !principal) return;
-    requestIds.use(browserStore(principal));
-    void findUnanswered();
+    if (authStatus === 'authed' && principal) requestIds.use(browserStore(principal));
+  }, [authStatus, principal]);
+  useEffect(() => {
+    if (authStatus === 'authed' && principal) void findUnanswered();
   }, [authStatus, principal, backendStatus, findUnanswered]);
 
   // One state for every mode (E05.02): sessions, what asks for a human and the counts, pushed by
@@ -279,6 +390,21 @@ export default function App() {
   const liveStream = useAttemptStream(streamExecutorId, () => {
     void refreshDetail(activeSessionId);
   });
+
+  // What was said about a lost answer goes once the session shows what happened.
+  useEffect(() => {
+    for (const [sid, text] of Object.entries(sessionErrors)) {
+      const shown = sessionDetails[sid];
+      if (!shown || !text.startsWith('Jawaban server tidak diterima')) continue;
+      const settled = text.includes('keputusan')
+        ? !shown.pending_permissions?.length
+        : !isRunning(shown) && shown.status !== 'queued';
+      if (settled) {
+        tellSession(sid, null);
+        setActionError(null);
+      }
+    }
+  }, [sessionDetails, sessionErrors, tellSession]);
 
   const signedInAs = useRef<string | null>(null);
   const refreshSession = async () => {
@@ -356,6 +482,15 @@ export default function App() {
     if (!activeSessionId && summaries.length > 0) setActiveSessionId(summaries[0].id);
   }, [authStatus, activeSessionId, summaries]);
 
+  const place = useRef<{ view: string; session: string; composing: boolean } | null>(null);
+  useEffect(() => {
+    const view = `${topSection}|${workspaceTab}|${composingNew}`;
+    const before = place.current;
+    // The first session being picked for an empty screen is not the user going somewhere.
+    if (before && (before.view !== view || (before.session !== '' && before.session !== activeSessionId))) moves.current += 1;
+    place.current = { view, session: activeSessionId, composing: composingNew };
+  }, [topSection, workspaceTab, composingNew, activeSessionId]);
+
   // Transcripts are fetched only for the sessions on screen, and again only when their summary
   // shows that something changed.
   const onScreen = [
@@ -417,55 +552,105 @@ export default function App() {
     setActionError(null);
     try {
       const workspaceId = me.workspace_id;
-      const created = await requestIds.run(['create', workspaceId, prompt, task ?? null], (id) =>
-        api.createSession(workspaceId, prompt, id, task),
-      );
-      setSessionDetails((prev) => ({ ...prev, [created.id]: created }));
-      setActiveSessionId(created.id);
-      setComposingNew(false);
-      setWorkspaceTab('communication');
+      let asked = '';
+      const created = await requestIds.run(['create', workspaceId, prompt, task ?? null], (id) => {
+        asked = id;
+        pendingCreate.current = { id, form: formNo.current, moves: moves.current };
+        return api.createSession(workspaceId, prompt, id, task);
+      });
+      setSessionDetails((prev) => ({ ...prev, [created.id]: keepNewer(prev[created.id], created) }));
+      settleCreate(created.id, asked);
     } catch (err) {
+      if (!answerLost(err)) pendingCreate.current = null;
       setActionError(commandErrorText(err, 'Gagal memulai sesi.'));
-      void findUnanswered();
+      // The button stays busy until it is known whether the session exists.
+      await findUnanswered();
     } finally {
       setActionBusy(false);
     }
   };
 
-  const handleStopSession = async (sessionId: string) => {
-    setActionBusy(true);
+  /** E05.07: one command at a time per session; a second click while it is under way does nothing. */
+  const underWay = useRef(new Set<string>());
+  const [dockBusy, setDockBusy] = useState<Record<string, string>>({});
+  const runFor = async (sessionId: string, what: string, task: () => Promise<void>) => {
+    if (underWay.current.has(sessionId)) return;
+    underWay.current.add(sessionId);
+    setDockBusy((prev) => ({ ...prev, [sessionId]: what }));
     setActionError(null);
+    tellSession(sessionId, null);
     try {
-      // A stop is for the instruction the user sees; a later one is a stop of its own.
-      const attemptId = sessionDetails[sessionId]?.attempts?.at(-1)?.attempt_id;
-      const updated = await requestIds.run(
-        ['stop', sessionId, attemptId ?? null],
-        (id) => api.cancelSession(sessionId, id, attemptId),
-        true,
-      );
-      setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
-    } catch (err) {
-      setActionError(commandErrorText(err, 'Gagal menghentikan sesi.'));
-      void refreshDetail(sessionId);
+      await task();
     } finally {
-      setActionBusy(false);
+      underWay.current.delete(sessionId);
+      setDockBusy(({ [sessionId]: _done, ...rest }) => rest);
     }
   };
 
-  const handleReplyPermission = async (sessionId: string, requestId: string, decision: 'once' | 'reject') => {
-    setActionBusy(true);
-    setActionError(null);
-    try {
-      const request = sessionDetails[sessionId]?.pending_permissions?.find((p) => p.id === requestId);
-      const updated = await api.replyPermission(sessionId, requestId, decision, request?.attempt_id);
-      setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
-    } catch (err) {
-      setActionError(commandErrorText(err, 'Gagal mengirim keputusan izin.'));
-      void refreshDetail(sessionId);
-    } finally {
-      setActionBusy(false);
-    }
-  };
+  // `attemptId` is the attempt on the screen: the server refuses the command for any other one.
+  const handleStopSession = (sessionId: string, attemptId: string | null, queued: boolean, again = false) =>
+    void runFor(sessionId, 'stop', async () => {
+      try {
+        // Repeating a stop that was not proven is a new command (E04.06): a kept id would only
+        // bring back the old result and ask nothing of the Executor.
+        const updated = again
+          ? await api.cancelSession(sessionId, crypto.randomUUID(), attemptId)
+          : await requestIds.run(
+              ['stop', sessionId, attemptId],
+              (id) => api.cancelSession(sessionId, id, attemptId),
+              true,
+            );
+        setSessionDetails((prev) => ({ ...prev, [sessionId]: keepNewer(prev[sessionId], updated) }));
+      } catch (err) {
+        tellSession(
+          sessionId,
+          outcomeUnknown(err)
+            ? queued
+              ? 'Jawaban server tidak diterima. Belum diketahui apakah antrean sudah dibatalkan; lihat status terbaru sebelum mengulang.'
+              : 'Jawaban server tidak diterima. Belum diketahui apakah penghentian sudah diterima; lihat status terbaru sebelum mengulang.'
+            : commandErrorText(err, 'Gagal menghentikan sesi.'),
+        );
+        void refreshDetail(sessionId);
+      }
+    });
+
+  const handleReplyPermission = (sessionId: string, requestId: string, decision: 'once' | 'reject') =>
+    void runFor(sessionId, `reply:${requestId}`, async () => {
+      try {
+        const request = sessionDetails[sessionId]?.pending_permissions?.find((p) => p.id === requestId);
+        const updated = await api.replyPermission(sessionId, requestId, decision, request?.attempt_id);
+        setSessionDetails((prev) => ({ ...prev, [sessionId]: keepNewer(prev[sessionId], updated) }));
+      } catch (err) {
+        tellSession(
+          sessionId,
+          outcomeUnknown(err)
+            ? 'Jawaban server tidak diterima. Belum diketahui apakah keputusan sudah sampai; lihat status terbaru.'
+            : commandErrorText(err, 'Gagal mengirim keputusan izin.'),
+        );
+        void refreshDetail(sessionId);
+      }
+    });
+
+  /** Ask again what is true. It sends no instruction. */
+  const handleCheckSession = (sessionId: string, control: ControlState) =>
+    void runFor(sessionId, 'check', async () => {
+      try {
+        if (control.check === 'runtime' && control.attemptId && control.phase) {
+          await api.recover(sessionId, 'check_again', control.attemptId, control.phase);
+        }
+      } catch (err) {
+        tellSession(sessionId, commandErrorText(err, 'Keadaan belum dapat diperiksa.'));
+      }
+      await refreshDetail(sessionId);
+    });
+
+  const dockFor = (sessionId: string | undefined): DockHandlers => ({
+    busy: (sessionId ? dockBusy[sessionId] : undefined) ?? (actionBusy ? 'other' : null),
+    onStop: handleStopSession,
+    onCheck: handleCheckSession,
+    onReply: handleReplyPermission,
+    onAttention: (id, action) => void actOnAttention(id, action),
+  });
 
   const handleSelectWorkspace = async (workspaceId: string) => {
     try {
@@ -506,13 +691,16 @@ export default function App() {
     setActionError(null);
     try {
       const [kind, target, prompt, task] = r.parts as [string, string, string, { scope?: string; acceptance?: string } | null];
-      const done = await requestIds.run(r.parts, (id) =>
+      const movesBefore = moves.current;
+      const done =
         kind === 'create'
-          ? api.createSession(target, prompt, id, task ?? undefined)
-          : api.sendMessage(target, prompt, id),
-      );
-      setSessionDetails((prev) => ({ ...prev, [done.id]: done }));
-      setActiveSessionId(done.id);
+          ? await requestIds.run(r.parts, (id) => api.createSession(target, prompt, id, task ?? undefined))
+          : await sendInstruction(r.parts, r.after);
+      setSessionDetails((prev) => ({ ...prev, [done.id]: keepNewer(prev[done.id], done) }));
+      if (kind !== 'create') setSessionDrafts((prev) => dropSentDraft(prev, target, prompt));
+      if (pendingCreate.current?.id === r.id) settleCreate(done.id, r.id);
+      // Not away from what the user has opened meanwhile.
+      else if (moves.current === movesBefore) setActiveSessionId(done.id);
     } catch (err) {
       setActionError(commandErrorText(err, 'Gagal mengirim ulang.'));
     } finally {
@@ -523,10 +711,16 @@ export default function App() {
 
   const discardUnanswered = (r: Unanswered) => {
     requestIds.forget(r.id);
+    // Given up: these words are a new request from now on.
+    forgetSend(window.sessionStorage, r.id);
+    if (pendingCreate.current?.id === r.id) pendingCreate.current = null;
     void findUnanswered();
   };
 
+  // Lifting a quota hold reaches past the session in view, so it is asked about first.
+  const [releaseFor, setReleaseFor] = useState<string | null>(null);
   const actOnAttention = async (id: string, action: 'approve_once' | 'reject' | 'dismiss' | 'retry_now' | 'acknowledge') => {
+    if (action === 'retry_now') return setReleaseFor(id);
     setActionBusy(true);
     setActionError(null);
     const sessionId = attention.find((i) => i.id === id)?.session_id;
@@ -556,7 +750,8 @@ export default function App() {
     const stateBadge = sessionBadge(record, workspace.link);
     if (!session.runtime) return { ...session, stateBadge };
     const pendingPermissions = answerable(session.runtime.pendingPermissions, session.id, attention);
-    return { ...session, stateBadge, runtime: { ...session.runtime, pendingPermissions } };
+    const shown = { ...session, stateBadge, runtime: { ...session.runtime, pendingPermissions } };
+    return stateBadge.label === 'DATA LAMA' ? asStale(shown) : shown;
   });
   const uiAttentionRequests: AttentionRequest[] = attention.map((i) =>
     toAttentionRequest(
@@ -573,8 +768,9 @@ export default function App() {
     (i) => sessionList.find((s) => s.id === i.session_id)?.workspace_name ?? '—',
     (i) => openFromNotification.current(i.id),
   );
-  const activeSession =
-    uiSessions.find((s) => s.id === activeSessionId) ?? uiSessions[0];
+  const chosen = uiSessions.find((s) => s.id === activeSessionId);
+  const restoring = Boolean(activeSessionId) && !chosen;
+  const activeSession = chosen ?? (restoring ? undefined : uiSessions[0]);
 
   const handleDraftChange = (sessionId: string, next: SessionDraftState) => {
     setSessionDrafts((prev) => ({
@@ -876,18 +1072,27 @@ export default function App() {
     );
   };
 
-  const handleSendMessage = async (sessionId: string, text: string) => {
+  /** true = the server took it, and only then the draft goes. */
+  const handleSendMessage = async (sessionId: string, text: string): Promise<boolean> => {
     setActionBusy(true);
     setActionError(null);
+    tellSession(sessionId, null);
     try {
-      const updated = await requestIds.run(['message', sessionId, text], (id) =>
-        api.sendMessage(sessionId, text, id),
+      // Bound to the latest instruction in the conversation on the screen (E05.07).
+      const seen = sessionList.find((x) => x.id === sessionId);
+      const updated = await sendInstruction(
+        ['message', sessionId, text],
+        seen?.attempts?.at(-1)?.attempt_id ?? seen?.attempt?.attempt_id,
       );
-      setSessionDetails((prev) => ({ ...prev, [sessionId]: updated }));
+      setSessionDetails((prev) => ({ ...prev, [sessionId]: keepNewer(prev[sessionId], updated) }));
+      // What was typed meanwhile is a new draft and stays.
+      setSessionDrafts((prev) => dropSentDraft(prev, sessionId, text));
+      return true;
     } catch (err) {
-      setActionError(commandErrorText(err, 'Gagal mengirim instruksi.'));
+      tellSession(sessionId, commandErrorText(err, 'Gagal mengirim instruksi.'));
       void findUnanswered();
       void refreshDetail(sessionId);
+      return false;
     } finally {
       setActionBusy(false);
     }
@@ -953,8 +1158,12 @@ export default function App() {
           setSplitView(isSplit);
           setInspectorOpen(isSplit);
         }}
-        inspectorOpen={inspectorOpen}
+        inspectorOpen={workspaceTab === 'communication' ? commDetailOpen : inspectorOpen}
         onToggleInspector={() => {
+          if (workspaceTab === 'communication') {
+            setCommDetailOpen((open) => !open);
+            return;
+          }
           const next = !inspectorOpen;
           setInspectorOpen(next);
           setSplitView(next);
@@ -965,8 +1174,7 @@ export default function App() {
         onToggleCommNavigator={() => setCommNavigatorOpen((o) => !o)}
         onFocusConversationOnly={() => {
           setCommNavigatorOpen(false);
-          setInspectorOpen(false);
-          setSplitView(false);
+          setCommDetailOpen(false);
         }}
         multiAgentLayout={multiAgentLayout}
         onChangeMultiAgentLayout={handleChangeMultiAgentLayout}
@@ -1027,7 +1235,8 @@ export default function App() {
             Sesi baru
           </button>
           {workspaceError && <span className="text-red-300">{workspaceError}</span>}
-          {actionError && (
+          {actionError &&
+            !((workspaceTab === 'communication' || (workspaceTab === 'office' && inspectorOpen)) && topSection !== 'organization' && sessionErrors[activeSessionId] === actionError) && (
             <span role="alert" className="text-red-300">
               {actionError}
             </span>
@@ -1074,16 +1283,15 @@ export default function App() {
             tasks={[]}
             navigatorOpen={commNavigatorOpen}
             onToggleNavigator={() => setCommNavigatorOpen((o) => !o)}
-            inspectorOpen={inspectorOpen}
-            onToggleInspector={() => {
-              const next = !inspectorOpen;
-              setInspectorOpen(next);
-              setSplitView(next);
-            }}
+            inspectorOpen={commDetailOpen}
+            onToggleInspector={() => setCommDetailOpen((open) => !open)}
             highlightedRequestId={selectedRequestId}
             scrollTrigger={scrollTrigger}
+            sendError={activeSession ? (sessionErrors[activeSession.id] ?? null) : null}
             onSelectSession={(sessionId) => {
               setActiveSessionId(sessionId);
+              setComposingNew(false);
+              if (window.innerWidth < 768) setCommNavigatorOpen(false);
               const firstUnresolvedForSession = getPrimaryAttention(
                 dataset.attentionRequests,
                 sessionId
@@ -1096,18 +1304,11 @@ export default function App() {
             }}
             draft={activeSession ? sessionDrafts[activeSession.id] : undefined}
             onDraftChange={handleDraftChange}
-            onSendMessage={(sessionId, text) => {
-              void handleSendMessage(sessionId, text);
-            }}
-            onStopSession={(sessionId) => {
-              void handleStopSession(sessionId);
-            }}
-            onReplyPermission={(sessionId, requestId, decision) => {
-              void handleReplyPermission(sessionId, requestId, decision);
-            }}
-            actionBusy={actionBusy}
+            onSendMessage={handleSendMessage}
+            dock={dockFor(activeSession?.id)}
+            loading={restoring}
             newSession={
-              composingNew || uiSessions.length === 0 ? (
+              composingNew || (uiSessions.length === 0 && !restoring) ? (
                 <NewSessionPanel
                   workspaceName={workspaces.find((w) => w.id === me?.workspace_id)?.name ?? null}
                   busy={actionBusy}
@@ -1116,6 +1317,9 @@ export default function App() {
                     void handleCreateSession(prompt, task);
                   }}
                   onCancel={uiSessions.length > 0 ? () => setComposingNew(false) : undefined}
+                  onEdit={() => {
+                    formNo.current += 1;
+                  }}
                 />
               ) : undefined
             }
@@ -1167,9 +1371,7 @@ export default function App() {
               setAttentionOpen(false);
               setTopSection('organization');
             }}
-            onSendMessage={(sessionId, text) => {
-              void handleSendMessage(sessionId, text);
-            }}
+            onSendMessage={handleSendMessage}
             onPermissionDecision={handlePermissionDecision}
             onUserInputReply={handleUserInputReply}
             onResolveBlockedRequest={handleResolveBlockedRequest}
@@ -1194,6 +1396,9 @@ export default function App() {
             }}
             onOpenCommunication={(id) => {
               setActiveSessionId(id);
+              setComposingNew(false);
+              setActionError(null);
+              if (window.innerWidth < 768) setCommNavigatorOpen(false);
               setWorkspaceTab('communication');
             }}
             onOpenAttention={(id) => openFromNotification.current(id)}
@@ -1217,22 +1422,28 @@ export default function App() {
               }}
               draft={activeSession ? sessionDrafts[activeSession.id] : undefined}
               onDraftChange={handleDraftChange}
-              onSendMessage={(sessionId, text) => {
-                void handleSendMessage(sessionId, text);
-              }}
+              onSendMessage={handleSendMessage}
               onPermissionDecision={handlePermissionDecision}
               onUserInputReply={handleUserInputReply}
               onResolveBlockedRequest={handleResolveBlockedRequest}
               onWorkReviewDecision={handleWorkReviewDecision}
               expandedPopout={expandedPopout}
-              actionBusy={actionBusy}
-              onReplyPermission={(sessionId, requestId, decision) => {
-                void handleReplyPermission(sessionId, requestId, decision);
-              }}
+              dock={dockFor(activeSession?.id)}
+              sendError={activeSession ? (sessionErrors[activeSession.id] ?? null) : null}
               onTogglePopout={() => setExpandedPopout((e) => !e)}
             />
           )}
         </main>
+      )}
+      {releaseFor && (
+        <QuotaReleaseDialog
+          requestId={releaseFor}
+          onClose={() => setReleaseFor(null)}
+          onDone={() => {
+            const sessionId = attention.find((i) => i.id === releaseFor)?.session_id;
+            if (sessionId) void refreshDetail(sessionId);
+          }}
+        />
       )}
     </div>
   );

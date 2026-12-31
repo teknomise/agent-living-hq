@@ -7,9 +7,14 @@ import {
   Search,
   FlaskConical,
   CheckCircle2,
-  Paperclip,
-  AtSign,
   Send,
+  ShieldAlert,
+  ShieldX,
+  XCircle,
+  HelpCircle,
+  Loader2,
+  MinusCircle,
+  ArrowDown,
   Shield,
   Clock,
   AlertCircle,
@@ -24,6 +29,7 @@ import {
   RequestDecisionActions,
   SessionDraftState,
   ToolActivity,
+  TurnNotice,
   WorkItem,
 } from '../types/agentHq';
 import {
@@ -33,85 +39,8 @@ import {
   InlineWorkApproval,
   RequestResolutionRecord,
 } from './InlineRequestCards';
-
-function renderInlineTokens(text: string): React.ReactNode[] {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
-      return (
-        <code
-          key={idx}
-          className="px-1.5 py-0.5 mx-0.5 rounded bg-[#07101A] border border-hq-gunmetal/55 text-hq-cyan font-mono text-[11.5px]"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
-      return (
-        <strong key={idx} className="font-semibold text-hq-platinum">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    return <span key={idx}>{part}</span>;
-  });
-}
-
-function FormattedMessageContent({ text }: { text: string }) {
-  const blocks = text.split(/(```[\s\S]*?```)/g);
-
-  return (
-    <div className="space-y-2 text-[13px] leading-relaxed text-hq-platinum">
-      {blocks.map((block, bIdx) => {
-        if (!block) return null;
-        if (block.startsWith('```') && block.endsWith('```') && block.length >= 6) {
-          const inner = block.slice(3, -3).replace(/^\n/, '');
-          const firstNewline = inner.indexOf('\n');
-          const hasLang =
-            firstNewline > 0 && /^[a-zA-Z0-9_-]{1,16}$/.test(inner.slice(0, firstNewline).trim());
-          const lang = hasLang ? inner.slice(0, firstNewline).trim() : null;
-          const codeBody = hasLang ? inner.slice(firstNewline + 1) : inner;
-
-          return (
-            <div
-              key={bIdx}
-              className="rounded-lg hq-surface-recessed border border-hq-gunmetal/65 overflow-hidden my-1.5"
-            >
-              {lang && (
-                <div className="px-3 py-1 border-b border-hq-gunmetal/45 bg-hq-canvas text-[10px] font-mono uppercase tracking-wider text-hq-muted">
-                  {lang}
-                </div>
-              )}
-              <pre className="p-2.5 overflow-x-auto text-[11.5px] font-mono text-hq-platinum leading-relaxed">
-                <code>{codeBody}</code>
-              </pre>
-            </div>
-          );
-        }
-
-        const lines = block.split('\n');
-        return (
-          <div key={bIdx} className="space-y-1">
-            {lines.map((line, lIdx) => {
-              const trimmed = line.trim();
-              if (!trimmed) return null;
-              if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
-                return (
-                  <div key={lIdx} className="flex items-start gap-2 pl-1">
-                    <span className="text-hq-gold-warm mt-1.5 w-1.5 h-1.5 rounded-full bg-hq-gold-warm shrink-0" />
-                    <span>{renderInlineTokens(trimmed.slice(2))}</span>
-                  </div>
-                );
-              }
-              return <p key={lIdx}>{renderInlineTokens(line)}</p>;
-            })}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
+import { Markdown } from './Markdown';
+import { atBottom, sendsOnEnter } from '../lib/conversation';
 
 function DeliveryStatusBadge({ status }: { status?: MessageDeliveryStatus }) {
   if (!status) return null;
@@ -120,35 +49,35 @@ function DeliveryStatusBadge({ status }: { status?: MessageDeliveryStatus }) {
       return (
         <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-hq-green">
           <CheckCheck className="w-3 h-3" />
-          <span>Delivered</span>
+          <span>Terkirim</span>
         </span>
       );
     case 'sending':
       return (
         <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-hq-cyan">
           <Clock className="w-3 h-3" />
-          <span>Sending</span>
+          <span>Mengirim</span>
         </span>
       );
     case 'queued':
       return (
         <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-hq-gold-primary">
           <Clock className="w-3 h-3" />
-          <span>Queued</span>
+          <span>Antre</span>
         </span>
       );
     case 'uncertain':
       return (
         <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-hq-gold-primary">
           <AlertCircle className="w-3 h-3" />
-          <span>Delivery uncertain</span>
+          <span>Belum pasti terkirim</span>
         </span>
       );
     case 'failed':
       return (
         <span className="inline-flex items-center gap-1 text-[10.5px] font-mono text-hq-red">
           <AlertCircle className="w-3 h-3" />
-          <span>Failed</span>
+          <span>Tidak terkirim</span>
         </span>
       );
   }
@@ -187,23 +116,43 @@ interface UserMessageViewProps {
 
 function UserMessageView({ item }: UserMessageViewProps) {
   return (
-    <div className="space-y-2">
-      {item.timestamp && (
-        <div className="text-center text-[11px] font-mono text-hq-muted">
-          {item.timestamp}
+    <div className="space-y-2" data-turn={item.turn}>
+      {(item.turn || item.timestamp) && (
+        <div className="flex items-center gap-2 pt-1 text-[11px] font-mono text-hq-muted">
+          <span aria-hidden="true" className="h-px flex-1 bg-hq-gunmetal/55" />
+          <span>{[item.turn ? `Instruksi ${item.turn}` : null, item.timestamp].filter(Boolean).join(' · ')}</span>
+          <span aria-hidden="true" className="h-px flex-1 bg-hq-gunmetal/55" />
         </div>
       )}
-      <div className="ml-auto max-w-[88%] rounded-xl bg-gradient-to-b from-[#1E3346] to-[#172838] border border-hq-gunmetal/75 px-3.5 py-2.5 shadow-[inset_0_1px_0_rgba(213,223,229,0.08)]">
+      <div
+        data-message="user"
+        className="ml-auto w-fit max-w-[88%] min-w-[180px] rounded-xl bg-gradient-to-b from-[#1E3346] to-[#172838] border border-hq-gunmetal/75 px-3.5 py-2.5 shadow-[inset_0_1px_0_rgba(213,223,229,0.08)]"
+      >
         <div className="flex items-center justify-between gap-3 mb-1">
-          <span className="text-[11px] font-medium text-hq-muted">
-            {item.authorName}
-          </span>
+          <span className="text-[11px] font-medium text-hq-muted">{item.authorName}</span>
           <DeliveryStatusBadge status={item.deliveryStatus} />
         </div>
-        <FormattedMessageContent text={item.text} />
+        {/* What the user wrote, exactly. */}
+        <div className="text-[13px] leading-relaxed text-hq-platinum whitespace-pre-wrap break-words">{item.text}</div>
       </div>
     </div>
   );
+}
+
+const TOOL_STATE: Record<ToolActivity['status'], { label: string; icon: typeof CheckCircle2; tone: string }> = {
+  waiting: { label: 'menunggu izin', icon: ShieldAlert, tone: 'text-hq-gold-primary' },
+  denied: { label: 'ditolak', icon: ShieldX, tone: 'text-hq-gold-primary' },
+  failed: { label: 'gagal', icon: XCircle, tone: 'text-hq-red' },
+  unknown: { label: 'belum pasti', icon: HelpCircle, tone: 'text-hq-gold-primary' },
+  running: { label: 'berjalan', icon: Loader2, tone: 'text-hq-cyan' },
+  pending: { label: 'menunggu', icon: Clock, tone: 'text-hq-muted' },
+  interrupted: { label: 'tidak selesai', icon: MinusCircle, tone: 'text-hq-muted' },
+  done: { label: 'selesai', icon: CheckCircle2, tone: 'text-hq-green' },
+};
+
+function ToolStateIcon({ status }: { status: ToolActivity['status'] }) {
+  const { icon: Icon, tone } = TOOL_STATE[status];
+  return <Icon aria-hidden="true" className={`w-3.5 h-3.5 shrink-0 ${tone} ${status === 'running' ? 'animate-spin motion-reduce:animate-none' : ''}`} />;
 }
 
 interface ToolActivityPanelProps {
@@ -221,30 +170,28 @@ function ToolActivityPanel({
   selectedActivityId,
   onSelectActivity,
 }: ToolActivityPanelProps) {
+  // The header says the state that matters most; only "everything succeeded" gets the green check.
+  const states = Object.keys(TOOL_STATE) as ToolActivity['status'][];
+  const worst = states.find((state) => activities.some((a) => a.status === state)) ?? 'done';
+  const summary =
+    worst === 'done' ? 'selesai' : `${activities.filter((a) => a.status === worst).length} ${TOOL_STATE[worst].label}`;
   return (
-    <div className="rounded-xl hq-surface-recessed border border-hq-gunmetal/60 overflow-hidden">
+    <div data-tools={worst} className="rounded-xl hq-surface-recessed border border-hq-gunmetal/60 overflow-hidden">
       <button
         type="button"
         onClick={onToggleExpanded}
         aria-expanded={isExpanded}
-        className="w-full px-3 py-2 flex items-center justify-between text-[12px] font-medium text-hq-platinum hover:bg-hq-steel/50 transition-colors cursor-pointer"
+        className="w-full px-3 py-2 flex items-center justify-between gap-2 text-[12px] font-medium text-hq-platinum hover:bg-hq-steel/50 transition-colors cursor-pointer"
       >
-        <span className="flex items-center gap-2">
-          <Terminal className="w-3.5 h-3.5 text-hq-muted" />
-          <span>
-            {activities.length} tool activities{' '}
-            <span className="text-hq-muted font-normal">
-              ({activities.every((a) => a.status === 'done') ? 'completed' : 'in progress'})
-            </span>
+        <span className="flex items-center gap-2 min-w-0">
+          <Terminal className="w-3.5 h-3.5 text-hq-muted shrink-0" />
+          <span className="truncate">
+            {activities.length} aktivitas tool <span className="text-hq-muted font-normal">({summary})</span>
           </span>
         </span>
-        <span className="flex items-center gap-1.5">
-          <CheckCircle2 className="w-3.5 h-3.5 text-hq-green" />
-          {isExpanded ? (
-            <ChevronUp className="w-4 h-4 text-hq-muted" />
-          ) : (
-            <ChevronDown className="w-4 h-4 text-hq-muted" />
-          )}
+        <span className="flex items-center gap-1.5 shrink-0">
+          <ToolStateIcon status={worst} />
+          {isExpanded ? <ChevronUp className="w-4 h-4 text-hq-muted" /> : <ChevronDown className="w-4 h-4 text-hq-muted" />}
         </span>
       </button>
 
@@ -253,21 +200,29 @@ function ToolActivityPanel({
           {activities.map((act) => {
             const isSelected = selectedActivityId === act.id;
             return (
-              <div key={act.id}>
+              <div key={act.id} data-tool-status={act.status}>
                 <button
                   type="button"
                   onClick={() => onSelectActivity(isSelected ? null : act.id)}
+                  aria-expanded={isSelected}
                   className="w-full px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-hq-steel/40 transition-colors cursor-pointer"
                 >
-                  <span className="flex items-center gap-2.5 text-[12px] text-hq-platinum truncate">
+                  <span className="flex items-center gap-2.5 text-[12px] text-hq-platinum min-w-0">
                     {renderToolIcon(act.icon)}
                     <span className="truncate">{act.title}</span>
                   </span>
-                  <CheckCircle2 className="w-4 h-4 text-hq-green shrink-0" />
+                  <span className={`flex items-center gap-1.5 text-[10.5px] font-mono shrink-0 ${TOOL_STATE[act.status].tone}`}>
+                    <span>{TOOL_STATE[act.status].label}</span>
+                    <ToolStateIcon status={act.status} />
+                  </span>
                 </button>
                 {isSelected && (
-                  <div className="px-3 pb-2 pt-0.5 text-[11px] font-mono text-hq-muted bg-[#060E18]">
-                    {act.detail} ({act.duration})
+                  <div className="px-3 pb-2.5 pt-1 text-[11px] font-mono text-hq-muted bg-[#060E18] space-y-1">
+                    <div className="break-all text-hq-platinum">{act.title}</div>
+                    {act.duration !== '—' && <div>Lama: {act.duration}</div>}
+                    <pre tabIndex={0} className="max-h-48 overflow-auto whitespace-pre-wrap break-words">
+                      {act.output ?? 'Belum ada keluaran yang dilaporkan runtime.'}
+                    </pre>
                   </div>
                 )}
               </div>
@@ -275,6 +230,28 @@ function ToolActivityPanel({
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+const NOTICE_TONE: Record<TurnNotice['tone'], string> = {
+  error: 'border-hq-red/55 bg-[#261216]',
+  warn: 'border-amber-500/60 bg-[#2A2212]',
+  info: 'border-hq-gunmetal/70 bg-[#122232]',
+};
+
+function Notice({ notice }: { notice: TurnNotice }) {
+  return (
+    <div data-notice={notice.tone} className={`rounded-lg border px-3 py-2.5 flex items-start gap-2 text-[12.5px] text-hq-platinum ${NOTICE_TONE[notice.tone]}`}>
+      <AlertCircle aria-hidden="true" className={`w-4 h-4 shrink-0 mt-0.5 ${notice.tone === 'error' ? 'text-hq-red' : 'text-hq-gold-primary'}`} />
+      <div className="min-w-0 space-y-1">
+        <div>{notice.title}</div>
+        {notice.details?.map((detail) => (
+          <div key={detail} className="text-[11.5px] font-mono text-hq-muted break-words">
+            Pesan runtime: {detail}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -295,10 +272,11 @@ function AgentMessageView({
   onSelectActivity,
 }: AgentMessageViewProps) {
   return (
-    <div className="flex items-start gap-2.5">
+    <div data-message="agent" data-streaming={item.streaming || undefined} className="flex items-start gap-2.5">
       <div className="w-7 h-7 rounded-lg bg-gradient-to-b from-[#2A2213] to-[#1A150B] border border-hq-gold-warm/70 flex items-center justify-center shrink-0 mt-0.5 shadow-[inset_0_1px_0_rgba(255,200,61,0.16)]">
         <svg
           viewBox="0 0 24 24"
+          aria-hidden="true"
           className="w-4 h-4 text-hq-gold-primary"
           stroke="currentColor"
           strokeWidth="1.8"
@@ -312,12 +290,10 @@ function AgentMessageView({
         </svg>
       </div>
       <div className="min-w-0 flex-1 space-y-2.5">
-        <div className="font-display text-[12.5px] font-semibold text-hq-gold-warm">
-          {item.authorName}
-        </div>
-        <FormattedMessageContent text={item.text} />
+        <div className="font-display text-[12.5px] font-semibold text-hq-gold-warm">{item.authorName}</div>
+        {item.text && <Markdown text={item.text} />}
 
-        {item.followUpText && <FormattedMessageContent text={item.followUpText} />}
+        {item.followUpText && <Markdown text={item.followUpText} />}
 
         {item.activities && item.activities.length > 0 && (
           <ToolActivityPanel
@@ -328,13 +304,17 @@ function AgentMessageView({
             onSelectActivity={onSelectActivity}
           />
         )}
+
+        {item.notices?.map((notice) => <Notice key={notice.title} notice={notice} />)}
+
+        {item.footer && <div className="text-[11px] font-mono text-hq-muted">{item.footer}</div>}
       </div>
     </div>
   );
 }
 
-/** Scroll position by session id, for as long as the page is open. */
-const scrolledTo = new Map<string, number>();
+/** Where each conversation was left, by session id, for as long as the page is open. */
+const scrolledTo = new Map<string, { top: number; follow: boolean }>();
 
 export function ConversationTimeline({
   session,
@@ -358,12 +338,57 @@ export function ConversationTimeline({
   const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Where each conversation was left, so that another mode shows the same place (E05.02).
+  // Where each conversation was left, so that another mode shows the same place (E05.02). A
+  // conversation that was at its end stays at its end while new content arrives (E05 batch 3.1).
   const filled = session.timeline.length > 0;
+  const follow = useRef(true);
+  const seen = useRef('');
+  const [news, setNews] = useState(false);
+  const turns = session.timeline.filter((item) => item.kind === 'user_message').length;
+  const signature = session.timeline
+    .map((item) =>
+      item.kind === 'agent_message'
+        ? `${item.text.length}.${item.activities?.map((a) => a.status).join('')}.${item.notices?.length}`
+        : item.id,
+    )
+    .join('|');
+  const toEnd = () => {
+    const container = scrollContainerRef.current;
+    if (container) container.scrollTop = container.scrollHeight;
+    follow.current = true;
+    setNews(false);
+  };
   useLayoutEffect(() => {
     const container = scrollContainerRef.current;
-    if (container && filled) container.scrollTop = scrolledTo.get(session.id) ?? 0;
+    if (!container || !filled) return;
+    const kept = scrolledTo.get(session.id);
+    follow.current = kept?.follow ?? true;
+    seen.current = '';
+    setNews(false);
+    container.scrollTop = follow.current ? container.scrollHeight : kept!.top;
   }, [session.id, filled]);
+  // An instruction of one's own is what one wants to see.
+  const sent = useRef({ id: session.id, turns });
+  useLayoutEffect(() => {
+    if (sent.current.id === session.id && turns > sent.current.turns && sent.current.turns > 0) toEnd();
+    sent.current = { id: session.id, turns };
+  }, [session.id, turns]);
+  useLayoutEffect(() => {
+    if (!filled) return;
+    if (follow.current) toEnd();
+    else if (seen.current && seen.current !== signature) setNews(true);
+    seen.current = signature;
+  }, [signature, filled]);
+  // A card that appears below, a keyboard that opens: the end stays in view.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => {
+      if (follow.current) container.scrollTop = container.scrollHeight;
+    });
+    watch.observe(container);
+    return () => watch.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!highlightedRequestId) return;
@@ -400,11 +425,25 @@ export function ConversationTimeline({
     return () => cancelAnimationFrame(rafId);
   }, [highlightedRequestId, scrollTrigger, session.id]);
 
+  const lastAnswer = session.timeline[session.timeline.length - 1];
+  const saidAlready =
+    lastAnswer?.kind === 'agent_message' &&
+    lastAnswer.notices?.some((n) => n.title === session.workingLabel?.replace(/^⚠️\s*/, ''));
+
   return (
+    <div className="flex-1 min-h-0 flex flex-col relative">
     <div
       ref={scrollContainerRef}
-      onScroll={(e) => {
-        if (filled) scrolledTo.set(session.id, e.currentTarget.scrollTop);
+      data-conversation
+      role="log"
+      aria-label="Percakapan"
+      aria-live="off"
+      tabIndex={0}
+      onScroll={({ currentTarget }) => {
+        if (!filled) return;
+        follow.current = atBottom(currentTarget);
+        scrolledTo.set(session.id, { top: currentTarget.scrollTop, follow: follow.current });
+        if (follow.current) setNews(false);
       }}
       className={`flex-1 min-h-0 overflow-y-auto ${compact ? 'px-3 py-2.5' : 'px-4 py-3.5'}`}
     >
@@ -413,10 +452,10 @@ export function ConversationTimeline({
           <div className="rounded-lg bg-[#122232] border border-hq-gunmetal/70 px-3 py-2.5 flex items-start gap-2 text-[11.5px] text-hq-platinum">
             <AlertCircle className="w-4 h-4 text-hq-gold-primary shrink-0 mt-0.5" />
             <div>
-              <div className="font-semibold text-hq-platinum">Transcript unavailable</div>
+              <div className="font-semibold text-hq-platinum">Transkrip tidak tersedia</div>
               <p className="text-hq-muted mt-0.5">
                 {session.transcriptUnavailableReason ??
-                  'This runtime session is observable, but its message transcript stream is currently unavailable.'}
+                  'Sesi runtime ini terlihat, tetapi transkrip pesannya sedang tidak bisa diambil.'}
               </p>
             </div>
           </div>
@@ -424,8 +463,8 @@ export function ConversationTimeline({
         {session.timeline.length === 0 ? (
           <div className="py-10 text-center text-[12.5px] text-hq-muted">
             {session.transcriptUnavailable
-              ? 'No readable transcript messages are available for this session.'
-              : 'No observed conversation events in this session yet.'}
+              ? 'Tidak ada pesan transkrip yang bisa dibaca untuk sesi ini.'
+              : 'Belum ada percakapan yang teramati di sesi ini.'}
           </div>
         ) : (
           session.timeline.map((item) => {
@@ -434,7 +473,9 @@ export function ConversationTimeline({
             }
 
             if (item.kind === 'agent_message') {
-              const isExpanded = expandedActivities[item.id] ?? true;
+              // Open while something in it still needs a look; a finished one folds away.
+              const isExpanded =
+                expandedActivities[item.id] ?? Boolean(item.streaming || item.activities?.some((a) => a.status !== 'done'));
               return (
                 <AgentMessageView
                   key={item.id}
@@ -535,6 +576,7 @@ export function ConversationTimeline({
 
         {/* Working Indicator */}
         {session.workingLabel &&
+          !saidAlready &&
           session.status !== 'historical' &&
           session.status !== 'disconnected' && (
             <div className="flex items-center gap-2.5 pt-1 text-[12px] text-hq-platinum">
@@ -548,6 +590,17 @@ export function ConversationTimeline({
           )}
       </div>
     </div>
+      {news && (
+        <button
+          type="button"
+          onClick={toEnd}
+          className="absolute bottom-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-hq-gold-primary text-hq-deep text-[12px] font-bold shadow-lg cursor-pointer"
+        >
+          <ArrowDown className="w-3.5 h-3.5" />
+          <span>Pesan baru</span>
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -557,7 +610,8 @@ interface MessageComposerProps {
   compact?: boolean;
   draft?: SessionDraftState;
   onDraftChange?: (sessionId: string, next: SessionDraftState) => void;
-  onSendMessage: (sessionId: string, text: string) => void;
+  /** A promise = the answer of the server is awaited, and the caller keeps the draft until then. */
+  onSendMessage: (sessionId: string, text: string) => void | Promise<unknown>;
 }
 
 export function MessageComposer({
@@ -582,122 +636,91 @@ export function MessageComposer({
     }
   };
 
-  const runtimeBlock = session.runtime
-    ? session.runtime.queue
-      ? 'Instruksi masih mengantre — instruksi berikutnya dapat dikirim setelah gilirannya selesai atau dibatalkan.'
-      : session.runtime.running
-      ? 'Eksekusi sedang berjalan — instruksi berikutnya dapat dikirim setelah selesai atau dihentikan.'
-      : !session.runtime.canFollowUp
-        ? 'Instruksi lanjutan belum tersedia: native session ID belum teramati dari runtime.'
-        : null
-    : null;
+  const runtimeBlock = session.runtime?.sendBlock ?? null;
   const isReadOnly =
     session.status === 'historical' || session.status === 'disconnected' || runtimeBlock !== null;
-  const canSend = Boolean(activeDraft.text.trim() || activeDraft.attachedFile);
+  // One press, one instruction: nothing more leaves for this session until the answer is here.
+  const inFlight = useRef(new Set<string>());
+  const [, setSentCount] = useState(0);
+  const sending = inFlight.current.has(session.id);
+  const canSend = !sending && Boolean(activeDraft.text.trim());
 
-  const handleSubmit = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (isReadOnly || !canSend) return;
-    const trimmed = activeDraft.text.trim();
-    const payload = activeDraft.attachedFile
-      ? `${trimmed ? trimmed + ' ' : ''}[Attached: ${activeDraft.attachedFile}]`
-      : trimmed;
-    onSendMessage(session.id, payload);
-    setActiveDraft({ text: '', attachedFile: null });
+  const handleSubmit = () => {
+    const sessionId = session.id;
+    if (isReadOnly || !canSend || inFlight.current.has(sessionId)) return;
+    inFlight.current.add(sessionId);
+    setSentCount((n) => n + 1);
+    const answer = onSendMessage(sessionId, activeDraft.text.trim());
+    const done = () => {
+      inFlight.current.delete(sessionId);
+      setSentCount((n) => n + 1);
+    };
+    // Without an answer to wait for (demo data) the field is emptied at once.
+    if (answer) void answer.finally(done);
+    else {
+      setActiveDraft({ text: '', attachedFile: null });
+      done();
+    }
   };
 
+  const lines = activeDraft.text.split('\n').length;
+
   return (
-    <form onSubmit={handleSubmit} className={`${compact ? 'p-2.5 pt-1.5' : 'p-3.5 pt-2'} shrink-0`}>
+    <form
+      onSubmit={(submitted) => {
+        submitted.preventDefault();
+        handleSubmit();
+      }}
+      className={`${compact ? 'p-2.5 pt-1.5' : 'p-3.5 pt-2'} shrink-0`}
+    >
       <div className={`${wideLayout ? 'max-w-3xl mx-auto' : ''}`}>
         <div
           className={`rounded-xl border ${compact ? 'p-2.5' : 'p-3'} transition-colors ${
             isReadOnly
-              ? 'hq-surface-recessed border-hq-gunmetal/40 opacity-80'
+              ? 'hq-surface-recessed border-hq-gunmetal/40'
               : 'hq-surface-recessed border-hq-gunmetal/70 focus-within:border-hq-gold-warm'
           }`}
         >
           {isReadOnly ? (
-            <div className="py-1.5 px-1 text-[12px] text-hq-muted flex items-center justify-between gap-2">
-              <span>
+            <div data-send-block className="py-1.5 px-1 text-[12px] space-y-1">
+              <div className="text-hq-platinum/85">
                 {runtimeBlock ??
                   (session.status === 'historical'
-                    ? 'Historical session transcript (read-only).'
-                    : 'Session disconnected — reconnect session to send new messages.')}
-              </span>
-              <span className="font-mono text-[10.5px] uppercase text-hq-muted/75">
-                {session.statusLabel ?? session.status}
-              </span>
+                    ? 'Riwayat sesi (hanya baca).'
+                    : 'Sesi terputus — sambungkan lagi untuk mengirim pesan.')}
+              </div>
+              {activeDraft.text.trim() && <div className="truncate text-hq-muted">Draf tersimpan: {activeDraft.text}</div>}
             </div>
           ) : (
-            <>
-              {activeDraft.attachedFile && (
-                <div className="mb-2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-hq-steel border border-hq-gunmetal/75 text-[11px] font-mono text-hq-gold-primary">
-                  <Paperclip className="w-3 h-3" />
-                  <span>{activeDraft.attachedFile}</span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveDraft({ ...activeDraft, attachedFile: null })}
-                    aria-label="Remove attachment"
-                    className="text-hq-muted hover:text-white cursor-pointer"
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
+            <div className="flex items-end gap-2">
               <textarea
-                rows={compact ? 1 : 2}
+                rows={Math.min(8, Math.max(compact ? 1 : 2, lines))}
                 value={activeDraft.text}
-                onChange={(e) => setActiveDraft({ ...activeDraft, text: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
+                onChange={({ target }) => setActiveDraft({ ...activeDraft, text: target.value })}
+                onKeyDown={(pressed) => {
+                  if (sendsOnEnter(pressed)) {
+                    pressed.preventDefault();
                     handleSubmit();
                   }
                 }}
+                aria-label="Instruksi"
+                title="Enter untuk mengirim, Shift+Enter untuk baris baru"
                 placeholder={
                   session.agentName
-                    ? `Message ${session.agentName} · ${session.project}...`
-                    : `Message session ${session.id.slice(0, 8)}...`
+                    ? `Instruksi untuk ${session.agentName}…`
+                    : `Instruksi untuk sesi ${session.id.slice(0, 8)}…`
                 }
-                className="w-full resize-none bg-transparent text-[13px] text-hq-platinum placeholder:text-hq-muted/60 focus:outline-none leading-relaxed"
+                className="min-w-0 flex-1 resize-none bg-transparent text-[13px] text-hq-platinum placeholder:text-hq-muted/80 focus:outline-none leading-relaxed"
               />
-
-              <div className={`${compact ? 'mt-1.5' : 'mt-2'} flex items-center justify-between`}>
-                <div className="flex items-center gap-1 text-hq-muted">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveDraft({ ...activeDraft, attachedFile: 'sessionGuard.ts' })
-                    }
-                    aria-label="Attach file context"
-                    title="Attach file context"
-                    className="p-1.5 rounded-md hover:bg-hq-steel hover:text-hq-platinum transition-colors cursor-pointer"
-                  >
-                    <Paperclip className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setActiveDraft({ ...activeDraft, text: `${activeDraft.text}@auth ` })
-                    }
-                    aria-label="Mention module or agent"
-                    title="Mention module or agent"
-                    className="p-1.5 rounded-md hover:bg-hq-steel hover:text-hq-platinum transition-colors cursor-pointer"
-                  >
-                    <AtSign className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={!canSend}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-hq-gold-primary hover:bg-[#FFD466] disabled:bg-hq-steel disabled:text-hq-muted/70 disabled:border-hq-gunmetal/50 border border-[#FFE394]/60 active:scale-[0.98] text-hq-deep text-[12px] font-bold tracking-wide transition-all cursor-pointer disabled:cursor-not-allowed shadow-[0_2px_10px_rgba(255,200,61,0.18)] disabled:shadow-none"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span className="font-display">Send</span>
-                </button>
-              </div>
-            </>
+              <button
+                type="submit"
+                disabled={!canSend}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-hq-gold-primary hover:bg-[#FFD466] disabled:bg-hq-steel disabled:text-hq-muted/70 disabled:border-hq-gunmetal/50 border border-[#FFE394]/60 active:scale-[0.98] text-hq-deep text-[12px] font-bold tracking-wide transition-all cursor-pointer disabled:cursor-not-allowed shadow-[0_2px_10px_rgba(255,200,61,0.18)] disabled:shadow-none shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span className="font-display">{sending ? 'Mengirim…' : 'Kirim'}</span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -734,11 +757,11 @@ export function SessionContextContent({
     return (
       <div className="space-y-3">
         <div className="font-display text-[11px] font-semibold uppercase tracking-wider text-hq-muted">
-          Assigned WorkItems ({sessionWorkItems.length})
+          WorkItem yang ditugaskan ({sessionWorkItems.length})
         </div>
         {sessionWorkItems.length === 0 ? (
           <div className="p-4 rounded-lg bg-[#0F1E2D] border border-hq-gunmetal/55 text-[12px] text-hq-muted text-center">
-            No formal WorkItems assigned to this session.
+            Belum ada WorkItem formal untuk sesi ini.
           </div>
         ) : (
           sessionWorkItems.map((wi) => (
@@ -760,11 +783,11 @@ export function SessionContextContent({
     return (
       <div className="space-y-2">
         <div className="font-display text-[11px] font-semibold uppercase tracking-wider text-hq-muted">
-          Modified Files ({session.filesChanged.length})
+          Berkas berubah ({session.filesChanged.length})
         </div>
         {session.filesChanged.length === 0 ? (
           <div className="p-4 rounded-lg bg-[#0F1E2D] border border-hq-gunmetal/55 text-[12px] text-hq-muted text-center">
-            No modified files recorded in this session.
+            Belum ada berkas berubah yang tercatat di sesi ini.
           </div>
         ) : (
           session.filesChanged.map((file) => (
@@ -788,11 +811,11 @@ export function SessionContextContent({
     return (
       <div className="space-y-2.5">
         <div className="font-display text-[11px] font-semibold uppercase tracking-wider text-hq-muted">
-          Verification Runs ({sessionEvidence.length})
+          Hasil verifikasi ({sessionEvidence.length})
         </div>
         {sessionEvidence.length === 0 ? (
           <div className="p-4 rounded-lg bg-[#0F1E2D] border border-hq-gunmetal/55 text-[12px] text-hq-muted text-center">
-            No evidence records linked to this session yet.
+            Belum ada bukti yang terkait dengan sesi ini.
           </div>
         ) : (
           sessionEvidence.map((ev) => (
@@ -823,12 +846,12 @@ export function SessionContextContent({
   return (
     <div className="space-y-2.5">
       <div className="font-display text-[11px] font-semibold uppercase tracking-wider text-hq-muted">
-        Session Environment
+        Lingkungan sesi
       </div>
       <div className="rounded-lg bg-[#0F1E2D] border border-hq-gunmetal/55 divide-y divide-hq-gunmetal/35">
         {[
           [
-            'Linked Agent',
+            'Agen',
             session.agentName
               ? session.agentId
                 ? `${session.agentName} (${session.agentId})`
@@ -837,14 +860,14 @@ export function SessionContextContent({
           ],
           ...(session.runtime
             ? [
-                ['Agent HQ session', session.runtime.hqSessionId],
-                ['Native OpenCode session', session.runtime.nativeSessionId ?? 'belum teramati'],
-                ['Latest attempt', session.runtime.latestAttemptId ?? '—'],
-                ['Executor session', session.runtime.latestExecutorSessionId ?? '—'],
-                ['Attempts', String(session.runtime.attemptCount)],
+                ['ID sesi Agent HQ', session.runtime.hqSessionId],
+                ['ID sesi native', session.runtime.nativeSessionId ?? 'belum teramati'],
+                ['Attempt terakhir', session.runtime.latestAttemptId ?? '—'],
+                ['Sesi Executor', session.runtime.latestExecutorSessionId ?? '—'],
+                ['Jumlah attempt', String(session.runtime.attemptCount)],
                 ['Workspace', session.runtime.workspaceName],
-                ['Runtime state (evidence)', session.statusLabel ?? session.status],
-                ['Executor phase', session.runtime.latestPhase ?? '—'],
+                ['Status (dari bukti)', session.statusLabel ?? session.status],
+                ['Fase Executor', session.runtime.latestPhase ?? '—'],
                 ...(session.runtime.lifecycle
                   ? [
                       ['Runtime', session.runtime.lifecycle.runtime],
@@ -862,8 +885,8 @@ export function SessionContextContent({
                 ...session.runtime.resources,
                 ['Provider', session.runtimeProvider],
                 ['Model', session.runtime.model ?? 'UNVERIFIED'],
-                ['Event cursor', String(session.runtime.eventCursor)],
-                ['Tokens', session.sessionMeta.tokensUsed],
+                ['Kursor event', String(session.runtime.eventCursor)],
+                ['Token', session.sessionMeta.tokensUsed],
                 ...(session.runtime.workContext
                   ? [
                       ['Tujuan', session.runtime.workContext.objective],

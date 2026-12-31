@@ -5,6 +5,14 @@ import { reasonText } from './resources';
 export interface Unanswered {
   id: string;
   parts: unknown[];
+  /** The latest attempt the sender had seen; it stays with the request (E05.07). */
+  after?: string;
+}
+
+/** A kept value is the id, and after a space the attempt it was made after. */
+function split(kept: string): { id: string; after?: string } {
+  const [id, after] = kept.split(' ');
+  return after ? { id, after } : { id };
 }
 
 /** Where unanswered requests are kept. */
@@ -82,13 +90,22 @@ export class RequestIds {
 
   unanswered(): Unanswered[] {
     const all = this.store ? Object.entries(this.store.load()) : [...this.open];
-    return all.map(([command, id]) => ({ id, parts: JSON.parse(command) as unknown[] }));
+    return all.map(([command, kept]) => ({ ...split(kept), parts: JSON.parse(command) as unknown[] }));
+  }
+
+  /** An id this tab kept for itself, taken up again for the same command. */
+  adopt(parts: unknown[], id: string, after?: string): void {
+    const command = JSON.stringify(parts);
+    if (this.store?.load()[command] ?? this.open.get(command)) return;
+    this.change(command, after ? `${id} ${after}` : id);
   }
 
   /** The user gave up on it, or the server told what became of it. */
   forget(id: string): void {
+    // Also what only this page still knows: another tab may have cleared the shared list.
+    for (const [command, known] of this.open) if (split(known).id === id) this.change(command, null);
     const all = this.store ? Object.entries(this.store.load()) : [...this.open];
-    for (const [command, known] of all) if (known === id) this.change(command, null);
+    for (const [command, known] of all) if (split(known).id === id) this.change(command, null);
   }
 
   /**
@@ -97,15 +114,18 @@ export class RequestIds {
    */
   async run<T>(
     parts: unknown[],
-    send: (requestId: string) => Promise<T>,
+    send: (requestId: string, after: string | null) => Promise<T>,
     repeatable = false,
+    seen?: string | null,
   ): Promise<T> {
     const command = JSON.stringify(parts);
-    const id = this.store?.load()[command] ?? this.open.get(command) ?? this.newId();
+    const known = this.store?.load()[command] ?? this.open.get(command);
+    const kept = known ?? (seen ? `${this.newId()} ${seen}` : this.newId());
+    const { id, after } = split(kept);
     // Before it leaves: the page may be gone before the answer arrives.
-    this.change(command, id);
+    this.change(command, kept);
     try {
-      const result = await send(id);
+      const result = await send(id, after ?? null);
       this.change(command, null);
       return result;
     } catch (err) {
@@ -126,6 +146,11 @@ const NOT_ABOUT_THE_COMMAND = new Set([401, 403, 408, 429]);
 /** Server errors that prove that nothing ran: the next try is a new command. */
 const NO_EFFECT = new Set(['NOT_SPAWNED', 'WORKSPACE_NOT_FOUND', 'COMMAND_VOID', 'LEDGER_CHANGED', 'RUNTIME_BUSY', 'EXECUTOR_CLOSING', 'CAPACITY_INSUFFICIENT', 'POLICY_CHANGED', 'LIMIT_NOT_APPLIED']);
 
+/** The server says by its code that the command changed nothing. */
+export function provenNothingRan(err: unknown): boolean {
+  return err instanceof ApiError && NO_EFFECT.has(err.code);
+}
+
 const TEXTS: Record<string, string> = {
   COMMAND_UNCERTAIN: 'Belum bisa dipastikan apakah perintah ini sudah dijalankan. Perintah tidak dikirim ulang otomatis.',
   STILL_PENDING: 'Keputusan belum sampai ke agen. Permintaan izin masih menunggu; kirim keputusan yang sama lagi.',
@@ -139,11 +164,24 @@ const TEXTS: Record<string, string> = {
   EXECUTOR_CLOSING: 'Executor sedang dimatikan. Instruksi ini tidak dijalankan.',
   EXECUTOR_UNREACHABLE: 'Executor tidak dapat dihubungi. Perintah belum terkirim.',
   STALE_COMMAND: 'Perintah ini untuk instruksi sebelumnya, jadi tidak diterapkan.',
+  SHARED_QUOTA_HOLD: 'Akun lain juga menunggu model ini, jadi tahanan tidak dilepas.',
+  IMPACT_CHANGED: 'Jumlah sesi terdampak berubah. Baca lagi sebelum menyetujui.',
   ATTENTION_CLOSED: 'Permintaan ini sudah tidak berlaku. Tidak ada yang dikirim.',
   ATTENTION_UNVERIFIED: 'Belum dapat dipastikan runtime masih menunggu jawaban ini. Tidak ada yang dikirim.',
   ACTION_NOT_AVAILABLE: 'Tindakan ini tidak bisa dilakukan sekarang.',
   STOP_IN_PROGRESS: 'Penghentian sedang berjalan.',
 };
+
+/** No answer about the command: it may or may not have been carried out. */
+export function answerLost(err: unknown): boolean {
+  // Status 0: the request left or did not; no status arrived.
+  return !(err instanceof ApiError) || err.status === 0 || err.status === 408 || err.status >= 500;
+}
+
+/** Whether it cannot be told what happened: no answer, or a server error that names nothing known. */
+export function outcomeUnknown(err: unknown): boolean {
+  return answerLost(err) && !(err instanceof ApiError && err.status >= 500 && err.code in TEXTS);
+}
 
 export function commandErrorText(err: unknown, fallback: string): string {
   if (err instanceof ApiError && ['RUNTIME_BUSY', 'CAPACITY_INSUFFICIENT'].includes(err.code)) {

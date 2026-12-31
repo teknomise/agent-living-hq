@@ -5,6 +5,10 @@ interface Props {
   permissions: RuntimePermission[];
   busy: boolean;
   onReply: (requestId: string, decision: 'once' | 'reject') => void;
+  /** The request whose decision is on its way. */
+  deciding?: string | null;
+  /** Why nothing can be approved now; refusing stays possible. */
+  approveBlock?: string | null;
 }
 
 /**
@@ -12,10 +16,10 @@ interface Props {
  * keputusan yang ditawarkan: izinkan sekali, atau tolak. "Selalu izinkan" (aturan permanen)
  * sengaja tidak ada. Tidak ada kartu bila runtime tidak meminta apa pun.
  */
-export function RuntimePermissionCards({ permissions, busy, onReply }: Props) {
+export function RuntimePermissionCards({ permissions, busy, onReply, deciding = null, approveBlock = null }: Props) {
   if (permissions.length === 0) return null;
   return (
-    <div className="px-4 pb-2 space-y-2" aria-label="Permintaan izin OpenCode">
+    <div className="space-y-2" aria-label="Permintaan izin OpenCode">
       {permissions.map((p) => (
         <div
           key={p.id}
@@ -40,7 +44,7 @@ export function RuntimePermissionCards({ permissions, busy, onReply }: Props) {
           <div className="mt-2.5 flex gap-2">
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || deciding === p.id || approveBlock !== null}
               onClick={() => onReply(p.id, 'once')}
               className="rounded-md border border-emerald-500/60 px-3 py-1.5 text-[12px] font-medium text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-50"
             >
@@ -48,13 +52,18 @@ export function RuntimePermissionCards({ permissions, busy, onReply }: Props) {
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || deciding === p.id}
               onClick={() => onReply(p.id, 'reject')}
               className="rounded-md border border-red-500/60 px-3 py-1.5 text-[12px] font-medium text-red-400 hover:bg-red-500/10 disabled:opacity-50"
             >
               Tolak
             </button>
           </div>
+          {(deciding === p.id || approveBlock) && (
+            <p role="status" className="mt-1.5 text-[11.5px] text-amber-200">
+              {deciding === p.id ? 'Keputusan sedang dikirim…' : approveBlock}
+            </p>
+          )}
         </div>
       ))}
     </div>

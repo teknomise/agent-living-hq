@@ -1,4 +1,5 @@
-import { RuntimePermissionCards } from './RuntimePermissionCards';
+import { ControlDock, type DockHandlers } from './ControlDock';
+import { ContinuityPanel } from './ContinuityPanel';
 import {
   ExternalLink,
   Move,
@@ -33,8 +34,10 @@ interface InspectorPanelProps extends RequestDecisionActions {
   attentionRequests: AttentionRequest[];
   workItems: WorkItem[];
   evidenceRecords: EvidenceRecord[];
-  onReplyPermission?: (sessionId: string, requestId: string, decision: 'once' | 'reject') => void;
-  actionBusy?: boolean;
+  /** E05.07: the commands of the control dock of a runtime session. */
+  dock?: DockHandlers;
+  /** Why the last command was not taken, in the words of the server. */
+  sendError?: string | null;
   highlightedRequestId: string | null;
   scrollTrigger: number;
   onClose: () => void;
@@ -65,8 +68,8 @@ export function InspectorPanel({
   onWorkReviewDecision,
   expandedPopout,
   onTogglePopout,
-  onReplyPermission,
-  actionBusy = false,
+  dock,
+  sendError,
 }: InspectorPanelProps) {
   const sessionWorkItems = workItems.filter((w) => w.sessionId === session.id);
   const sessionEvidence = evidenceRecords.filter(
@@ -75,11 +78,11 @@ export function InspectorPanel({
   );
 
   const tabs: { id: InspectorTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'conversation', label: 'Conversation', icon: <MessageSquare className="w-3.5 h-3.5" /> },
-    { id: 'work', label: 'Work', icon: <Briefcase className="w-3.5 h-3.5" /> },
-    { id: 'files', label: 'Files', icon: <GitBranch className="w-3.5 h-3.5" /> },
-    { id: 'evidence', label: 'Evidence', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
-    { id: 'session', label: 'Session', icon: <UserCheck className="w-3.5 h-3.5" /> },
+    { id: 'conversation', label: 'Percakapan', icon: <MessageSquare className="w-3.5 h-3.5" /> },
+    { id: 'work', label: 'Tugas', icon: <Briefcase className="w-3.5 h-3.5" /> },
+    { id: 'files', label: 'Berkas', icon: <GitBranch className="w-3.5 h-3.5" /> },
+    { id: 'evidence', label: 'Bukti', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
+    { id: 'session', label: 'Sesi', icon: <UserCheck className="w-3.5 h-3.5" /> },
   ];
 
   const isLinkedAgent = Boolean(session.runtime || (session.agentId && session.agentName));
@@ -106,8 +109,9 @@ export function InspectorPanel({
               )}
             </h2>
           </div>
-          <p className="mt-1 text-[11px] font-mono text-hq-muted truncate select-all">
-            {session.id}
+          {/* Ids are under "Sesi", not here. */}
+          <p data-header-status className="mt-1 text-[11px] font-mono text-hq-muted truncate">
+            {session.statusLabel ?? session.status} · aktivitas terakhir {session.lastActivityAt}
           </p>
         </div>
 
@@ -115,8 +119,8 @@ export function InspectorPanel({
           <button
             type="button"
             onClick={onTogglePopout}
-            aria-label={expandedPopout ? 'Restore width' : 'Expand inspector'}
-            title={expandedPopout ? 'Restore width' : 'Expand inspector'}
+            aria-label={expandedPopout ? 'Kembalikan lebar' : 'Lebarkan panel'}
+            title={expandedPopout ? 'Kembalikan lebar' : 'Lebarkan panel'}
             className="p-1.5 rounded-md hover:bg-hq-elevated hover:text-hq-platinum transition-colors cursor-pointer"
           >
             <ExternalLink className="w-3.5 h-3.5" />
@@ -124,8 +128,8 @@ export function InspectorPanel({
           <button
             type="button"
             onClick={() => onChangeTab('session')}
-            aria-label="Session details"
-            title="Session details"
+            aria-label="Detail sesi"
+            title="Detail sesi"
             className="p-1.5 rounded-md hover:bg-hq-elevated hover:text-hq-platinum transition-colors cursor-pointer"
           >
             <Move className="w-3.5 h-3.5" />
@@ -133,8 +137,8 @@ export function InspectorPanel({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close inspector"
-            title="Close inspector"
+            aria-label="Tutup panel"
+            title="Tutup panel"
             className="p-1.5 rounded-md hover:bg-hq-elevated hover:text-hq-platinum transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -192,15 +196,23 @@ export function InspectorPanel({
             onViewEvidence={() => onChangeTab('evidence')}
             onWorkReviewDecision={onWorkReviewDecision}
           />
+          {activeTab === 'session' && session.runtime && <ContinuityPanel sessionId={session.id} />}
         </div>
       )}
 
-      {onReplyPermission && session.runtime && (
-        <RuntimePermissionCards
-          permissions={session.runtime.pendingPermissions}
-          busy={actionBusy}
-          onReply={(requestId, decision) => onReplyPermission(session.id, requestId, decision)}
+      {dock && (
+        <ControlDock
+          {...dock}
+          session={session}
+          attentionRequests={attentionRequests}
+          onDetails={() => onChangeTab('session')}
         />
+      )}
+
+      {sendError && (
+        <div role="alert" className="mx-3.5 my-1.5 rounded-lg border border-hq-red/55 bg-[#261216] px-3 py-2 text-[12px] text-hq-platinum">
+          {sendError}
+        </div>
       )}
 
       {/* Bottom Message Composer */}

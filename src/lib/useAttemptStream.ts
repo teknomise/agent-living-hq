@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { initialLiveState, reduceLive, type LiveStreamState } from './liveStream';
 
+/** What each running attempt has sent this page, so that leaving a session loses nothing. */
+const received = new Map<string, LiveStreamState>();
+
 /**
  * Subscribes to the Control Plane stream of ONE running attempt (Executor session id).
  * Every (re)connection starts from the server's authoritative snapshot; live events resume
@@ -22,8 +25,8 @@ export function useAttemptStream(
     let closed = false;
     let socket: WebSocket | null = null;
     let timer: number | undefined;
-    let headSeq = 0;
-    let current = initialLiveState(executorSessionId);
+    let current = received.get(executorSessionId) ?? initialLiveState(executorSessionId);
+    let headSeq = current.headSeq;
     setState(current);
 
     const apply = (frame: unknown) => {
@@ -33,6 +36,7 @@ export function useAttemptStream(
       const executorChanged = current.executorState !== next.executorState;
       const becameTerminal = !current.terminalEvent && next.terminalEvent;
       current = next;
+      received.set(executorSessionId, next);
       headSeq = next.headSeq;
       setState(next);
       if (becameTerminal || executorChanged) terminalRef.current();
@@ -53,6 +57,8 @@ export function useAttemptStream(
         }
       };
       socket.onclose = () => {
+        // The answer to our own close may come after another session is shown.
+        if (closed) return;
         current = { ...current, connected: false };
         setState(current);
         if (!closed && !current.terminalEvent) timer = window.setTimeout(connect, 1000);
@@ -67,5 +73,7 @@ export function useAttemptStream(
     };
   }, [executorSessionId]);
 
-  return state;
+  if (!executorSessionId) return null;
+  // The effect runs after the first render of another session: give what it already sent.
+  return state?.executorSessionId === executorSessionId ? state : (received.get(executorSessionId) ?? null);
 }

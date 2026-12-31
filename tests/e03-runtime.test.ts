@@ -225,7 +225,7 @@ function commProps(sessionList: ReturnType<typeof toAgentSession>[], extra: Part
     onSelectSession: noop,
     onFocusRequestInSession: noop,
     onSendMessage: noop,
-    onStopSession: noop,
+    dock: { busy: null, onStop: noop, onCheck: noop, onReply: noop, onAttention: noop },
     onPermissionDecision: noop,
     onUserInputReply: noop,
     onResolveBlockedRequest: noop,
@@ -237,11 +237,11 @@ function commProps(sessionList: ReturnType<typeof toAgentSession>[], extra: Part
 test('Communication: LIVE badge, Stop and composer reflect evidence; identity chain is shown', () => {
   const idle = renderToStaticMarkup(createElement(CommunicationWorkspace, commProps([toAgentSession(session(), null, 'owner')])));
   assert.ok(!/>LIVE</.test(idle), 'LIVE shown for a completed session');
-  assert.ok(!idle.includes('aria-label="Stop"'), 'Stop shown for a completed session');
-  assert.ok(idle.includes('Message OpenCode'), 'composer open for follow-up on a completed session');
+  assert.ok(!idle.includes('>Hentikan<'), 'Stop shown for a completed session');
+  assert.ok(idle.includes('Instruksi untuk OpenCode'), 'composer open for follow-up on a completed session');
   assert.ok(idle.includes('ses_d857bcaa9ffeVm6ZYkwLsA2T2h'), 'native id visible');
   assert.ok(idle.includes('UNVERIFIED'), 'unobserved model is labelled UNVERIFIED');
-  assert.ok(idle.includes('write: E03_NATIVE_PROOF.txt'.split(':')[0]) || idle.includes('tool activities'));
+  assert.ok(idle.includes('write: E03_NATIVE_PROOF.txt'.split(':')[0]) || idle.includes('aktivitas tool'));
 
   const runningSession = toAgentSession(
     session({ status: 'running' }, [attempt({ terminal: false, phase: 'RUNNING', output: null, ended_ms: null })]),
@@ -250,9 +250,9 @@ test('Communication: LIVE badge, Stop and composer reflect evidence; identity ch
   );
   const running = renderToStaticMarkup(createElement(CommunicationWorkspace, commProps([runningSession])));
   assert.ok(/>LIVE</.test(running), 'LIVE expected for an Executor-proven running process');
-  assert.ok(running.includes('aria-label="Stop"'));
+  assert.ok(running.includes('>Hentikan<'));
   assert.ok(running.includes('Eksekusi sedang berjalan'), 'composer blocked while running');
-  assert.ok(!running.includes('Message OpenCode'));
+  assert.ok(!running.includes('Instruksi untuk OpenCode'));
 });
 
 test('Communication: no session => the new-session form, never a fabricated session', () => {
@@ -260,7 +260,7 @@ test('Communication: no session => the new-session form, never a fabricated sess
     createElement(CommunicationWorkspace, commProps([], { activeSession: undefined, newSession: createElement('form', { 'aria-label': 'Sesi baru' }) })),
   );
   assert.ok(html.includes('aria-label="Sesi baru"'));
-  assert.ok(!html.includes('Context Inspector'));
+  assert.ok(!html.includes('data-detail-panel') && !html.includes('Context Inspector'));
 });
 
 test('browser->server contract: only workspace id, prompt and request id leave the browser', async () => {
@@ -350,14 +350,14 @@ test('permission card appears only for a real runtime request and offers once/re
   assert.equal(ui.runtime?.pendingPermissions[0].patch, '+ONE');
   assert.ok((ui.workingLabel ?? '').includes('menunggu keputusan izin'));
   const html = renderToStaticMarkup(
-    createElement(CommunicationWorkspace, commProps([ui], { onReplyPermission: () => undefined })),
+    createElement(CommunicationWorkspace, commProps([ui])),
   );
   assert.ok(html.includes('OpenCode meminta izin: edit'));
   assert.ok(html.includes('Izinkan sekali') && html.includes('Tolak'));
   assert.ok(!/selalu|always/i.test(html.slice(html.indexOf('Permintaan izin OpenCode'))), 'no permanent-rule button');
   // No pending request => no card at all (never fabricated).
   const none = toAgentSession(session({ status: 'running' }, [attempt({ phase: 'RUNNING', terminal: false, output: null, ended_ms: 0 })]), null, 'owner');
-  const htmlNone = renderToStaticMarkup(createElement(CommunicationWorkspace, commProps([none], { onReplyPermission: () => undefined })));
+  const htmlNone = renderToStaticMarkup(createElement(CommunicationWorkspace, commProps([none])));
   assert.ok(!htmlNone.includes('Permintaan izin OpenCode'));
   // A finished session never shows stale requests.
   const done = toAgentSession(session({ status: 'completed', pending_permissions: [{ id: 'per_9', action: 'edit' }] }), null, 'owner');

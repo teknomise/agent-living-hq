@@ -238,6 +238,8 @@ export interface ServerSession {
   work_context?: ServerWorkContext | null;
   acceptance?: ServerAcceptance;
   lifecycle?: ServerLifecycle | null;
+  /** E04.06: the latest command of this session, from the command ledger. */
+  command?: { type: string; state: string; attempt_id: string | null; target: string | null } | null;
   resources?: ServerAttemptResources | null;
   queue?: ServerQueue | null;
   workspace_reservation?: ServerWorkspaceReservation | null;
@@ -252,6 +254,8 @@ export interface ServerAttemptSummary {
   terminal: boolean;
   executor_session_id: string | null;
   started_ms?: number;
+  /** E05 batch 3.1: the beginning of the latest instruction, for the list of sessions. */
+  prompt?: string;
 }
 
 export interface ServerAttentionMark {
@@ -352,6 +356,14 @@ async function request<T>(
   return parsed as T;
 }
 
+export interface QuotaImpact {
+  model: string;
+  /** The caller's sessions whose queued work waits for the model. */
+  sessions: number;
+  /** Work of another account waits for it too, so it cannot be lifted by the caller. */
+  shared: boolean;
+}
+
 export const api = {
   health(): Promise<HealthInfo> {
     return request<HealthInfo>('GET', '/healthz');
@@ -406,10 +418,12 @@ export const api = {
       ...(task && (task.scope || task.acceptance) ? { task } : {}),
     });
   },
-  sendMessage(id: string, prompt: string, clientRequestId: string): Promise<ServerSession> {
+  /** `attemptId`: the latest attempt on the screen; the server refuses it when a later one exists. */
+  sendMessage(id: string, prompt: string, clientRequestId: string, attemptId?: string | null): Promise<ServerSession> {
     return request('POST', `/sessions/${encodeURIComponent(id)}/messages`, {
       prompt,
       client_request_id: clientRequestId,
+      ...(attemptId ? { attempt_id: attemptId } : {}),
     });
   },
   replyPermission(
@@ -430,8 +444,17 @@ export const api = {
   acknowledgeAttention(id: string): Promise<ServerAttentionItem> {
     return request('POST', `/attention/${encodeURIComponent(id)}/acknowledge`, {});
   },
-  respondAttention(id: string, action: 'approve_once' | 'reject' | 'dismiss' | 'retry_now'): Promise<ServerAttentionItem> {
-    return request('POST', `/attention/${encodeURIComponent(id)}/respond`, { action });
+  respondAttention(
+    id: string,
+    action: 'approve_once' | 'reject' | 'dismiss' | 'retry_now',
+    /** For `retry_now`: the number of sessions the person was told it reaches. */
+    affected?: number,
+  ): Promise<ServerAttentionItem> {
+    return request('POST', `/attention/${encodeURIComponent(id)}/respond`, { action, affected });
+  },
+  /** One item; an active quota item also says what lifting its hold reaches. */
+  attentionItem(id: string): Promise<ServerAttentionItem & { impact?: QuotaImpact }> {
+    return request('GET', `/attention/${encodeURIComponent(id)}`);
   },
   continuity(sessionId: string): Promise<ServerContinuity> {
     return request('GET', `/sessions/${encodeURIComponent(sessionId)}/continuity`);

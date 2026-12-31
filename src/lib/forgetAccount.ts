@@ -9,11 +9,15 @@ export interface KeyStore {
 
 export const UI_STATE_KEY = 'ahq.ui.v1';
 export const NOTIFIED_KEY = 'ahq.notified.v1';
+export const DRAFTS_KEY = 'ahq.drafts.v1';
+export const SENDS_KEY = 'ahq.sends.v1';
 const UNANSWERED = 'ahq.unanswered.';
 
 /** The view (which session, which panels) and what was already announced. */
 export function forgetView(session: KeyStore, local: KeyStore): void {
   session.removeItem(UI_STATE_KEY);
+  session.removeItem(DRAFTS_KEY);
+  session.removeItem(SENDS_KEY);
   local.removeItem(NOTIFIED_KEY);
 }
 

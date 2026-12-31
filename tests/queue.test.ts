@@ -91,8 +91,9 @@ test('work cancelled in the queue is not said to have been stopped', () => {
   });
   const shown = toAgentSession(s, null, 'u');
   assert.equal((shown.timeline[0] as { deliveryStatus?: string }).deliveryStatus, undefined);
-  const said = shown.timeline[1] as { text: string };
-  assert.match(said.text, /tidak ada proses yang pernah dijalankan/);
+  const said = shown.timeline[1] as { notices: { title: string }[] };
+  assert.equal(said.notices.length, 1);
+  assert.match(said.notices[0].title, /tidak ada proses yang pernah dijalankan/);
   assert.deepEqual(shown.runtime?.resources[0], ['Antrean', 'dibatalkan']);
 });
 

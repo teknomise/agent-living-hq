@@ -1,7 +1,6 @@
 import { ContinuityPanel } from './ContinuityPanel';
 import { SessionBadgeMark } from './SessionBadgeMark';
-import { AttentionCards } from './AttentionCards';
-import { RuntimePermissionCards } from './RuntimePermissionCards';
+import { ControlDock, type DockHandlers } from './ControlDock';
 import { useState, type ReactNode } from 'react';
 import {
   PanelLeftOpen,
@@ -15,11 +14,9 @@ import {
   LayoutList,
   Link2Off,
   Bot,
-  Terminal,
   ArrowUpRight,
   CheckCircle2,
   Clock,
-  Square,
 } from 'lucide-react';
 import {
   AgentSession,
@@ -30,7 +27,8 @@ import {
   TaskItem,
   WorkItem,
 } from '../types/agentHq';
-import { SessionNavigator } from './SessionNavigator';
+import { CommsSessionList } from './CommsSessionList';
+import { CommsDetailPanel } from './CommsDetailPanel';
 import {
   ConversationTimeline,
   MessageComposer,
@@ -59,11 +57,13 @@ interface CommunicationWorkspaceProps extends RequestDecisionActions {
   onFocusRequestInSession: (req: AttentionRequest) => void;
   draft?: SessionDraftState;
   onDraftChange?: (sessionId: string, next: SessionDraftState) => void;
-  onSendMessage: (sessionId: string, text: string) => void;
-  /** E03: stop the running native execution (cancellation goes through the Executor). */
-  onStopSession?: (sessionId: string) => void;
-  onReplyPermission?: (sessionId: string, requestId: string, decision: 'once' | 'reject') => void;
-  actionBusy?: boolean;
+  onSendMessage: (sessionId: string, text: string) => void | Promise<unknown>;
+  /** Why the last instruction or decision was not taken, in the words of the server. */
+  sendError?: string | null;
+  /** E05.07: the commands of the control dock of a runtime session. */
+  dock?: DockHandlers;
+  /** The session that was open is still being read: nothing else is shown in its place. */
+  loading?: boolean;
   /** E03: when present, replaces the conversation area with the new-session form. */
   newSession?: ReactNode;
 }
@@ -87,10 +87,10 @@ export function CommunicationWorkspace({
   draft,
   onDraftChange,
   onSendMessage,
-  onStopSession,
-  onReplyPermission,
-  actionBusy = false,
+  sendError,
+  dock,
   newSession,
+  loading = false,
   onPermissionDecision,
   onUserInputReply,
   onResolveBlockedRequest,
@@ -101,7 +101,7 @@ export function CommunicationWorkspace({
     return (
       <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-hq-deep">
         {sessions.length > 0 && navigatorOpen && (
-          <SessionNavigator
+          <CommsSessionList
             sessions={sessions}
             activeSessionId={activeSession?.id ?? ''}
             attentionRequests={attentionRequests}
@@ -110,6 +110,25 @@ export function CommunicationWorkspace({
           />
         )}
         {newSession}
+      </div>
+    );
+  }
+  if (!activeSession && loading) {
+    // The list stays, so another session can be chosen while this one is slow to come.
+    return (
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden bg-hq-deep">
+        {sessions.length > 0 && navigatorOpen && (
+          <CommsSessionList
+            sessions={sessions}
+            activeSessionId=""
+            attentionRequests={attentionRequests}
+            onSelectSession={onSelectSession}
+            onCollapse={onToggleNavigator}
+          />
+        )}
+        <div className="flex-1 flex items-center justify-center p-6">
+          <p role="status" data-restoring className="text-sm text-hq-platinum/80">Memuat sesi…</p>
+        </div>
       </div>
     );
   }
@@ -132,16 +151,16 @@ export function CommunicationWorkspace({
   }
   const isLinkedAgent = Boolean(activeSession.runtime || (activeSession.agentId && activeSession.agentName));
   const sessionTitle = isLinkedAgent
-    ? `${activeSession.agentName} · ${activeSession.project}`
-    : `Unlinked Session · ${activeSession.id.slice(0, 8)}`;
+    ? activeSession.agentName
+    : `Sesi tanpa agen · ${activeSession.id.slice(0, 8)}`;
+  const headerButton =
+    'inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11.5px] font-medium cursor-pointer disabled:opacity-50';
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-hq-deep">
-      {/* Three-Column Coordinated Workspace — full vertical height reclaimed */}
-      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
-      {/* Left Region: Collapsible Session Navigator */}
+    <div className="flex-1 min-h-0 flex overflow-hidden relative bg-hq-deep">
+      {/* Left: the sessions. On a narrow screen it takes the whole width. */}
       {navigatorOpen && (
-        <SessionNavigator
+        <CommsSessionList
           sessions={sessions}
           activeSessionId={activeSession.id}
           attentionRequests={attentionRequests}
@@ -150,131 +169,57 @@ export function CommunicationWorkspace({
         />
       )}
 
-      {/* Center Region: Expanded Conversation Workspace */}
-      <section className="flex-1 min-w-0 flex flex-col bg-hq-deep min-h-[460px] md:min-h-0">
-        {/* Session Conversation Header */}
-        <div className="px-4 py-3 border-b border-hq-gunmetal/55 hq-surface-header hq-brushed-overlay flex items-center justify-between gap-3 shrink-0">
+      {/* Center: the conversation, as wide as the rest allows. */}
+      <section data-conversation-pane className={`flex-1 min-w-0 flex-col bg-hq-deep min-h-0 ${navigatorOpen ? 'hidden md:flex' : 'flex'}`}>
+        <div className="px-3 md:px-4 py-2.5 border-b border-hq-gunmetal/55 hq-surface-header hq-brushed-overlay flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             {!navigatorOpen && (
               <button
                 type="button"
                 onClick={onToggleNavigator}
-                aria-label="Expand Session Navigator"
-                title="Show Session Navigator"
-                className="p-1.5 rounded-lg bg-[#122232] hover:bg-hq-steel border border-hq-gunmetal/65 text-hq-gold-warm hover:text-hq-gold-primary transition-colors cursor-pointer shrink-0"
+                aria-label="Buka daftar sesi"
+                title="Buka daftar sesi"
+                className="p-1.5 rounded-lg bg-[#122232] hover:bg-hq-steel border border-hq-gunmetal/65 text-hq-gold-warm cursor-pointer shrink-0"
               >
                 <PanelLeftOpen className="w-4 h-4" />
               </button>
             )}
             <div className="min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <SessionBadgeMark badge={activeSession.stateBadge} />
-              <h2 className="font-display text-[14.5px] font-bold text-hq-platinum truncate">
-                {sessionTitle}
-              </h2>
-              {!isLinkedAgent && (
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-hq-steel border border-hq-gunmetal/70 text-[10.5px] text-hq-platinum shrink-0">
-                  <Link2Off className="w-3 h-3 text-hq-muted" />
-                  <span>Unlinked session</span>
+              <div className="flex items-center gap-2 min-w-0">
+                {/* On a phone the status in the line below says it. */}
+                <span className="hidden sm:contents">
+                  <SessionBadgeMark badge={activeSession.stateBadge} />
                 </span>
-              )}
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] font-mono text-hq-muted">
-              <span className="select-all truncate">{activeSession.id}</span>
-              <span aria-hidden="true">·</span>
-              <span>{activeSession.sessionMeta.branch}</span>
-              <span aria-hidden="true">·</span>
-              <span>Last activity: {activeSession.lastActivityAt}</span>
-            </div>
+                <h2 className="font-display text-[14.5px] font-bold text-hq-platinum truncate">{sessionTitle}</h2>
+                {!isLinkedAgent && <Link2Off aria-hidden="true" className="w-3.5 h-3.5 text-hq-muted shrink-0" />}
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-mono text-hq-muted min-w-0">
+                <span className="truncate">{activeSession.project}</span>
+                <span aria-hidden="true">·</span>
+                <span data-header-status className="text-hq-platinum whitespace-nowrap">
+                  {activeSession.statusLabel ?? activeSession.status}
+                </span>
+                <span aria-hidden="true" className="hidden lg:inline">·</span>
+                <span className="hidden lg:inline whitespace-nowrap">aktivitas terakhir {activeSession.lastActivityAt}</span>
+              </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-mono ${
-                activeSession.status === 'needs-you'
-                  ? 'bg-[#2A2213] border-hq-gold-warm/80 text-hq-gold-primary'
-                  : activeSession.status === 'live'
-                  ? 'bg-[#0D221A] border-hq-green/45 text-hq-green'
-                  : activeSession.status === 'disconnected'
-                  ? 'bg-[#261216] border-hq-red/45 text-hq-red'
-                  : activeSession.status === 'queued'
-                  ? 'bg-transparent border-dashed border-hq-muted text-hq-platinum'
-                  : 'bg-[#122232] border-hq-gunmetal/65 text-hq-platinum'
-              }`}
-            >
-              {activeSession.statusLabel ?? activeSession.status}
-            </span>
-
-            {activeSession.runtime?.queue && onStopSession && (
-              <button
-                type="button"
-                onClick={() => onStopSession(activeSession.id)}
-                disabled={actionBusy || !activeSession.runtime.queue.canCancel}
-                title="Keluarkan instruksi ini dari antrean; belum ada proses yang dijalankan"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#122232] hover:bg-hq-steel border border-hq-gunmetal/65 text-[11.5px] font-medium text-hq-platinum transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Batalkan antrean</span>
-              </button>
-            )}
-
-            {activeSession.runtime?.running && onStopSession && (
-              <button
-                type="button"
-                onClick={() => onStopSession(activeSession.id)}
-                disabled={actionBusy || activeSession.runtime.lifecycle?.canStop === false}
-                aria-label="Stop"
-                title={
-                  activeSession.runtime.lifecycle?.canStop === false
-                    ? 'Penghentian tidak tersedia pada keadaan runtime saat ini'
-                    : 'Hentikan eksekusi (lewat Executor, pohon proses diverifikasi)'
-                }
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#261216] hover:bg-[#341a1f] border border-hq-red/45 text-[11.5px] font-medium text-hq-red transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Square className="w-3.5 h-3.5" />
-                <span>Stop</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={onToggleInspector}
               aria-expanded={inspectorOpen}
-              title={inspectorOpen ? 'Collapse Context Inspector' : 'Expand Context Inspector'}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#122232] hover:bg-hq-steel border border-hq-gunmetal/65 text-[11.5px] font-medium text-hq-platinum transition-colors cursor-pointer"
+              aria-label="Detail sesi"
+              title={inspectorOpen ? 'Tutup detail sesi' : 'Buka detail sesi'}
+              className={`${headerButton} bg-[#122232] hover:bg-hq-steel border-hq-gunmetal/65 text-hq-platinum`}
             >
-              {inspectorOpen ? (
-                <>
-                  <PanelRightClose className="w-3.5 h-3.5 text-hq-muted" />
-                  <span className="hidden xl:inline">Hide Inspector</span>
-                </>
-              ) : (
-                <>
-                  <PanelRightOpen className="w-3.5 h-3.5 text-hq-gold-primary" />
-                  <span>Context Inspector</span>
-                </>
-              )}
+              {inspectorOpen ? <PanelRightClose className="w-3.5 h-3.5 text-hq-muted" /> : <PanelRightOpen className="w-3.5 h-3.5 text-hq-gold-primary" />}
+              <span className="hidden sm:inline">Detail</span>
             </button>
           </div>
         </div>
 
-        {/* Observed Activity Strip (grounded status only) */}
-        {(activeSession.workingLabel || activeSession.lastActivitySummary) && (
-          <div className="px-4 py-1.5 bg-hq-canvas border-b border-hq-gunmetal/45 flex items-center justify-between gap-2 text-[11.5px] shrink-0">
-            <div className="flex items-center gap-2 min-w-0 text-hq-platinum">
-              <Terminal className="w-3.5 h-3.5 text-hq-gold-primary shrink-0" />
-              <span className="truncate">
-                {activeSession.workingLabel ?? activeSession.lastActivitySummary}
-              </span>
-            </div>
-            <span className="text-[10.5px] font-mono text-hq-muted uppercase shrink-0">
-              {activeSession.roomId}
-            </span>
-          </div>
-        )}
-
-        {/* Readable Expanded Timeline */}
         <ConversationTimeline
           session={activeSession}
           currentUsername={currentUsername}
@@ -293,22 +238,24 @@ export function CommunicationWorkspace({
           onWorkReviewDecision={onWorkReviewDecision}
         />
 
-        <AttentionCards
-          requests={attentionRequests}
-          sessionId={activeSession.id}
-          busy={actionBusy ?? false}
-          onAction={onResolveBlockedRequest}
-        />
-
-        {activeSession.runtime && onReplyPermission && (
-          <RuntimePermissionCards
-            permissions={activeSession.runtime.pendingPermissions}
-            busy={actionBusy}
-            onReply={(requestId, decision) => onReplyPermission(activeSession.id, requestId, decision)}
+        {/* What waits for a decision and what can be done now, always above the composer. */}
+        {dock && (
+          <ControlDock
+            {...dock}
+            session={activeSession}
+            attentionRequests={attentionRequests}
+            onDetails={() => {
+              if (!inspectorOpen) onToggleInspector();
+            }}
           />
         )}
 
-        {/* Message Composer */}
+        {sendError && (
+          <div role="alert" className="mx-3.5 max-w-3xl md:w-full md:mx-auto rounded-lg border border-hq-red/55 bg-[#261216] px-3 py-2 text-[12px] text-hq-platinum">
+            {sendError}
+          </div>
+        )}
+
         <MessageComposer
           session={activeSession}
           wideLayout
@@ -318,24 +265,26 @@ export function CommunicationWorkspace({
         />
       </section>
 
-      {/* Right Region: Collapsible Context Inspector */}
-      {inspectorOpen && (
-        <SessionContextInspector
-          session={activeSession}
-          currentUsername={currentUsername}
-          contextTab={contextTab}
-          onChangeContextTab={setContextTab}
-          attentionRequests={attentionRequests}
-          workItems={workItems}
-          evidenceRecords={evidenceRecords}
-          tasks={tasks}
-          highlightedRequestId={highlightedRequestId}
-          onClose={onToggleInspector}
-          onFocusRequestInSession={onFocusRequestInSession}
-          onWorkReviewDecision={onWorkReviewDecision}
-        />
-      )}
-      </div>
+      {/* Right: details, opened when wanted. */}
+      {inspectorOpen &&
+        (activeSession.runtime ? (
+          <CommsDetailPanel session={activeSession} onClose={onToggleInspector} />
+        ) : (
+          <SessionContextInspector
+            session={activeSession}
+            currentUsername={currentUsername}
+            contextTab={contextTab}
+            onChangeContextTab={setContextTab}
+            attentionRequests={attentionRequests}
+            workItems={workItems}
+            evidenceRecords={evidenceRecords}
+            tasks={tasks}
+            highlightedRequestId={highlightedRequestId}
+            onClose={onToggleInspector}
+            onFocusRequestInSession={onFocusRequestInSession}
+            onWorkReviewDecision={onWorkReviewDecision}
+          />
+        ))}
     </div>
   );
 }

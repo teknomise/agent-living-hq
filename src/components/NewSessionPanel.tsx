@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { capacityView } from '../lib/resources';
 import { useCapacity } from '../lib/useCapacity';
 
@@ -9,16 +9,19 @@ interface NewSessionPanelProps {
   error: string | null;
   onCreate: (prompt: string, task?: { scope?: string; acceptance?: string }) => void;
   onCancel?: () => void;
+  /** The form holds other words than before: it was opened, or typed in. */
+  onEdit: () => void;
 }
 
 /**
  * Start a native OpenCode session. The browser sends ONLY the registered workspace id (chosen in
  * the workspace selector) and the instruction text; the server resolves the directory.
  */
-export function NewSessionPanel({ workspaceName, busy, error, onCreate, onCancel }: NewSessionPanelProps) {
+export function NewSessionPanel({ workspaceName, busy, error, onCreate, onCancel, onEdit }: NewSessionPanelProps) {
   const [prompt, setPrompt] = useState('');
   const [scope, setScope] = useState('');
   const [acceptance, setAcceptance] = useState('');
+  useEffect(() => onEdit(), []);
   const room = useCapacity();
   const capacity = room && capacityView(room);
   const canStart = Boolean(workspaceName) && prompt.trim().length > 0 && !busy;
@@ -50,21 +53,30 @@ export function NewSessionPanel({ workspaceName, busy, error, onCreate, onCancel
           aria-label="Instruksi pekerjaan"
           rows={4}
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => {
+            onEdit();
+            setPrompt(e.target.value);
+          }}
           placeholder="Tulis instruksi pekerjaan untuk OpenCode…"
           className="w-full resize-y rounded border border-hq-gunmetal/70 bg-transparent px-3 py-2 text-[13px] text-hq-platinum focus:outline-none focus:border-hq-gold-warm"
         />
         <input
           aria-label="Lingkup pekerjaan (opsional)"
           value={scope}
-          onChange={(e) => setScope(e.target.value)}
+          onChange={(e) => {
+            onEdit();
+            setScope(e.target.value);
+          }}
           placeholder="Lingkup / di luar lingkup (opsional)"
           className="w-full rounded border border-hq-gunmetal/70 bg-transparent px-3 py-1.5 text-[12px] text-hq-platinum focus:outline-none focus:border-hq-gold-warm"
         />
         <input
           aria-label="Kriteria selesai (opsional)"
           value={acceptance}
-          onChange={(e) => setAcceptance(e.target.value)}
+          onChange={(e) => {
+            onEdit();
+            setAcceptance(e.target.value);
+          }}
           placeholder="Kriteria selesai (opsional)"
           className="w-full rounded border border-hq-gunmetal/70 bg-transparent px-3 py-1.5 text-[12px] text-hq-platinum focus:outline-none focus:border-hq-gold-warm"
         />

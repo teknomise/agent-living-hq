@@ -61,7 +61,7 @@ export function ContinuityPanel({ sessionId }: { sessionId: string }) {
             <>
               <div className="text-hq-platinum">
                 Revisi {checkpoint.revision} · {checkpointReason(checkpoint.reason)} ·{' '}
-                {new Date(checkpoint.created_ms).toLocaleTimeString()}
+                {new Date(checkpoint.created_ms).toLocaleTimeString('id-ID')}
               </div>
               <div className="text-hq-muted break-words">
                 Posisi: instruksi ke-{checkpoint.attempt_no} ({checkpoint.phase})

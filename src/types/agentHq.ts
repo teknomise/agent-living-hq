@@ -1,3 +1,4 @@
+import type { ControlState } from '../lib/controls';
 export type FloorId = 'all' | 'F3' | 'F2' | 'F1';
 
 export type RoomId =
@@ -58,10 +59,20 @@ export interface AccountIdentity {
 export interface ToolActivity {
   id: string;
   title: string;
-  status: 'done' | 'running' | 'pending';
+  /** E05 batch 3.1: only 'done' is a success. */
+  status: 'done' | 'failed' | 'denied' | 'running' | 'pending' | 'waiting' | 'interrupted' | 'unknown';
+  /** What the tool answered, as the runtime reported it. */
+  output?: string;
   icon: 'doc' | 'search' | 'flask' | 'terminal' | 'shield';
   duration: string;
   detail: string;
+}
+
+export interface TurnNotice {
+  tone: 'error' | 'warn' | 'info';
+  title: string;
+  /** The words of the runtime, kept as they came. */
+  details?: string[];
 }
 
 export interface AcceptanceCriterion {
@@ -155,6 +166,8 @@ export type ConversationTimelineItem =
   | {
       id: string;
       kind: 'user_message';
+      /** The number of the instruction in its session (E05 batch 3.1). */
+      turn?: number;
       authorName: string;
       text: string;
       timestamp?: string;
@@ -166,6 +179,12 @@ export type ConversationTimelineItem =
       authorName: string;
       text: string;
       activities?: ToolActivity[];
+      /** E05 batch 3.1: failures and limits, said once each, apart from what the agent wrote. */
+      notices?: TurnNotice[];
+      /** How and when the turn ended. */
+      footer?: string;
+      /** The answer is still arriving. */
+      streaming?: boolean;
       followUpText?: string;
       timestamp?: string;
     }
@@ -226,10 +245,14 @@ export interface RuntimeIdentity {
   eventCursor: number;
   createdMs: number;
   lastActivityMs: number;
+  /** E05 batch 3.1: why no further instruction can be sent now; null = it can. */
+  sendBlock: string | null;
   /** True when the latest attempt is not terminal (a stop request makes sense). */
   running: boolean;
   /** True when the latest attempt is terminal and a native id exists (follow-up allowed). */
   canFollowUp: boolean;
+  /** E05.07: state, connection, freshness and the commands the control dock offers. */
+  control: ControlState;
   /** Izin yang menunggu keputusan manusia (kosong = tidak ada). */
   pendingPermissions: RuntimePermission[];
   /** Konteks kerja yang disimpan server (tujuan, lingkup, kriteria). */

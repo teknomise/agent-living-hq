@@ -1,7 +1,7 @@
 import type { SessionBadge } from '../lib/sessionBadge';
 
 const TONE = {
-  live: 'bg-[#D9483B] text-white shadow-sm',
+  live: 'bg-[#C0392B] text-white shadow-sm',
   quiet: 'bg-hq-steel border border-hq-gunmetal/70 text-hq-platinum',
   warn: 'bg-[#2A2416] border border-hq-gold-warm/75 text-hq-gold-primary',
 };

@@ -20,6 +20,10 @@ export interface ParsedRun {
   /** Event objects whose `type` this parser does not know (counted, not rendered as content). */
   unknownEvents: number;
   nativeSessionId: string | null;
+  /** E05.07: the runtime reported that a permission request was answered with "reject". */
+  denied: boolean;
+  /** The provider refused for a used-up allowance, by the type of its error. */
+  limited: boolean;
 }
 
 // eslint-disable-next-line no-control-regex
@@ -58,6 +62,8 @@ interface ApiParseState {
   toolIndex: Map<string, number>;
   toolName: Map<string, string>;
   toolStart: Map<string, number>;
+  /** Permission request id -> the tool that asked. */
+  asked: Map<string, string>;
 }
 
 function contentText(content: unknown): string {
@@ -85,6 +91,21 @@ function applyApiEvent(run: ParsedRun, st: ApiParseState, event: Record<string, 
     }
     run.activities[idx] = { ...run.activities[idx], ...patch };
   };
+  if (type === 'permission.asked') {
+    const source = (data.source ?? {}) as { id?: unknown };
+    if (typeof data.id === 'string' && typeof source.id === 'string') st.asked.set(data.id, source.id);
+    return true;
+  }
+  if (type === 'permission.replied') {
+    if (data.reply !== 'reject') return true;
+    run.denied = true;
+    // The tool that asked; without that word, only one open tool can be meant.
+    const open = run.activities.filter((a) => a.status === 'running' || a.status === 'pending');
+    const id = st.asked.get(String(data.requestID ?? '')) ?? (open.length === 1 ? open[0].id : undefined);
+    const idx = id === undefined ? undefined : st.toolIndex.get(id);
+    if (idx !== undefined) run.activities[idx] = { ...run.activities[idx], status: 'denied', detail: 'ditolak' };
+    return true;
+  }
   switch (type) {
     case 'session.text.delta': {
       const delta = typeof data.delta === 'string' ? data.delta : '';
@@ -117,10 +138,16 @@ function applyApiEvent(run: ParsedRun, st: ApiParseState, event: Record<string, 
     case 'session.tool.error': {
       const started = st.toolStart.get(toolId);
       const ms = started && created >= started ? created - started : null;
-      const output = contentText(data.content) || (typeof data.message === 'string' ? data.message : '');
+      const error = (data.error ?? {}) as { message?: unknown };
+      const output =
+        contentText(data.content) ||
+        (typeof data.message === 'string' ? data.message : '') ||
+        (typeof error.message === 'string' ? error.message : '');
       const failed = type !== 'session.tool.success';
+      const refused = failed && run.activities[st.toolIndex.get(toolId) ?? -1]?.status === 'denied';
       upsertTool({
-        status: 'done',
+        status: refused ? 'denied' : failed ? 'failed' : 'done',
+        output: output || undefined,
         duration: ms === null ? '—' : ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`,
         detail: failed ? `error — ${output || 'tool failed'}` : output || 'completed',
       });
@@ -139,16 +166,21 @@ function applyApiEvent(run: ParsedRun, st: ApiParseState, event: Record<string, 
     case 'session.step.failed':
     case 'session.execution.failed': {
       const err = (data.error ?? {}) as Record<string, unknown>;
+      // The same types the server holds a model back for (quota.rs).
+      if (typeof err.type === 'string' && /^provider\.(quota|free-limit|go-limit|budget-limit|model-budget-limit|chatgpt-limit|chatgpt-workspace-limit)$/.test(err.type)) run.limited = true;
       const msg =
         (typeof data.message === 'string' && data.message) ||
         (typeof data.reason === 'string' && data.reason) ||
         (typeof err.message === 'string' && err.message) ||
         'runtime error';
-      run.errors.push(msg);
+      // After a refusal the runtime says only that it was interrupted: that is the refusal again.
+      if (run.denied && /^(step interrupted|permission rejected)$/i.test(msg)) return true;
+      // The runtime reports one failure for the step and again for the execution.
+      if (!run.errors.includes(msg)) run.errors.push(msg);
       return true;
     }
     default:
-      // execution.started/succeeded/interrupted, usage, inbox, permission.*: lifecycle evidence,
+      // execution.started/succeeded/interrupted, usage, inbox: lifecycle evidence,
       // not content. Counted as known so they never inflate unknownEvents.
       return true;
   }
@@ -166,8 +198,10 @@ export function parseOpenCodeOutput(text: string, opts: { complete?: boolean } =
     tokens: { input: 0, output: 0, reasoning: 0 },
     unknownEvents: 0,
     nativeSessionId: null,
+    denied: false,
+    limited: false,
   };
-  const apiState: ApiParseState = { textIndex: new Map(), toolIndex: new Map(), toolName: new Map(), toolStart: new Map() };
+  const apiState: ApiParseState = { textIndex: new Map(), toolIndex: new Map(), toolName: new Map(), toolStart: new Map(), asked: new Map() };
   const lines = text.replace(ANSI, '').split(/\r?\n/);
   // While streaming, the last line may be an unfinished JSON object: wait for its newline.
   const lastIndex = lines.length - 1;
@@ -220,7 +254,8 @@ export function parseOpenCodeOutput(text: string, opts: { complete?: boolean } =
         run.activities.push({
           id,
           title: target ? `${tool}: ${target}` : tool,
-          status: status === 'completed' || status === 'error' ? 'done' : status === 'running' ? 'running' : 'pending',
+          status: status === 'completed' ? 'done' : status === 'error' ? 'failed' : status === 'running' ? 'running' : 'pending',
+          output: output || undefined,
           icon: iconFor(tool),
           duration: duration(state.time),
           detail: status === 'error' ? `error — ${output || 'tool failed'}` : output || String(status ?? 'pending'),
@@ -235,7 +270,7 @@ export function parseOpenCodeOutput(text: string, opts: { complete?: boolean } =
           (typeof err.message === 'string' && err.message) ||
           (typeof err.name === 'string' && err.name) ||
           'runtime error';
-        run.errors.push(msg);
+        if (!run.errors.includes(msg)) run.errors.push(msg);
         break;
       }
       default:

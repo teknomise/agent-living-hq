@@ -24,6 +24,10 @@ export interface LiveStreamState {
   duplicatesIgnored: number;
   /** Set when the snapshot baseline may not hold the whole transcript. */
   baselineTruncated: boolean;
+  /** Part of what the running attempt printed is not held here; it is all there once it ends. */
+  missing: boolean;
+  /** Something is absent in the middle, so the end of a tool may never have been seen. */
+  hole: boolean;
   /** Executor state named by the last lifecycle frame (E04.02); null = nothing unusual was told. */
   executorState: string | null;
 }
@@ -43,11 +47,32 @@ export function initialLiveState(executorSessionId: string): LiveStreamState {
     gaps: 0,
     duplicatesIgnored: 0,
     baselineTruncated: false,
+    missing: false,
+    hole: false,
     executorState: null,
   };
 }
 
 const TAIL_LIMIT = 16384;
+
+/** A tail at its limit is only the end; a first line cut in half is not an event. */
+function whole(tail: string): { text: string; cut: boolean } {
+  if (tail.length < TAIL_LIMIT) return { text: tail, cut: false };
+  if (tail.startsWith('{')) return { text: tail, cut: true };
+  const at = tail.indexOf('\n');
+  return { text: at < 0 ? '' : tail.slice(at + 1), cut: true };
+}
+
+/** A later snapshot holds only the end: what was already received stays (E05 batch 3.1). */
+function joined(held: string, tail: string): { text: string; hole: boolean } {
+  // Only a transcript of one event per line can be joined; anything else is replaced as before.
+  if (!held.startsWith('{') || !tail.startsWith('{')) return { text: tail, hole: false };
+  const first = tail.slice(0, tail.indexOf('\n') + 1);
+  const at = first ? held.lastIndexOf(first) : -1;
+  if (at >= 0) return { text: held.slice(0, at) + tail, hole: false };
+  if (tail.startsWith(held)) return { text: tail, hole: false };
+  return { text: held + (held.endsWith('\n') ? '' : '\n') + tail, hole: tail.length > 0 };
+}
 
 export function reduceLive(state: LiveStreamState, frame: unknown): LiveStreamState {
   if (!frame || typeof frame !== 'object') return state;
@@ -58,13 +83,23 @@ export function reduceLive(state: LiveStreamState, frame: unknown): LiveStreamSt
       const snap = (msg.kind === 'snapshot' ? msg : msg.snapshot ?? {}) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
       const tail = typeof snap.output_tail === 'string' ? snap.output_tail : '';
       const phase = typeof snap.phase === 'string' ? snap.phase : null;
+      const seq = Number(msg.cursor?.stream_seq ?? 0);
+      const trimmed = whole(tail);
+      const merged = joined(state.hasSnapshot ? state.text : '', trimmed.text);
+      // Nothing new happened since the last event that was applied: nothing to merge.
+      const same = state.hasSnapshot && seq === state.headSeq;
+      // The server could not ask the Executor: it holds nothing new, and nothing is taken away.
+      const empty = !tail && state.text.startsWith('{');
       return {
         ...state,
         connected: true,
         hasSnapshot: true,
         phase,
-        text: tail,
-        headSeq: Number(msg.cursor?.stream_seq ?? 0),
+        text: same || empty ? state.text : merged.text,
+        // What is absent stays absent; a cut beginning matters only when nothing was held.
+        missing: state.missing || empty || (!same && merged.hole) || (!state.text && trimmed.cut),
+        hole: state.hole || empty || (!same && merged.hole),
+        headSeq: empty ? state.headSeq : seq,
         nativeSessionId:
           typeof snap.opencode_session_id === 'string' ? snap.opencode_session_id : state.nativeSessionId,
         terminalEvent: phase && ['COMPLETED', 'FAILED', 'CANCELLED'].includes(phase) ? phase : state.terminalEvent,
