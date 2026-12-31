@@ -1,0 +1,26 @@
+FAKE RUNTIME: product flow only, not evidence about OpenCode
+PASS  1 the office starts empty
+PASS  2-4 T01 the first session with technical work appears as a character - {"id":"ses-ceed0f210ae71bfbf3f6","room":"development","activity":"starting","motion":"work","label":"OpenCode 01, Memulai","mark":false}
+PASS  5-6 T02 T03 T08 one works, two wait in the waiting area - [["waiting_permission","development"],["queued","waiting"],["queued","waiting"]]
+PASS  7-8 T10 the native permission is marked on the character that asks, on no other - {"id":"ses-ceed0f210ae71bfbf3f6","room":"development","activity":"waiting_permission","motion":"idle","label":"OpenCode 01, Menunggu izin, Permintaan izin","mark":true}
+PASS  9 T12 the card tells of this session, without the command - OpenCode 01 | Menunggu izin | Permintaan izin | Pekerjaan | SLOW USE:edit ASK Create one.txt containing exactly ONE. | Aktivitas | Menunggu izin | Terakhir | pukul 04.21.58 | Workspace | e07-ws | Runtime | opencode · model belum dilaporkan | Buka percakapan | Buka permintaan
+PASS  10 T13 selecting opens the panel of that session and starts nothing
+PASS  the mark brings a permission card one can answer into view
+PASS  the mark leads to the request in Needs You
+PASS  11 T14 the card leads to Communication of the same session
+PASS  12-13 T11 T14 after the answer the mark is gone and the selection kept - 777 ms
+PASS  14 the character goes on - {"id":"ses-ceed0f210ae71bfbf3f6","room":"development","activity":"writing","motion":"work","label":"OpenCode 01, Menulis berkas","mark":false}
+PASS  15 T15 the finished one rests and is not shown as working - {"id":"ses-ceed0f210ae71bfbf3f6","room":"pantry","activity":"completed","motion":"none","label":"OpenCode 01, Selesai","mark":false}
+PASS  16 T06 the next one starts by itself; the third still waits - [["waiting_permission","development"],["completed","pantry"],["queued","waiting"]]
+PASS  17a T16 while the stream is down nothing moves and it says old data - ["none","none","none"]
+PASS  17b T05 after the reconnect the same characters, none doubled
+PASS  17b the backend mark does not stay DOWN once the stream is back
+PASS  17c T09 a silent Executor is shown as disconnected, apart from the queue - [["disconnected","command"],["completed","pantry"],["queued","waiting"]]
+PASS  the character comes back when the Executor answers - {"id":"ses-464f584a5db0c12b9805","room":"development","activity":"waiting_permission","motion":"idle","label":"OpenCode 02, Menunggu izin, Permintaan izin","mark":true}
+PASS  T04 a reload keeps the identities - ["OpenCode 01","OpenCode 02","OpenCode 03"]
+PASS  one native execution per session, never two at once - 3
+PASS  T07 reading reaches the office from the events of the runtime - {"id":"ses-fe0c87553bfb607edc03","room":"research","activity":"reading","motion":"work","label":"OpenCode 04, Membaca berkas","mark":false}
+PASS  T07 test reaches the office from the events of the runtime - {"id":"ses-aa03da0d8498135ca464","room":"operations","activity":"test","motion":"work","label":"OpenCode 05, Menjalankan uji","mark":false}
+PASS  no page errors
+TRAIL {"ceed":["waiting_permission@development","writing@development","completed@pantry"],"464f":["queued@waiting","waiting_permission@development","writing@development","failed@pantry"],"ff40":["queued@waiting","starting@development","waiting_permission@development","writing@development","failed@pantry"],"fe0c":["starting@development","reading@development","reading@research","cancelled@pantry"],"aa03":["starting@development","test@development","test@operations"]}
+NOT-OK 0

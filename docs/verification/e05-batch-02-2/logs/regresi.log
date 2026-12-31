@@ -1,0 +1,23 @@
+== backend
+=== FMT + CLIPPY
+clippy=0
+clippy_hist=0
+=== FMT CHECK + BUILD
+fmt-ok
+build=0
+=== MAIN SUITE (1/2)
+TOTAL passed=262 failed=0
+=== MAIN SUITE (2/2)
+TOTAL passed=110 failed=0
+=== HISTORICAL REGRESSION (r3_http)
+TOTAL passed=15 failed=0
+=== RELEASE
+exit=0
+== frontend
+tsc-ok
+# tests 211
+# pass 211
+# fail 0
+✓ built in 727ms
+
+diff-check-ok

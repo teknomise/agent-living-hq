@@ -1,0 +1,27 @@
+== backend (kode final)
+test r1_backing_off_keeps_the_order_and_can_be_cancelled ... FAILED
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 62.22s
+TOTAL passed=261 failed=1
+TOTAL passed=125 failed=0
+fmt-ok
+build=0
+exit=0
+== uji antrean diulang 6x
+TOTAL passed=120 failed=0
+== clippy: hanya peringatan lama
+4 matches in 4 files:
+
+106:0:`agent-hq-backend` (lib) generated 7 warnings (run `cargo clippy --fix --lib -p ...
+164:0:...kend` (test "foundation") generated 7 warnings (run `cargo clippy --fix --test "...
+257:0:...ckend` (test "streaming") generated 10 warnings (run `cargo clippy --fix --test ...
+258:0:`agent-hq-backend` (lib test) generated 7 warnings (7 duplicates)
+== frontend
+TypeScript: No errors found
+tsc-ok
+# tests 206
+# pass 206
+# fail 0
+✓ built in 1.08s
+[plugin builtin:vite-reporter] 
+
+diff-check-ok

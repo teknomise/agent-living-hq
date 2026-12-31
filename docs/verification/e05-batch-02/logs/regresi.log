@@ -1,0 +1,49 @@
+== fmt+clippy
+      2    --> src/io.rs
+      2   --> src/io.rs
+      1     --> src/ledger.rs
+      1    --> src/ledger.rs
+      1   --> src/ledger.rs
+      7    --> tests/foundation.rs
+      5     --> tests/streaming.rs
+      5    --> tests/streaming.rs
+== backend
+TOTAL passed=262 failed=0
+TOTAL passed=125 failed=0
+FMT_CHECK_OK
+    Finished `dev` profile [unoptimized] target(s) in 12.27s
+== bins
+    Finished `release` profile [optimized] target(s) in 31.93s
+== frontend
+# tests 191
+# pass 191
+# fail 0
+TSC_OK
+✓ built in 848ms
+DIFF_CHECK_OK
+== office
+33
+PERF {"device":"headless Chrome 154.0.8037.57, 1440x900, software rendering, 20 CPU, load 5.5","update_reading_ms":14,"update_test_ms":19,"update_writing_ms":18,"attention_shown_ms":29,"attention_cleared_ms":38,"mode_switch_ms":66,"fps_50_standing":60,"cpu_share_50_standing":0.27,"fps_50_walking":60,"heap_mb":[4.7,5.3,5.3],"dom_nodes":[1141,1127,1127],"fps_empty":60,"fps_3":60}
+NOT-OK 0
+== hud
+40
+NOT-OK 0
+== account
+5
+NOT-OK 0
+== real opencode
+PASS  1 the office starts empty
+PASS  2-4 T01 the first session with technical work appears as a character - {"id":"ses-b74e25d56b97b6ec632d","room":"development","activity":"starting","motion":"work","label":"OpenCode B74E, Memulai
+PASS  5-6 T02 T03 T08 one works, two wait in the waiting area - [["failed","command"],["quota_blocked","waiting"],["quota_blocked","waiting"]]
+NOT-OK  script - Error: timeout permission
+NOT-OK 1
+[agent-hq-server] provider opencode/big-pickle: exhausted (provider.free-limit)
+== fake runtime
+22
+NOT-OK 0
+== batch 1 walkthrough
+25
+NOT-OK 0
+== perf
+{'session_list_all_ms': 76.1, 'session_list_page50_ms': 49.8, 'reload_to_state_shown_ms': 268.3, 'mode_switch_ms': 82.3, 'stream_reconnect_ms': 343.1, 'attention_recorded_to_shown_in_browser_ms': 101.5, 'decision_click_to_cleared_in_browser_ms': 530, 'decision_confirmed_to_shown_in_browser_ms': 182.2} 290 0
+FINAL_DONE

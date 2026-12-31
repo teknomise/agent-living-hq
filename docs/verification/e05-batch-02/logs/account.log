@@ -1,0 +1,6 @@
+PASS  account alfa sees its own work
+PASS  login over: nothing of alfa left but the unanswered instruction - []
+PASS  bravo in the same tab sees only bravo - []
+PASS  another account takes over: nothing of bravo left - []
+PASS  one stream only
+NOT-OK 0

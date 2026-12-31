@@ -1,0 +1,35 @@
+PASS  T22 T17 0 characters: none missing, none on the same spot - 0 drawn + 0 counted
+PASS  T22 T17 1 characters: none missing, none on the same spot - 1 drawn + 0 counted
+PASS  T22 T17 3 characters: none missing, none on the same spot - 3 drawn + 0 counted
+PASS  T22 T17 10 characters: none missing, none on the same spot - 10 drawn + 0 counted
+PASS  T22 T17 25 characters: none missing, none on the same spot - 25 drawn + 0 counted
+PASS  T22 T17 50 characters: none missing, none on the same spot - 50 drawn + 0 counted
+PASS  T20 no example data in the office
+PASS  T15 history long ended is not drawn
+PASS  T01 T02 T03 two sessions of one workspace are two characters
+PASS  T08 the queued one waits in the waiting area - development waiting
+PASS  T04 a reload keeps the identity
+PASS  T05 a reconnect makes no double - connections 3
+PASS  T06 T07 reading is shown in research when the server says it - research
+PASS  T06 T07 test is shown in operations when the server says it - operations
+PASS  T06 T07 writing is shown in development when the server says it - development
+PASS  T18 animation changes nothing by itself
+PASS  T09 unknown and disconnected stand apart from the queue and do not move - ["unknown","disconnected"]
+PASS  T10 the mark is on the one who asks and on no queued one
+PASS  the mark opens the request of that session
+PASS  T11 the mark leaves when the server says it is decided
+PASS  T12 the card is of the one pointed at - OpenCode · F362 | Aktivitas | Mengantre | Status sesi | Waiting for execution slot | Workspace | e07-ws | Pekerjaan | Pekerjaan 2: rapikan modul contoh | Runtime | opencode · opencode/fixture | Terakhir | 07:14:47 PM | Koneksi | Langsung dari server | Buka percakapan
+PASS  the card does not cover its character and stays in view - {"covers":false,"inside":true}
+PASS  T13 a click selects that session and opens its panel
+PASS  selecting starts nothing
+PASS  T14 the selection stays over a change of mode
+PASS  keyboard: focus shows the card and Enter selects
+PASS  the card leads to Communication of that session
+PASS  T16 old data: nothing moves and nothing says LIVE - ["DATA LAMA"]
+PASS  no page errors
+PASS  T19 reduced motion: nothing bobs or walks - {"animations":0,"walking":0}
+PASS  touch: a tap opens the card
+PERF {"device":"headless Chrome 154.0.8037.57, 1440x900, software rendering, 20 CPU, load 5.5","update_reading_ms":14,"update_test_ms":19,"update_writing_ms":18,"attention_shown_ms":29,"attention_cleared_ms":38,"mode_switch_ms":66,"fps_50_standing":60,"cpu_share_50_standing":0.27,"fps_50_walking":60,"heap_mb":[4.7,5.3,5.3],"dom_nodes":[1141,1127,1127],"fps_empty":60,"fps_3":60}
+PASS  T24 attention shown within 300 ms of the frame - 29 ms
+PASS  at least 30 FPS with 50 characters on this machine - 60/60
+NOT-OK 0

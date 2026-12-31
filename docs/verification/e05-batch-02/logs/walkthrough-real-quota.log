@@ -1,0 +1,6 @@
+PASS  1 the office starts empty
+PASS  2-4 T01 the first session with technical work appears as a character - {"id":"ses-b74e25d56b97b6ec632d","room":"development","activity":"starting","motion":"work","label":"OpenCode B74E, Memulai","mark":false}
+PASS  5-6 T02 T03 T08 one works, two wait in the waiting area - [["failed","command"],["quota_blocked","waiting"],["quota_blocked","waiting"]]
+NOT-OK  script - Error: timeout permission
+TRAIL {"b74e":["working@development","failed@command"],"79fa":["queued@waiting","quota_blocked@waiting"],"381b":["queued@waiting","quota_blocked@waiting"]}
+NOT-OK 1
