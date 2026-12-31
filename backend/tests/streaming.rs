@@ -229,6 +229,7 @@ impl Harness {
             )
             .env("AHQ_INITIAL_OWNER_PASSWORD", "correct-horse-test-pass")
             .env("AHQ_INITIAL_OWNER_PRINCIPAL", "owner")
+            .env("AHQ_OWNER_PRINCIPALS", "alice")
             .env("POC07_QUEUE_CAP", self.params.queue_cap.to_string())
             .env(
                 "POC07_DROP_SPAWN_ACK",
@@ -1126,7 +1127,7 @@ async fn t08_burst_overflow_gap() {
     let mut dropped = 0u64;
     let wait_start = Instant::now();
     loop {
-        let (_hs, health) = http_json(h.port, "GET", "/healthz", None, None, &[]).await;
+        let (_hs, health) = http_json(h.port, "GET", "/diagnostics", None, Some(ALICE), &[]).await;
         dropped = health
             .get("dropped_queue_items_total")
             .and_then(|v| v.as_u64())
@@ -1150,7 +1151,7 @@ async fn t08_burst_overflow_gap() {
             .any(|m| msg_kind(m) == "gap" || msg_kind(m) == "resync_required"),
         "no gap/resync observed: {msgs:?}"
     );
-    let (_hs, health) = http_json(h.port, "GET", "/healthz", None, None, &[]).await;
+    let (_hs, health) = http_json(h.port, "GET", "/diagnostics", None, Some(ALICE), &[]).await;
     let dropped = health
         .get("dropped_queue_items_total")
         .and_then(|v| v.as_u64())

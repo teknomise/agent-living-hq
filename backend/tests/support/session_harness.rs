@@ -136,7 +136,8 @@ def run(sid, prompt):
     if named: change(lambda d: d[sid].update(model=named.group(1)))
     failed = re.search(r'PFAIL:([a-z-]+)(?::([0-9]+))?', prompt)
     if failed:
-        err = {'type': 'provider.' + failed.group(1), 'message': 'synthetic ' + failed.group(1), 'status': 429}
+        said = re.search(r'PMSG=([a-z0-9-]+)', prompt)
+        err = {'type': 'provider.' + failed.group(1), 'message': 'synthetic ' + (said.group(1) if said else failed.group(1)), 'status': 429}
         if failed.group(2): err['retryAfterMs'] = int(failed.group(2))
         emit(sid, 'session.step.failed', {'error': err})
         change(lambda d: (d[sid]['time'].update(idle=int(time.time() * 1000)), d[sid].update(outcome='failed')))

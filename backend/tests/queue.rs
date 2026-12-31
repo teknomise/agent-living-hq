@@ -714,7 +714,8 @@ async fn the_order_and_an_owner_without_access() {
     let q = format!("UPDATE work_queue SET priority=5 WHERE hq_session_id='{c}'; RETURN 1;");
     let _: Option<i64> = ask_db(&lab.h, &q).await.take(1).unwrap();
     assert_eq!(lab.get(&c).await["queue"]["position"], 1);
-    assert_eq!(lab.get(&b).await["queue"]["position"], 3);
+    // Told among the caller's own: what mallory has in between is not counted.
+    assert_eq!(lab.get(&b).await["queue"]["position"], 2);
     let gone = json!({"principal": "mallory"});
     let (s, v) = lab
         .h

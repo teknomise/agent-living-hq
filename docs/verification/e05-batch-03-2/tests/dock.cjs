@@ -322,11 +322,15 @@ const pidOf = (f) => sh(`cat ${WS}/${f}`);
       await box().fill('HOLD t11-third'); await box().press('Enter');
       await inState('running');
       const server = pidOf('fake-server.pid');
-      await button('Hentikan', other).click();
-      await other.getByRole('alert').first().waitFor({ timeout: 15000 }).catch(async () => { await shot('t11-debug', other); console.log('old tab:', (await dock(other).innerText()).replace(/\n/g, ' ')); });
+      // The old screen refuses in one of two ways, by what it has learnt by now: the button is off
+      // until the newer instruction is on screen, or the server answers that the command is stale.
+      const pressed = await button('Hentikan', other).click({ timeout: 5000 }).then(() => true, () => false);
+      const off = !pressed && (await button('Hentikan', other).isDisabled());
+      if (pressed) await other.getByRole('alert').first().waitFor({ timeout: 15000 }).catch(async () => { await shot('t11-debug', other); console.log('old tab:', (await dock(other).innerText()).replace(/\n/g, ' ')); });
       await sleep(2000);
       const s = await get(sid);
-      check('T11 a stop from the old screen does not touch the newer instruction', s.status === 'running' && s.attempts.length === 3 && alive(server), `${s.status}; ${await other.getByRole('alert').first().innerText()}`);
+      const why = pressed ? await other.getByRole('alert').first().innerText() : (await dock(other).innerText()).replace(/\n/g, ' ');
+      check('T11 a stop from the old screen does not touch the newer instruction', (pressed || off) && s.status === 'running' && s.attempts.length === 3 && alive(server), `${s.status}; ${pressed ? 'pressed' : 'button off'}; ${why}`);
       const old = s.attempts[1].attempt_id;
       const a = await api('POST', `/sessions/${sid}/cancel`, { attempt_id: old });
       const b = await api('POST', `/sessions/${sid}/permissions/per_old/reply`, { decision: 'once', attempt_id: old });
@@ -528,7 +532,7 @@ const pidOf = (f) => sh(`cat ${WS}/${f}`);
       await shot('t16-quota-waiting');
       await button('Coba lagi').click();
       await page.locator('[data-quota-release] [data-affected]').waitFor({ timeout: 20000 });
-      await page.getByRole('button', { name: 'Lepaskan tahanan' }).click();
+      await page.getByRole('button', { name: 'Coba satu instruksi' }).click();
       await over(sid, 2);
       await sleep(1500);
       check('T16 "Coba lagi" lets exactly that one instruction run', spawns() === before + 1 && sh(`cat ${WS}/after.txt`) === 'A', `spawns +${spawns() - before}`);

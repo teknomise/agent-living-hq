@@ -203,6 +203,29 @@ async fn t02_eight_identical_requests_have_one_effect() {
     assert_eq!((h.spawn_count(), log_count(&h, "prompt ")), (2, 2));
 }
 
+/// T02: the twin of a follow-up creates the instruction between the look for an earlier answer and
+/// the look at the session; the pause makes that moment certain. It gets the same answer, not a
+/// refusal for an instruction that is its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn t02_a_twin_created_in_between_is_answered_as_itself() {
+    let (mut h, _, wid) = server().await;
+    h.server_env = vec![("AHQ_TEST_PAUSE_AFTER_REPLAY_CHECK_MS", "600".into())];
+    h.restart_server_sigkill().await;
+    let cookie = h.login().await;
+    let sid = create(&h, &cookie, &wid, ONE, "req-t02b-0001").await;
+    h.wait_session(&cookie, &sid, "completed", 40).await;
+    let message = json!({"prompt": "HOLD", "client_request_id": "req-t02b-0002"});
+    let first = post(&h, &cookie, &sid, "messages", message.clone());
+    let second = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        post(&h, &cookie, &sid, "messages", message.clone()).await
+    };
+    for (s, v) in <[_; 2]>::from(tokio::join!(first, second)) {
+        assert!([200, 201, 202].contains(&s), "{s} {v}");
+    }
+    assert_eq!(commands(&h, &cookie, &sid).await.len(), 2);
+}
+
 /// T03: one id, one command: another content, or another kind of command, is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn t03_an_id_cannot_be_used_for_something_else() {

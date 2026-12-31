@@ -56,7 +56,7 @@ test('queued, working and waiting for a human are three different things', () =>
   assert.equal(queued.runtime?.running, false);
   assert.equal(queued.runtime?.canFollowUp, false);
   assert.equal(queued.runtime?.queue?.canCancel, true);
-  assert.match(queued.workingLabel!, /posisi 2.*Workspace ini sedang ditulis.*sesi lain\./);
+  assert.match(queued.workingLabel!, /Posisi dalam antrean Anda: 2\..*Workspace ini sedang ditulis.*sesi lain\./);
 
   const running = { status: 'running', queue: { ...queue([]), state: 'DISPATCHED', position: null } };
   const attempt = [{ attempt_id: 'a1', prompt: 'p', phase: 'RUNNING', terminal: false, started_ms: 1 }];
@@ -95,6 +95,13 @@ test('work cancelled in the queue is not said to have been stopped', () => {
   assert.equal(said.notices.length, 1);
   assert.match(said.notices[0].title, /tidak ada proses yang pernah dijalankan/);
   assert.deepEqual(shown.runtime?.resources[0], ['Antrean', 'dibatalkan']);
+});
+
+test('the position is said to be the one in your own line, and another account is named only as other work', () => {
+  const rows = queueRows({ ...queue([]), position: 3 }, null);
+  assert.deepEqual(rows[0], ['Posisi dalam antrean Anda', '3']);
+  assert.deepEqual(queueRows({ ...queue([]), position: null }, null)[0], ['Antrean', 'menunggu']);
+  assert.match(queueText(queue(['EXECUTION_SLOT_EXHAUSTED'], 1)), /^Mengantre\. Posisi dalam antrean Anda: 1\. Sedang digunakan pekerjaan lain\./);
 });
 
 test('a position that is not known is not invented, and the workspace row names its token', () => {

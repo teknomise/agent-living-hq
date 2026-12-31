@@ -130,7 +130,7 @@ async function fresh(browser, options = {}) {
       await page.keyboard.press('Enter');
       await sleep(900);
       const why = await page.locator('[data-conversation-pane] [role=alert]').innerText();
-      check('3. a refusal is explained and the text stays', /Runtime sedang dipakai/.test(why) && (await box(page).inputValue()) === 'saat runtime sibuk', why);
+      check('3. a refusal is explained and the text stays', /Sedang digunakan pekerjaan lain/.test(why) && (await box(page).inputValue()) === 'saat runtime sibuk', why);
       errors.push(...ui.errors);
       await ui.context.close();
     }

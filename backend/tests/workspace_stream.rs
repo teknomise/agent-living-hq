@@ -444,3 +444,59 @@ async fn an_instruction_from_a_screen_that_missed_one_is_not_run() {
     let (s, v) = lab.h.call(&lab.cookie, "POST", &path, Some(&body)).await;
     assert_eq!((s, &v["replayed"]), (200, &serde_json::json!(true)), "{v}");
 }
+
+/// E05 batch 4.0, T04: the events of one account carry nothing the provider told another one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_the_provider_told_one_account_is_in_no_event_of_another() {
+    let lab = lab().await;
+    std::fs::create_dir_all(lab.h.workspace_root.join("b-ws")).unwrap();
+    let cookie = r2c_other_login(&lab.h, "mallory").await;
+    let wid = lab.h.register_workspace(&cookie, "b-ws").await;
+    let body = json!({"workspace_id": wid, "prompt": ONE, "client_request_id": "req-b04-0001"});
+    let (s, v) = lab.h.call(&cookie, "POST", "/sessions", Some(&body)).await;
+    assert_eq!(s, 201, "{v}");
+    let theirs = v["id"].as_str().unwrap().to_string();
+    lab.h.wait_session(&cookie, &theirs, "completed", 40).await;
+
+    let mut ws = open(lab.h.port, &cookie).await.expect("stream");
+    let mine = lab
+        .create("PFAIL:free-limit PMSG=private-of-a", "req-b04-0002")
+        .await;
+    lab.h.wait_session(&lab.cookie, &mine, "failed", 40).await;
+    let mut heard = String::new();
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(6) {
+        match tokio::time::timeout(Duration::from_secs(1), ws.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => heard.push_str(&text),
+            Ok(Some(Ok(_))) | Err(_) => {}
+            Ok(Some(Err(e))) => panic!("stream: {e}"),
+            Ok(None) => break,
+        }
+    }
+    assert!(heard.contains(&theirs), "{heard}");
+    assert!(!heard.contains("private-of-a"), "{heard}");
+    assert!(!heard.contains(&mine), "{heard}");
+}
+
+/// 4.0.1 T08: the events of an account count its own line only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_events_count_the_callers_own_line() {
+    let lab = lab().await;
+    std::fs::create_dir_all(lab.h.workspace_root.join("b-ws")).unwrap();
+    let cookie = r2c_other_login(&lab.h, "mallory").await;
+    let wid = lab.h.register_workspace(&cookie, "b-ws").await;
+    lab.create(HOLD, "req-p08-0001").await;
+    let body =
+        json!({"workspace_id": wid, "prompt": "HOLD b", "client_request_id": "req-p08-0002"});
+    let (s, v) = lab.h.call(&cookie, "POST", "/sessions", Some(&body)).await;
+    assert_eq!(s, 202, "{v}");
+    let theirs = v["id"].as_str().unwrap().to_string();
+    let mine = lab.workspace("ws-c").await;
+    let (s, v) = lab.try_create(&mine, ONE, "req-p08-0003").await;
+    assert_eq!(s, 202, "{v}");
+    let mine = v["id"].as_str().unwrap().to_string();
+    let browser = Browser::connect(lab.h.port, &lab.cookie).await;
+    assert_eq!(browser.sessions[&mine]["queue"]["position"], 1);
+    let theirs_seen = Browser::connect(lab.h.port, &cookie).await;
+    assert_eq!(theirs_seen.sessions[&theirs]["queue"]["position"], 1);
+}

@@ -91,7 +91,10 @@ async fn t01_t02_the_capacity_of_this_environment() {
         assert!(c[r]["effective"].as_u64() <= c[r]["host"].as_u64(), "{c}");
         assert!(c[r]["effective"].as_u64() > Some(0), "{c}");
     }
-    assert_eq!(v["slots"], json!({"limit": 1, "held": 0, "unresolved": 0}));
+    assert_eq!(
+        v["slots"],
+        json!({"limit": 1, "held": 0, "unresolved": 0, "elsewhere": false})
+    );
     assert_eq!(v["enforcement"]["state"], "not_enforced");
     assert!(!v["enforcement"]["missing"].as_array().unwrap().is_empty());
     assert_eq!(v["containment"], "DEGRADED");
@@ -349,7 +352,7 @@ async fn t06_t13_the_slot_and_a_control_plane_restart() {
     let held = lab.resources().await;
     assert_eq!(
         held["slots"],
-        json!({"limit": 1, "held": 1, "unresolved": 0})
+        json!({"limit": 1, "held": 1, "unresolved": 0, "elsewhere": false})
     );
     assert_eq!(held["admission"]["decision"], "refused");
     let given = lab.get(&sid).await["resources"]["reservation"].clone();
@@ -459,7 +462,10 @@ async fn t12_an_unknown_end_keeps_its_reservation() {
     let a = lab.try_create(&lab.wid, ONE, "req-r12-0002").await;
     waits(&a, &["WORKSPACE_UNRESOLVED", "UNRESOLVED_EXECUTION"]);
     let v = lab.resources().await;
-    assert_eq!(v["slots"], json!({"limit": 1, "held": 1, "unresolved": 1}));
+    assert_eq!(
+        v["slots"],
+        json!({"limit": 1, "held": 1, "unresolved": 1, "elsewhere": false})
+    );
     assert_eq!(v["reserved"], held);
     let v = lab.get(&sid).await;
     assert_eq!(v["resources"]["reservation"]["state"], "held");
@@ -565,11 +571,14 @@ async fn t17_usage_belongs_to_its_own_attempt() {
     assert_eq!(v["used_by_executions"]["memory_bytes"], sum);
     assert_eq!(v["reserved"]["memory_bytes"], 128 << 20);
 
-    // Somebody else sees the sums, and nobody's session.
+    // Somebody else learns that the host is in use, and neither whose it is nor how much.
     let cookie = r2c_other_login(&lab.h, "res-other").await;
     let (s, v) = lab.h.call(&cookie, "GET", "/resources", None).await;
     assert_eq!((s, &v["executions"]), (200, &json!([])), "{v}");
-    assert_eq!(v["reserved"]["memory_bytes"], 128 << 20);
+    assert_eq!(v["reserved"]["memory_bytes"], 0, "{v}");
+    assert_eq!(v["used_by_executions"]["memory_bytes"], 0, "{v}");
+    assert_eq!(v["slots"]["held"], 0, "{v}");
+    assert_eq!(v["slots"]["elsewhere"], true, "{v}");
     assert!(!v.to_string().contains(&alone), "{v}");
 
     // The last word stays with the attempt.

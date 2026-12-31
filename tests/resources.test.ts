@@ -55,6 +55,10 @@ test('the capacity line shows the effective limit, and why nothing can start', (
   const full = capacityView({ ...host, admission: { decision: 'refused', reasons: [{ code: 'DISK_PRESSURE' }, { code: 'NEW' }] } });
   assert.equal(full.blocked, 'Ruang disk hampir habis. NEW Sesi baru akan mengantre.');
   assert.match(capacityView({ ...host, freshness: 'stale' }).summary, /^⚠️ Data lama/);
+  // The numbers are the caller's own; that others use the host is said without any number of theirs.
+  assert.doesNotMatch(free.summary, /pekerjaan lain/);
+  const shared = capacityView({ ...host, slots: { ...host.slots, elsewhere: true } });
+  assert.match(shared.summary, /sebagian slot dipakai pekerjaan lain/);
 });
 
 test('a refusal says why, and the next try is a new command', async () => {
@@ -62,7 +66,7 @@ test('a refusal says why, and the next try is a new command', async () => {
   assert.match(commandErrorText(no, ''), /Memori .* tidak cukup\. Instruksi ini belum dijalankan/);
   const busy = new ApiError(409, 'RUNTIME_BUSY', 'x', 'UNRESOLVED_EXECUTION');
   assert.match(commandErrorText(busy, ''), /belum terbukti berhenti/);
-  assert.match(commandErrorText(new ApiError(409, 'RUNTIME_BUSY', 'x'), ''), /sedang dipakai sesi lain/);
+  assert.match(commandErrorText(new ApiError(409, 'RUNTIME_BUSY', 'x'), ''), /Sedang digunakan pekerjaan lain/);
   let n = 0;
   const ids = new RequestIds(() => `id-${++n}`);
   const seen: string[] = [];
