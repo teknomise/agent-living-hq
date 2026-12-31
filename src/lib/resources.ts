@@ -5,7 +5,7 @@ import type { ServerAttemptResources, ServerResources } from './api';
 const UNKNOWN = 'tidak diketahui';
 
 const REASON: Record<string, string> = {
-  EXECUTION_SLOT_EXHAUSTED: 'Runtime sedang dipakai sesi lain.',
+  EXECUTION_SLOT_EXHAUSTED: 'Sedang digunakan pekerjaan lain.',
   UNRESOLVED_EXECUTION: 'Ada eksekusi sebelumnya yang belum terbukti berhenti, jadi tempatnya belum dibebaskan.',
   MEMORY_CAPACITY_INSUFFICIENT: 'Memori yang boleh dipakai tidak cukup.',
   CPU_CAPACITY_INSUFFICIENT: 'Jatah CPU tidak cukup.',
@@ -86,6 +86,7 @@ export function capacityView(r: ServerResources): { summary: string; blocked: st
   const slots = r.slots.limit === null ? `${r.slots.held}` : `${r.slots.held}/${r.slots.limit}`;
   const parts = [
     `Slot terpakai ${slots}`,
+    ...(r.slots.elsewhere ? ['sebagian slot dipakai pekerjaan lain'] : []),
     `memori tersedia ${bytes(r.capacity.memory_bytes.available)} dari ${bytes(r.capacity.memory_bytes.effective)}`,
     `dicadangkan ${bytes(r.reserved.memory_bytes)} dari anggaran ${bytes(r.policy?.budget[1])}`,
     `dipakai agen ${bytes(r.used_by_executions.memory_bytes)}`,

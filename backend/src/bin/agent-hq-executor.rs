@@ -228,6 +228,8 @@ struct DriverState {
     provider: Value,
     /// The configuration that chose the model of this execution, as a digest.
     route: String,
+    /// The key and endpoint each provider was used with, where the configuration names one.
+    sources: std::collections::BTreeMap<String, agent_hq_backend::runtime::Source>,
     /// E05.03: the calls of tools that have not ended, oldest first, and the last one that did.
     tools: Vec<ToolCall>,
     ended_tool: Option<ToolCall>,
@@ -518,7 +520,8 @@ impl SessionEntry {
         match &self.driver {
             Some(d) => {
                 json!({"model": d.model, "pending_permissions": d.pending, "transport": "server",
-                       "provider": d.provider, "route": d.route})
+                       "provider": d.provider, "route": d.route,
+                       "sources": sources_used(&d.sources, d.model.as_deref().unwrap_or(""))})
             }
             None => json!({"transport": "cli"}),
         }
@@ -1841,6 +1844,7 @@ async fn handle_spawn_opencode(shared: &Arc<Shared>, principal: &str, parsed: &P
         driver: if server_mode {
             Some(DriverState {
                 route: route_of(shared, Some(&workdir_name)),
+                sources: sources_of(shared, Some(&workdir_name)),
                 ..DriverState::default()
             })
         } else {
@@ -2434,6 +2438,51 @@ fn route_of(shared: &Shared, name: Option<&str>) -> String {
     agent_hq_backend::runtime::route_fingerprint(
         |key| std::env::var(key).ok(),
         &shared.config.workspace_root.join(name),
+    )
+}
+
+/// The model the configuration of the workspace `name` names for a new session; empty where that
+/// cannot be said.
+fn model_of(shared: &Shared, name: Option<&str>) -> String {
+    let Some(name) = name.filter(|n| !n.is_empty()) else {
+        return String::new();
+    };
+    agent_hq_backend::runtime::named_model(
+        |key| std::env::var(key).ok(),
+        &shared.config.workspace_root.join(name),
+    )
+    .unwrap_or_default()
+}
+
+/// Only the source of the provider that answered: how many a folder names must not decide the
+/// size of an answer about its instruction.
+fn sources_used(
+    sources: &std::collections::BTreeMap<String, agent_hq_backend::runtime::Source>,
+    model: &str,
+) -> Value {
+    let provider = model.split('/').next().unwrap_or("");
+    json!(sources
+        .get_key_value(provider)
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>())
+}
+
+/// Which provider keys and endpoints the workspace `name` uses instead of the Executor's own.
+fn sources_of(
+    shared: &Shared,
+    name: Option<&str>,
+) -> std::collections::BTreeMap<String, agent_hq_backend::runtime::Source> {
+    let Some(name) = name.filter(|n| !n.is_empty()) else {
+        return Default::default();
+    };
+    // Folders the operator says have keys that are their own allowance; none unless said.
+    let vouched = std::env::var("AHQ_INDEPENDENT_WORKSPACES")
+        .is_ok_and(|all| all.split(',').any(|w| w.trim() == name));
+    agent_hq_backend::runtime::provider_sources(
+        |key| std::env::var(key).ok(),
+        &shared.config.workspace_root.join(name),
+        vouched,
+        &std::env::vars().map(|(_, value)| value).collect(),
     )
 }
 
@@ -3619,7 +3668,14 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
             }
             "QueryState" => handle_query(&shared, &peer.principal, &parsed).await,
             "EventFeed" => handle_event_feed(&shared, &parsed),
-            "RouteQuery" => json!({"route": route_of(&shared, parsed.payload["workdir"].as_str())}),
+            "RouteQuery" => {
+                let name = parsed.payload["workdir"].as_str();
+                json!({
+                    "route": route_of(&shared, name),
+                    "model": model_of(&shared, name),
+                    "sources": sources_of(&shared, name),
+                })
+            }
             "Ping" => json!({
                 "protocol_version": 1,
                 "type": "PingResponse",

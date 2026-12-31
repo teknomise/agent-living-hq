@@ -98,7 +98,10 @@ impl Journal {
         self.record_version(15).await?;
         // E05: decisions about owners collide with each other (`revocation`).
         self.migrate_v16().await?;
-        self.record_version(16).await
+        self.record_version(16).await?;
+        // E05: what a provider refused is held for the key it was used with (`quota`).
+        self.migrate_v17().await?;
+        self.record_version(17).await
     }
 
     /// E04.05: what an attempt was given, and the row every admission has to pass. Older attempts

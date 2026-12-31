@@ -13,6 +13,7 @@
 //! Answering a permission request goes through the same route as the card in the session (E04.06):
 //! there is one command per request, whoever answers and however often.
 
+use super::queue_api::Trial;
 use super::sessions_api::{err, registry_failure, reply_permission_for, ApiResult};
 use super::{auth_error, authenticate_request, ipc_call, is_revoked, require_csrf, AppState};
 use agent_hq_backend::attention::{self as store, kind, Attention};
@@ -668,10 +669,10 @@ pub async fn get(
         let j = journal(&state)?;
         let i = mine(&j, &principal, &id).await?;
         let mut shown = view(&i);
-        // Told before it is asked for: a hold is on a model, whoever waits for it.
+        // Told before it is asked for, about the owner's own work only.
         if i.kind == kind::QUOTA && store::is_active(&i.state) {
-            let (model, sessions, shared) = reach(&state, &j, &i).await?;
-            shown["impact"] = json!({"model": model, "sessions": sessions, "shared": shared});
+            let (model, sessions) = reach(&state, &j, &i).await?;
+            shown["impact"] = json!({"model": model, "sessions": sessions});
         }
         Ok::<_, ApiResult>((StatusCode::OK, Json(shown)))
     };
@@ -695,25 +696,23 @@ pub async fn acknowledge(
     done.await.unwrap_or_else(|e| e)
 }
 
-/// The model a quota item holds back, and what lifting that hold would reach.
-async fn reach(
-    state: &AppState,
-    j: &Journal,
-    i: &Attention,
-) -> Result<(String, usize, bool), ApiResult> {
+fn unread(e: String) -> ApiResult {
+    warn("quota", e);
+    err(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "REGISTRY_UNAVAILABLE",
+        "what waits for the provider could not be read",
+    )
+}
+
+/// The model a quota item is about, and how many of its owner's sessions wait for it.
+async fn reach(state: &AppState, j: &Journal, i: &Attention) -> Result<(String, usize), ApiResult> {
     let detail: Value = serde_json::from_str(&i.detail_json).unwrap_or_default();
     let model = detail["model"].as_str().unwrap_or("").to_string();
-    let (sessions, shared) = super::queue_api::quota_reach(state, j, &i.principal, &model)
+    let sessions = super::queue_api::quota_reach(state, j, &i.principal, &model)
         .await
-        .map_err(|e| {
-            warn("quota", e);
-            err(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "REGISTRY_UNAVAILABLE",
-                "what this would reach could not be read",
-            )
-        })?;
-    Ok((model, sessions, shared))
+        .map_err(unread)?;
+    Ok((model, sessions))
 }
 
 #[derive(Deserialize)]
@@ -749,30 +748,37 @@ pub async fn respond(
             }
             (kind::QUOTA, "retry_now") => {
                 if store::is_active(&i.state) {
-                    // One row per model, so lifting it lifts it for every account. Nobody does
-                    // that to the work of another one.
-                    let (model, sessions, shared) = reach(&state, &j, &i).await?;
-                    if shared {
-                        return Err(err(
-                            StatusCode::CONFLICT,
-                            "SHARED_QUOTA_HOLD",
-                            "work of another account waits for this model too",
-                        ));
-                    }
+                    let (model, sessions) = reach(&state, &j, &i).await?;
                     if req.affected.is_some_and(|n| n != sessions) {
                         return Err(err(
                             StatusCode::CONFLICT,
                             "IMPACT_CHANGED",
-                            "the number of sessions this reaches has changed",
+                            "the number of sessions this is about has changed",
                         ));
                     }
-                    let now = agent_hq_backend::events::now_ms() as i64;
-                    j.clear_limit(&model, &principal, now)
-                        .await
-                        .map_err(|e| super::sessions_api::registry_failure(&e))?;
-                    let evidence = json!({"source": "human", "action": "retry_now"});
-                    close(&j, &i, store::RESOLVED, "retry_now", &principal, evidence).await;
-                    super::queue_api::ring();
+                    // One instruction is sent to find out. The item stays until the provider
+                    // has answered.
+                    let trial =
+                        super::queue_api::try_once(&state, &j, &principal, &model, &i.attempt_id)
+                            .await
+                            .map_err(unread)?;
+                    match trial {
+                        Trial::Sent => {}
+                        Trial::NothingWaits => {
+                            return Err(err(
+                                StatusCode::CONFLICT,
+                                "NOTHING_WAITING",
+                                "no instruction of yours waits for this model",
+                            ))
+                        }
+                        Trial::UnderWay => {
+                            return Err(err(
+                                StatusCode::CONFLICT,
+                                "PROBE_UNDER_WAY",
+                                "another instruction is already finding out",
+                            ))
+                        }
+                    }
                 } else if i.decision != "retry_now" {
                     return Err(closed());
                 }

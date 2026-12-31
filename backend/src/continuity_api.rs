@@ -5,6 +5,7 @@
 //! Nothing here keeps a truth of its own: everything is read from the registry, the command ledger,
 //! the Executor's last answer and the workspace itself, which is only ever read.
 
+use super::sessions_api::Route;
 use super::sessions_api::{self, ApiResult};
 use super::AppState;
 use agent_hq_backend::checkpoint::{sha, Audit, Checkpoint, Snapshot};
@@ -401,19 +402,42 @@ pub(super) async fn take_all_open(state: &AppState) {
 
 /// Everything recovery decides on, read now.
 /// What is known about the provider of this session (E04.10). Nothing observed is said as that.
-/// What is left of a subscription is never stated: the runtime does not tell it.
-fn provider_view(limits: &[Limit], session_model: &str, route: Option<&str>) -> Vec<Value> {
+/// What is left of a subscription is never stated: the runtime does not tell it. E05: what the
+/// provider said about the instruction of another account is theirs; that a shared key is refused,
+/// and until when, is everybody's who uses it.
+fn provider_view(
+    limits: &[Limit],
+    session_model: &str,
+    asked: Option<&Route>,
+    principal: &str,
+) -> Vec<Value> {
     let now = agent_hq_backend::events::now_ms() as i64;
-    let mut all: Vec<Value> = limits
-        .iter()
-        .filter(|l| l.applies(session_model, route))
+    // One per model: what holds, else what was seen last.
+    let mut by_model: std::collections::BTreeMap<&str, &Limit> = Default::default();
+    let defaults = Route::defaults_of(asked, limits);
+    for l in limits.iter().filter(|l| {
+        l.applies(session_model, &defaults)
+            && match asked {
+                Some(r) => l.covers(Some(&r.source(l.provider()))),
+                // Not known what this folder uses: its own, and what concerns the shared login.
+                None => l.concerns(principal),
+            }
+    }) {
+        let kept = by_model.entry(&l.model).or_insert(l);
+        if (l.holds(now), l.observed_ms) > (kept.holds(now), kept.observed_ms) {
+            *kept = l;
+        }
+    }
+    let mut all: Vec<Value> = by_model
+        .into_values()
         .map(|l| {
+            let own = l.principal == principal;
             json!({
                 "model": (!l.model.is_empty()).then_some(&l.model),
                 "status": l.status,
-                "reason": (!l.reason.is_empty()).then_some(&l.reason),
-                "error_type": (!l.error_type.is_empty()).then_some(&l.error_type),
-                "observed_ms": l.observed_ms,
+                "reason": (own && !l.reason.is_empty()).then_some(&l.reason),
+                "error_type": (own && !l.error_type.is_empty()).then_some(&l.error_type),
+                "observed_ms": own.then_some(l.observed_ms),
                 "retry_at_ms": (l.retry_at_ms > now).then_some(l.retry_at_ms),
                 "retry_source": (l.retry_at_ms > now).then_some(&l.retry_source),
                 "holds": l.holds(now),
@@ -435,8 +459,8 @@ fn provider_view(limits: &[Limit], session_model: &str, route: Option<&str>) -> 
 
 struct Look {
     limits: Vec<Limit>,
-    /// The configuration in force for a new session here; only asked while it decides something.
-    route: Option<String>,
+    /// The configuration in force here; only asked while something is known about a provider.
+    route: Option<Route>,
     /// What the Executor last said its runtime is; null = it has not.
     runtime: Value,
     rows: SessionRows,
@@ -584,11 +608,10 @@ async fn look(state: &AppState, sid: &str) -> Result<Look, ApiResult> {
                 .any(|a| a.attempt_phase().is_unresolved()),
         workspace_needs_review: workspace["needs_review"] == true || absorbed.is_some(),
     };
-    let route = match rows.session.model.is_empty() {
-        true if limits.iter().any(|l| !l.routes.is_empty()) => {
-            sessions_api::route_of(state, &journal, &rows.session.workspace_id).await
-        }
-        _ => None,
+    // Asked only where something is known about a provider.
+    let route = match limits.is_empty() {
+        false => sessions_api::route_of(state, &journal, &rows.session.workspace_id).await,
+        true => None,
     };
     Ok(Look {
         limits,
@@ -643,7 +666,8 @@ impl Look {
         let provider = provider_view(
             &self.limits,
             &self.rows.session.model,
-            self.route.as_deref(),
+            self.route.as_ref(),
+            &self.rows.session.owner_principal,
         );
         json!({
             "provider": provider,

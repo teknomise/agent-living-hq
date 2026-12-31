@@ -197,7 +197,8 @@ export interface ServerResources {
   policy: { revision: string; budget: (number | null)[]; attempt: (number | null)[] } | null;
   enforcement: { state: string; missing: string[] } | null;
   containment: string | null;
-  slots: { limit: number | null; held: number; unresolved: number };
+  /** The caller's own; `elsewhere` only says that other work holds a slot too. */
+  slots: { limit: number | null; held: number; unresolved: number; elsewhere?: boolean };
   reserved: ServerAmounts;
   used_by_executions: Measured<ServerAmounts>;
   admission: { decision: string; reasons: { code: string }[] } | null;
@@ -358,10 +359,8 @@ async function request<T>(
 
 export interface QuotaImpact {
   model: string;
-  /** The caller's sessions whose queued work waits for the model. */
+  /** The caller's own sessions whose queued work waits for the model. */
   sessions: number;
-  /** Work of another account waits for it too, so it cannot be lifted by the caller. */
-  shared: boolean;
 }
 
 export const api = {

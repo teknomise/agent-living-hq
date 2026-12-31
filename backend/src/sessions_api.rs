@@ -39,6 +39,7 @@ use agent_hq_backend::request_identity::{clip, task_text, RequestPayload};
 use agent_hq_backend::resources::{
     decide, Amounts, Held, Reason, Report, SLOT_EXHAUSTED, UNRESOLVED_EXECUTION,
 };
+use agent_hq_backend::runtime::Source;
 use agent_hq_backend::session_state::{
     AttemptPhase, EvidenceSource, Freshness, RegistryError, TerminalEvidence,
     LEDGER_ABSENT_GRACE_MS, NEVER_SPAWNED_CODES, NOT_SPAWNED, TRANSIENT_REFUSALS,
@@ -777,6 +778,50 @@ pub(super) async fn reconcile_attempt(
     outcome
 }
 
+/// What the Executor says of a workspace: which configuration chooses the model of a new session,
+/// and which provider keys and endpoints it uses instead of the shared ones.
+#[derive(Clone)]
+pub(super) struct Route {
+    pub route: String,
+    /// The model the configuration names, if it can be said; empty otherwise.
+    pub model: String,
+    pub sources: Sources,
+}
+
+impl Route {
+    /// The models a new session would get here now; empty where nobody can say.
+    pub fn defaults_of<'a>(asked: Option<&'a Route>, limits: &'a [quota::Limit]) -> Vec<&'a str> {
+        let named = asked.map(|r| r.model.as_str()).filter(|m| !m.is_empty());
+        let route = asked.map(|r| r.route.as_str()).filter(|r| !r.is_empty());
+        quota::defaults_of(limits, named, route)
+    }
+
+    pub fn source(&self, provider: &str) -> Source {
+        self.sources.get(provider).cloned().unwrap_or_default()
+    }
+}
+
+pub(super) type Sources = std::collections::BTreeMap<String, Source>;
+
+fn learned() -> &'static std::sync::Mutex<HashMap<String, Sources>> {
+    static LEARNED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, Sources>>> =
+        std::sync::OnceLock::new();
+    LEARNED.get_or_init(Default::default)
+}
+
+fn learn_sources(workspace_id: &str, sources: &Sources) {
+    learned()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(workspace_id.to_string(), sources.clone());
+}
+
+/// What the Executor last said of a workspace, for what is only shown; `None` = it has not.
+pub(super) fn known_sources(workspace_id: &str) -> Option<Sources> {
+    let learned = learned().lock().unwrap_or_else(|p| p.into_inner());
+    learned.get(workspace_id).cloned()
+}
+
 /// What the runtime reported about its provider while it ran `attempt` (E04.10).
 /// The digest of the configuration that would choose the model of a new session in this workspace,
 /// asked of the Executor. `None`: it cannot be asked now.
@@ -784,7 +829,7 @@ pub(super) async fn route_of(
     state: &AppState,
     journal: &agent_hq_backend::journal::Journal,
     workspace_id: &str,
-) -> Option<String> {
+) -> Option<Route> {
     let w = journal.get_workspace(workspace_id).await.ok()??;
     let dir = resolve_workspace_dir(state, &w.canonical_path).ok()?;
     let request = json!({
@@ -794,8 +839,13 @@ pub(super) async fn route_of(
         "payload": {"workdir": dir},
     });
     let answer = ipc_call(state, request).await.ok()?;
-    let route = answer["route"].as_str().filter(|r| !r.is_empty())?;
-    Some(route.to_string())
+    let route = Route {
+        route: answer["route"].as_str().unwrap_or("").to_string(),
+        model: answer["model"].as_str().unwrap_or("").to_string(),
+        sources: serde_json::from_value(answer["sources"].clone()).ok()?,
+    };
+    learn_sources(workspace_id, &route.sources);
+    Some(route)
 }
 
 async fn observe_provider(
@@ -817,9 +867,27 @@ async fn observe_provider(
         1 => driver["route"].as_str().unwrap_or(""),
         _ => "",
     };
+    let provider = model.split('/').next().unwrap_or("");
+    let source: Source =
+        serde_json::from_value(driver["sources"][provider].clone()).unwrap_or_default();
+    // Whose instruction the report is about: only they are told of it in particular.
+    let owner = journal
+        .get_agent_session(&attempt.sid)
+        .await
+        .map_err(|e| format!("{e:?}"))?
+        .map(|s| s.owner_principal)
+        .unwrap_or_default();
     if report["ok"] == true {
         return journal
-            .limit_succeeded(model, route, &attempt.attempt_id, event_id, observed_ms)
+            .limit_succeeded(
+                model,
+                route,
+                &source,
+                &owner,
+                &attempt.attempt_id,
+                event_id,
+                observed_ms,
+            )
             .await
             .map_err(|e| format!("{e:?}"));
     }
@@ -832,7 +900,13 @@ async fn observe_provider(
         observed_ms,
     };
     let limits = journal.limits().await.map_err(|e| format!("{e:?}"))?;
-    let before = limits.iter().find(|l| l.model == model);
+    let Some(status) = quota::status_of(&report.error_type) else {
+        return Ok(());
+    };
+    let (credential, endpoint) = quota::scope_of(status, &source);
+    let before = limits
+        .iter()
+        .find(|l| l.model == model && l.credential == credential && l.endpoint == endpoint);
     let Some(mut row) = quota::Limit::after(
         before,
         model,
@@ -842,6 +916,10 @@ async fn observe_provider(
     ) else {
         return Ok(());
     };
+    row.credential = credential;
+    row.endpoint = endpoint;
+    row.principal = owner;
+    row.routes = quota::routes_of(limits.iter().filter(|l| l.model == model));
     row.chosen_by(route);
     journal
         .put_limit(&row)
@@ -1908,18 +1986,27 @@ pub async fn get_resources(State(state): State<AppState>, headers: HeaderMap) ->
         Ok(all) => all.into_iter().map(|s| s.sid).collect(),
         Err(m) => return journal_failure(m),
     };
+    // The caller's own: how much another account has waiting is theirs to know.
     let waiting = match journal.waiting().await {
-        Ok(w) => w.len(),
+        Ok(w) => w.iter().filter(|e| e.principal == principal).count(),
         Err(m) => return journal_failure(m),
     };
     let holders: Vec<Holder> = open.iter().map(Holder::from).collect();
     let report = seen.resources.map(|(_, r)| r);
     let usual = report.as_ref().and_then(|r| r.policy.share());
-    let held = held_by(&holders, usual.unwrap_or_default());
+    // What the host has room for is decided by everything; what is told is the caller's own, and
+    // only that something else runs too, not how much.
+    let all = held_by(&holders, usual.unwrap_or_default());
+    let own: Vec<Holder> = open
+        .iter()
+        .filter(|a| mine.contains(&a.sid))
+        .map(Holder::from)
+        .collect();
+    let held = held_by(&own, usual.unwrap_or_default());
     let sum = |key: &str| -> Option<u64> {
         let all: Vec<_> = open
             .iter()
-            .filter(|a| !slot_free(&a.attempt_id))
+            .filter(|a| mine.contains(&a.sid) && !slot_free(&a.attempt_id))
             .map(|a| usage_of(&a.executor_session_id)[key].as_u64())
             .collect();
         // One that is not measured makes the sum unknown.
@@ -1931,7 +2018,7 @@ pub async fn get_resources(State(state): State<AppState>, headers: HeaderMap) ->
     };
     let link = seen.link;
     let age = age_of(report.as_ref().map(|r| r.measured_ms));
-    let reasons = report.as_ref().map(|r| decide(r, &held));
+    let reasons = report.as_ref().map(|r| decide(r, &all));
     (
         StatusCode::OK,
         Json(json!({
@@ -1950,6 +2037,7 @@ pub async fn get_resources(State(state): State<AppState>, headers: HeaderMap) ->
                 "limit": slots,
                 "held": held.slots,
                 "unresolved": held.unresolved,
+                "elsewhere": all.slots > held.slots,
             },
             "reserved": held.amounts,
             "queue": {"waiting": waiting, "paused": state.queue_paused},
@@ -1960,7 +2048,7 @@ pub async fn get_resources(State(state): State<AppState>, headers: HeaderMap) ->
             },
             "admission": reasons.map(|r| json!({
                 "decision": if r.is_empty() { "admitted" } else { "refused" },
-                "reasons": r,
+                "reasons": queue_api::told(json!(r)),
             })),
             "executions": open.iter().filter(|a| mine.contains(&a.sid)).map(|a| json!({
                 "session_id": a.sid,
@@ -2084,12 +2172,14 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
 /// workspace. Null = there is none (an attempt from before E04.03).
 fn place_in_line(rows: &SessionRows, attempt_id: &str) -> (Value, Value) {
     let entry = rows.queue.iter().find(|e| e.attempt_id == attempt_id);
-    let position = rows.waiting.iter().position(|e| e.attempt_id == attempt_id);
+    let position = rows
+        .waiting
+        .iter()
+        .find(|e| e.attempt_id == attempt_id)
+        .map(|e| queue_api::own_position(&rows.waiting, e));
     let writer = rows.writers.iter().find(|w| w.attempt_id == attempt_id);
     (
-        entry.map_or(Value::Null, |e| {
-            queue_api::queue_view(e, position.map(|p| p + 1))
-        }),
+        entry.map_or(Value::Null, |e| queue_api::queue_view(e, position)),
         writer.map_or(Value::Null, queue_api::writer_view),
     )
 }
@@ -2456,6 +2546,14 @@ async fn post_message_now(
     if let Some(answer) = replay().await {
         return answer;
     }
+    // Widens the moment in which a twin of this request can create the instruction.
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("AHQ_TEST_PAUSE_AFTER_REPLAY_CHECK_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
     if let Err(e) = followup_dir(&state, &session).await {
         return e;
     }
@@ -2484,6 +2582,10 @@ async fn post_message_now(
         };
     }
     if !is_terminal(&last) {
+        // What is in the way may be this very instruction, opened by a twin of this request.
+        if let Some(answer) = replay().await {
+            return answer;
+        }
         return match last.attempt_phase() {
             AttemptPhase::CancelUnverified | AttemptPhase::Unknown => err(
                 StatusCode::CONFLICT,

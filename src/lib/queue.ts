@@ -48,9 +48,12 @@ export function workLabel(session: ServerSession): string {
   return ENDED[session.status] ?? session.status;
 }
 
+/** The server counts the caller's own waiting work only; what another account has there is not told. */
+export const OWN_LINE = 'Posisi dalam antrean Anda';
+
 /** One line for the user: where the work stands and what it waits for. */
 export function queueText(q: ServerQueue): string {
-  const where = q.position ? `Mengantre di posisi ${q.position}.` : 'Mengantre.';
+  const where = q.position ? `Mengantre. ${OWN_LINE}: ${q.position}.` : 'Mengantre.';
   const why = q.reasons.map((r) => reasonText(r.code)).filter(Boolean);
   const codes = q.reasons.map((r) => r.code);
   const next = codes.includes('PROVIDER_AUTH_REQUIRED')
@@ -73,7 +76,7 @@ export function queueRows(
 ): [string, string][] {
   const rows: [string, string][] = [];
   if (q?.state === 'WAITING') {
-    rows.push(['Antrean', q.position ? `posisi ${q.position}` : 'menunggu']);
+    rows.push(q.position ? [OWN_LINE, String(q.position)] : ['Antrean', 'menunggu']);
     rows.push(['Mengantre sejak', new Date(q.enqueued_ms).toLocaleTimeString()]);
   } else if (q?.state === 'CANCELLED') {
     rows.push(['Antrean', 'dibatalkan']);

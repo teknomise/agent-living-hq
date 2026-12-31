@@ -605,6 +605,16 @@ async fn ipc_exchange(state: &AppState, mut value: Value) -> Result<Value, Strin
     Ok(response)
 }
 
+/// Which provider key and service a folder uses is between the Executor and the Control Plane:
+/// no client is told, not even the owner of the execution.
+fn public_view(mut answer: Value) -> Value {
+    if let Some(driver) = answer.get_mut("driver").and_then(Value::as_object_mut) {
+        driver.remove("sources");
+        driver.remove("route");
+    }
+    answer
+}
+
 fn ipc_error_status(response: &Value) -> (StatusCode, Json<Value>) {
     let code = response
         .get("error_code")
@@ -624,7 +634,7 @@ fn ipc_error_status(response: &Value) -> (StatusCode, Json<Value>) {
         "INVALID_REQUEST" => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_GATEWAY,
     };
-    (status, Json(response.clone()))
+    (status, Json(public_view(response.clone())))
 }
 
 /// Mirror newly observed durable-class spool events into the SurrealDB
@@ -675,14 +685,37 @@ async fn mirror_new_events(state: &AppState, session_id: &str) {
         .insert(session_id.to_string(), head);
 }
 
+/// Open to anybody: whether the service answers. Nothing about who uses it.
 async fn healthz(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "status": "ok",
         "service": "agent-hq-server",
         "journal": state.journal.is_some(),
-        "active_subscribers": state.subscribers.load(Ordering::SeqCst),
-        "dropped_queue_items_total": state.dropped_total.load(Ordering::SeqCst),
     }))
+}
+
+/// Counts over all accounts, for the owners only.
+async fn diagnostics(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    let caller = match authenticate_request(&state, &headers).await {
+        Ok((principal, _)) => principal,
+        Err(e) => return auth_error(e),
+    };
+    if is_revoked(&state, &caller) {
+        return auth_error(revoked_answer());
+    }
+    if !state.admins.contains(&caller) {
+        return forbidden("only an owner reads the diagnostics");
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "active_subscribers": state.subscribers.load(Ordering::SeqCst),
+            "dropped_queue_items_total": state.dropped_total.load(Ordering::SeqCst),
+        })),
+    )
 }
 
 fn auth_error(error: (StatusCode, Value)) -> (StatusCode, Json<Value>) {
@@ -822,7 +855,7 @@ async fn start_execution(
             out["replayed"] = json!(true);
             out["command_id"] = json!(c.command_id);
             out["permission_revision"] = json!(c.permission_revision);
-            (StatusCode::OK, Json(out))
+            (StatusCode::OK, Json(public_view(out)))
         }
         Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
     }
@@ -971,7 +1004,7 @@ async fn send_spawn(
     if execution.is_empty() {
         let (to, why) = (CommandState::Uncertain, "NO_EXECUTION_NAMED");
         settle(state, command_id, to, why, &Value::Null, &response).await;
-        return (StatusCode::CREATED, Json(response));
+        return (StatusCode::CREATED, Json(public_view(response)));
     }
     remember_execution(state, &execution, command_id, principal);
     let instance = response["executor_instance_id"].as_str().unwrap_or("");
@@ -1002,7 +1035,7 @@ async fn send_spawn(
     let mut out = response;
     out["permission_revision"] = json!(current_revision(state, &execution));
     out["command_id"] = json!(command_id);
-    (StatusCode::CREATED, Json(out))
+    (StatusCode::CREATED, Json(public_view(out)))
 }
 
 async fn authorize_session(
@@ -1090,7 +1123,7 @@ async fn query_execution(
                         json!(current_revision(&state, &session_id)),
                     );
                 }
-                (StatusCode::OK, Json(out))
+                (StatusCode::OK, Json(public_view(out)))
             }
         }
         Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
@@ -1173,7 +1206,7 @@ async fn query_by_command(
                     obj.insert("command_id".to_string(), json!(command_id));
                     obj.insert("command".to_string(), command_view(&intent));
                 }
-                (StatusCode::OK, Json(out))
+                (StatusCode::OK, Json(public_view(out)))
             }
         }
         Err(message) => (StatusCode::BAD_GATEWAY, Json(json!({"error": message}))),
@@ -1307,7 +1340,7 @@ async fn execution_command(
                 mirror_new_events(&state, &execution).await;
             }
             follow_execution(&state, &execution, &response).await;
-            (StatusCode::OK, Json(response))
+            (StatusCode::OK, Json(public_view(response)))
         }
         Sent::NoAnswer(m) => {
             let (to, why) = (CommandState::Uncertain, "NO_ANSWER");
@@ -2582,6 +2615,7 @@ async fn main() {
     let stopping = state.clone();
     let app = Router::new()
         .route("/healthz", get(healthz))
+        .route("/diagnostics", get(diagnostics))
         .route("/executor/status", get(executor_status))
         .route("/resources", get(sessions_api::get_resources))
         .route("/executions", post(create_execution))

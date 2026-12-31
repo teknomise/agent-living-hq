@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Bell, ListOrdered, PanelLeftClose, Search } from 'lucide-react';
 import type { AgentSession, AttentionRequest } from '../types/agentHq';
+import { OWN_LINE } from '../lib/queue';
 import { getUnresolvedRequestsForSession } from '../lib/attention';
 import { GROUP_LABEL, matchesSession, sessionGroup, type SessionGroup } from '../lib/commsList';
 import { SessionBadgeMark } from './SessionBadgeMark';
@@ -143,7 +144,7 @@ export function CommsSessionList({ sessions, activeSessionId, attentionRequests,
                     {queue && (
                       <span data-row-queue className="inline-flex items-center gap-1 px-1.5 rounded-full border border-hq-gunmetal text-hq-platinum">
                         <ListOrdered aria-hidden="true" className="w-3 h-3" />
-                        {queue.position ? `Antrean ke-${queue.position}` : 'Dalam antrean'}
+                        {queue.position ? `${OWN_LINE}: ${queue.position}` : 'Dalam antrean'}
                       </span>
                     )}
                   </span>

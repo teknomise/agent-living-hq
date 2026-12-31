@@ -16,7 +16,8 @@
 use super::app_stream;
 use super::attention_api;
 use super::sessions_api::{
-    dispatch_attempt, holders_changed, resolve_workspace_dir, route_of, ApiResult, Room,
+    dispatch_attempt, holders_changed, resolve_workspace_dir, route_of, slot_free, ApiResult, Room,
+    Route,
 };
 use super::{is_revoked, AppState};
 use agent_hq_backend::journal::Journal;
@@ -91,64 +92,167 @@ impl Host {
     }
 }
 
-/// The observed limit that keeps an entry from its provider now (E04.10). Where nothing is known,
-/// nothing is held.
-async fn provider_hold<'a>(
+/// The observed limits that keep an entry from its provider now (E04.10). Where nothing is known,
+/// nothing is held. E05: a limit is about a key and an endpoint, not about an account.
+async fn provider_holds<'a>(
     state: &AppState,
     journal: &Journal,
     e: &QueueOut,
     limits: &'a [Limit],
-    routes: &mut HashMap<String, Option<String>>,
+    // Everything that is known, which `limits` may be a part of: what a new session gets is read
+    // from it.
+    known: &[Limit],
+    routes: &mut HashMap<String, Option<Route>>,
     now: i64,
-) -> Result<Option<&'a Limit>, String> {
+) -> Result<Vec<&'a Limit>, String> {
     if !limits.iter().any(|l| l.holds(now)) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let session = journal.get_agent_session(&e.hq_session_id).await?;
     let model = session.map(|s| s.model).unwrap_or_default();
-    // Asked only where it decides something: a session without a model, and a default held back.
-    let default_held = limits.iter().any(|l| l.holds(now) && !l.routes.is_empty());
-    if model.is_empty() && default_held && !routes.contains_key(&e.workspace_id) {
+    if !routes.contains_key(&e.workspace_id) {
         let route = route_of(state, journal, &e.workspace_id).await;
         routes.insert(e.workspace_id.clone(), route);
     }
-    let route = routes.get(&e.workspace_id).and_then(|r| r.as_deref());
+    let asked = routes.get(&e.workspace_id).and_then(Option::as_ref);
+    let defaults = Route::defaults_of(asked, known);
     Ok(limits
         .iter()
-        .find(|l| l.holds(now) && l.applies(&model, route)))
+        .filter(|l| {
+            l.holds(now)
+                && l.applies(&model, &defaults)
+                // Not knowing what would be used is not knowing that it is another key.
+                && l.covers(asked.map(|r| r.source(l.provider())).as_ref())
+        })
+        .collect())
 }
 
-/// What lifting the hold on `model` would let go (E05 batch 3.3): the caller's sessions whose
-/// queued work waits for it now, and whether work of another account waits for it too.
+/// The caller's waiting instructions that `model` keeps back, in the order of the queue.
+async fn held_of(
+    state: &AppState,
+    journal: &Journal,
+    principal: &str,
+    model: &str,
+) -> Result<Vec<(QueueOut, Vec<Limit>)>, String> {
+    let now = agent_hq_backend::events::now_ms() as i64;
+    let limits = journal.limits().await.map_err(|e| format!("{e:?}"))?;
+    let of_model: Vec<Limit> = limits
+        .iter()
+        .filter(|l| l.model == model)
+        .cloned()
+        .collect();
+    let mut routes = HashMap::new();
+    let mut held = Vec::new();
+    for e in journal.waiting().await? {
+        if e.principal != principal {
+            continue;
+        }
+        let mut holds =
+            provider_holds(state, journal, &e, &of_model, &limits, &mut routes, now).await?;
+        // As in a round: where the key cannot be asked, another account's own is not counted.
+        if !routes.get(&e.workspace_id).is_some_and(Option::is_some) {
+            holds.retain(|l| l.concerns(principal));
+        }
+        if !holds.is_empty() {
+            let holds = holds.into_iter().cloned().collect();
+            held.push((e, holds));
+        }
+    }
+    Ok(held)
+}
+
+/// How many of the caller's sessions wait for `model` (E05).
 pub(super) async fn quota_reach(
     state: &AppState,
     journal: &Journal,
     principal: &str,
     model: &str,
-) -> Result<(usize, bool), String> {
+) -> Result<usize, String> {
+    let held = held_of(state, journal, principal, model).await?;
+    let sessions: std::collections::HashSet<_> =
+        held.into_iter().map(|(e, _)| e.hq_session_id).collect();
+    Ok(sessions.len())
+}
+
+pub(super) enum Trial {
+    Sent,
+    /// Nothing of the caller waits for this model.
+    NothingWaits,
+    UnderWay,
+}
+
+/// Let one waiting instruction of the caller, `preferred` if it is one, be sent although its
+/// provider refused before. Nothing is lifted: only an answer of the provider does that.
+pub(super) async fn try_once(
+    state: &AppState,
+    journal: &Journal,
+    principal: &str,
+    model: &str,
+    preferred: &str,
+) -> Result<Trial, String> {
+    // No round of the queue reads the holds while the mark is being set.
+    let Ok(_turn) = tokio::time::timeout(TURN, PASS.lock()).await else {
+        return Ok(Trial::UnderWay);
+    };
+    let held = held_of(state, journal, principal, model).await?;
+    let Some((entry, holds)) = held
+        .iter()
+        .find(|(e, _)| e.attempt_id == preferred)
+        .or_else(|| held.first())
+    else {
+        return Ok(Trial::NothingWaits);
+    };
     let now = agent_hq_backend::events::now_ms() as i64;
-    let limits = journal.limits().await.map_err(|e| format!("{e:?}"))?;
-    let of_model: Vec<Limit> = limits.into_iter().filter(|l| l.model == model).collect();
-    let mut routes = HashMap::new();
-    let mut own = std::collections::HashSet::new();
-    let mut shared = false;
-    for e in journal.waiting().await? {
-        // Never let go, so it keeps nothing for anybody.
-        if is_revoked(state, &e.principal) {
+    for row in holds {
+        if row.probe_attempt == entry.attempt_id {
             continue;
         }
-        if provider_hold(state, journal, &e, &of_model, &mut routes, now)
-            .await?
-            .is_some()
-        {
-            if e.principal == principal {
-                own.insert(e.hq_session_id);
-            } else {
-                shared = true;
-            }
+        if !row.probe_attempt.is_empty() && trial_under_way(state, journal, row, now).await? {
+            return Ok(Trial::UnderWay);
         }
     }
-    Ok((own.len(), shared))
+    for row in holds {
+        if row.probe_attempt != entry.attempt_id
+            && !journal
+                .allow_probe(row, &entry.attempt_id, now)
+                .await
+                .map_err(|e| format!("{e:?}"))?
+        {
+            return Ok(Trial::UnderWay);
+        }
+    }
+    ring();
+    Ok(Trial::Sent)
+}
+
+/// A trial that ended, belongs to a revoked account, or has not left the queue for a while no
+/// longer stands in anybody's way.
+async fn trial_under_way(
+    state: &AppState,
+    journal: &Journal,
+    row: &Limit,
+    now: i64,
+) -> Result<bool, String> {
+    let Some(a) = journal.get_attempt(&row.probe_attempt).await? else {
+        return Ok(false);
+    };
+    // Ended, or given up on: its slot is free although how it ended cannot be told.
+    if a.attempt_phase().is_ended() || slot_free(&row.probe_attempt) {
+        return Ok(false);
+    }
+    // Nobody can say how it is: after a while it no longer stands in the way of another one.
+    let lost = matches!(
+        a.attempt_phase(),
+        AttemptPhase::Unknown | AttemptPhase::CancelUnverified
+    );
+    if lost && now - row.probe_ms >= state.quota_backoff_ms {
+        return Ok(false);
+    }
+    let owner = journal.get_agent_session(&a.sid).await?;
+    if owner.is_some_and(|s| is_revoked(state, &s.owner_principal)) {
+        return Ok(false);
+    }
+    Ok(a.attempt_phase() != AttemptPhase::Queued || now - row.probe_ms < state.quota_backoff_ms)
 }
 
 /// Where an entry would write, or what about the entry itself keeps it back.
@@ -261,11 +365,20 @@ async fn round(
         }
         // Read for each entry: what the one before ran into holds this one back.
         let limits = journal.limits().await.map_err(|e| format!("{e:?}"))?;
-        let limit = provider_hold(state, journal, e, &limits, &mut routes, now).await?;
-        if let Some(l) = limit {
+        let limit = provider_holds(state, journal, e, &limits, &limits, &mut routes, now)
+            .await?
+            .into_iter()
+            .find(|l| l.probe_attempt != e.attempt_id);
+        // Where the key of this folder cannot be asked, another account's own trouble is not
+        // told as this one's: it waits for the Executor instead.
+        let key_known = routes.get(&e.workspace_id).is_some_and(Option::is_some);
+        if let Some(l) = limit.filter(|l| key_known || l.concerns(&e.principal)) {
             held.push((e.clone(), l.clone()));
         }
         let place = match limit {
+            Some(l) if !key_known && !l.concerns(&e.principal) => {
+                Err(reason("EXECUTOR_UNAVAILABLE", "executor"))
+            }
             Some(l) => Err(reason(quota::hold_code(&l.status), "provider")),
             None => place_of(state, journal, e).await?,
         };
@@ -461,9 +574,29 @@ pub(super) async fn spawn_scheduler(state: AppState) {
     });
 }
 
-/// `position` counts everything that waits, also the work of others; whose that is, is not told.
+/// Reasons as an account is told them: what is missing, not how much is left, which would say
+/// what the others hold.
+pub(super) fn told(mut reasons: Value) -> Value {
+    for r in reasons.as_array_mut().into_iter().flatten() {
+        if let Some(r) = r.as_object_mut() {
+            r.remove("available");
+        }
+    }
+    reasons
+}
+
+/// The place of an instruction among those of the same account, from 1: how much another account
+/// has in front of it is theirs to know. What runs next is still decided over everybody.
+pub(super) fn own_position(waiting: &[QueueOut], e: &QueueOut) -> usize {
+    1 + waiting
+        .iter()
+        .take_while(|w| w.entry_id != e.entry_id)
+        .filter(|w| w.principal == e.principal)
+        .count()
+}
+
 pub(super) fn queue_view(e: &QueueOut, position: Option<usize>) -> Value {
-    let reasons: Value = serde_json::from_str(&e.reasons_json).unwrap_or(json!([]));
+    let reasons = told(serde_json::from_str(&e.reasons_json).unwrap_or(json!([])));
     let waits = e.state == "WAITING";
     let time = |t: i64| (t > 0).then_some(t);
     json!({

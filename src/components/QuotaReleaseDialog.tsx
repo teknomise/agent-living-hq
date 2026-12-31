@@ -9,7 +9,10 @@ interface Props {
   onDone: () => void;
 }
 
-/** Asked before a quota hold is lifted: it is on a model, so it may reach more than the session in view. */
+/**
+ * Asked before an instruction is sent to a provider that refused. Nothing is lifted by hand: the
+ * provider's answer to that one instruction decides.
+ */
 export function QuotaReleaseDialog({ requestId, onClose, onDone }: Props) {
   const box = useRef<HTMLDialogElement>(null);
   const [impact, setImpact] = useState<QuotaImpact | null>(null);
@@ -28,7 +31,7 @@ export function QuotaReleaseDialog({ requestId, onClose, onDone }: Props) {
       (item) => {
         if (gone) return;
         if (item.impact) setImpact(item.impact);
-        else setError('Tahanan ini sudah tidak aktif.');
+        else setError('Penyedia ini sudah tidak ditahan.');
       },
       (err) => {
         if (!gone) setError(commandErrorText(err, 'Dampak tindakan tidak dapat dibaca.'));
@@ -48,7 +51,7 @@ export function QuotaReleaseDialog({ requestId, onClose, onDone }: Props) {
       onDone();
       onClose();
     } catch (err) {
-      setError(commandErrorText(err, 'Tahanan tidak dapat dilepas.'));
+      setError(commandErrorText(err, 'Percobaan tidak dapat dikirim.'));
       setRound((n) => n + 1);
       onDone();
     } finally {
@@ -65,32 +68,26 @@ export function QuotaReleaseDialog({ requestId, onClose, onDone }: Props) {
       className="m-auto w-[min(92vw,26rem)] rounded-md border border-[var(--hq-gunmetal)] bg-[var(--hq-elevated)] p-4 text-[var(--hq-platinum)] backdrop:bg-black/50"
     >
       <h2 id="quota-release-title" className="text-sm font-bold">
-        Lepaskan tahanan penyedia?
+        Coba penyedia dengan satu instruksi?
       </h2>
       {impact ? (
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
           <dt className="text-hq-platinum/80">Model</dt>
           <dd className="break-all font-mono">{impact.model}</dd>
-          <dt className="text-hq-platinum/80">Sesi terdampak</dt>
-          <dd data-affected>{impact.sessions} sesi Anda yang mengantre</dd>
-          <dt className="text-hq-platinum/80">Cakupan</dt>
-          <dd>Semua pekerjaan yang memakai model ini, bukan hanya sesi yang sedang dibuka.</dd>
+          <dt className="text-hq-platinum/80">Antrean Anda</dt>
+          <dd data-affected>{impact.sessions} sesi Anda menunggu model ini</dd>
+          <dt className="text-hq-platinum/80">Yang dikirim</dt>
+          <dd>Satu instruksi Anda yang sudah mengantre, sebagai percobaan.</dd>
         </dl>
       ) : (
         !error && <p className="mt-3 text-xs">Membaca dampak…</p>
       )}
-      {impact?.shared ? (
-        <p data-shared className="mt-3 text-xs">
-          Akun lain juga menunggu model ini. Melepas tahanan akan menjalankan pekerjaan mereka, jadi tindakan ini
-          dinonaktifkan. Anda masih bisa membatalkan antrean Anda sendiri.
+      {impact && (
+        <p className="mt-3 text-xs">
+          Tahanan berlaku per kredensial penyedia, yang bisa dipakai bersama akun lain. Bila penyedia menjawab, antrean
+          untuk model ini dengan kredensial itu jalan lagi. Bila ditolak, tahanan tetap dan instruksi percobaan gagal. Penyedia dan model
+          tidak diganti.
         </p>
-      ) : (
-        impact && (
-          <p className="mt-3 text-xs">
-            Belum ada bukti penyedia sudah bisa dipakai lagi, jadi instruksi bisa ditolak lagi. Instruksi yang sudah ditolak tidak
-            dijalankan ulang. Penyedia dan model tidak diganti.
-          </p>
-        )
       )}
       {error && (
         <p role="alert" className="mt-3 text-xs font-semibold">
@@ -107,11 +104,11 @@ export function QuotaReleaseDialog({ requestId, onClose, onDone }: Props) {
         </button>
         <button
           type="button"
-          disabled={!impact || impact.shared || busy}
+          disabled={!impact || impact.sessions === 0 || busy}
           onClick={() => void release()}
           className="rounded border border-[var(--hq-gold-primary)] bg-[var(--hq-gold-primary)] px-3 py-1.5 text-xs font-bold text-black disabled:opacity-40"
         >
-          Lepaskan tahanan
+          Coba satu instruksi
         </button>
       </div>
     </dialog>

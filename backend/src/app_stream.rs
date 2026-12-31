@@ -9,7 +9,7 @@
 //! publishes, so a snapshot and the deltas after it cannot overlap.
 
 use super::attention_api;
-use super::queue_api::{queue_view, writer_view};
+use super::queue_api::{own_position, queue_view, writer_view};
 use super::sessions_api::{
     activity_of, attempt_resources, journal_of, lifecycle_of, session_summary, ApiResult,
 };
@@ -185,8 +185,10 @@ pub(super) async fn project(
                 .as_str()
                 .map_or(Value::Null, |o| json!(clip(o)));
             // One session has at most one instruction that waits.
-            let place = waiting.iter().position(|e| e.hq_session_id == s.sid);
-            v["queue"] = place.map_or(Value::Null, |i| queue_view(&waiting[i], Some(i + 1)));
+            let place = waiting.iter().find(|e| e.hq_session_id == s.sid);
+            v["queue"] = place.map_or(Value::Null, |e| {
+                queue_view(e, Some(own_position(&waiting, e)))
+            });
             v["attempt_count"] = json!(last.map_or(0, |a| a.attempt_no));
             v["latest_phase"] = last.map_or(Value::Null, |a| json!(a.phase));
             v["attempt"] = last.map_or(Value::Null, |a| {
@@ -216,10 +218,19 @@ pub(super) async fn project(
             v["reservation"] = last.map_or(Value::Null, |a| {
                 attempt_resources(a)["reservation"]["state"].clone()
             });
-            // Only what the runtime reported about the model this session is known to use.
+            // Only what the runtime reported about the model this session is known to use. Where
+            // it is not known which key the folder uses, only what its own owner ran into.
+            let used = super::sessions_api::known_sources(&s.workspace_id);
             v["provider"] = limits
                 .iter()
-                .find(|l| !s.model.is_empty() && l.applies(&s.model, None))
+                .filter(|l| !s.model.is_empty() && l.applies(&s.model, &[]))
+                .filter(|l| match &used {
+                    Some(all) => {
+                        l.covers(Some(&all.get(l.provider()).cloned().unwrap_or_default()))
+                    }
+                    None => l.principal == principal,
+                })
+                .max_by_key(|l| (l.holds(now), l.observed_ms))
                 .map_or(
                     Value::Null,
                     |l| json!({"status": l.status, "holds": l.holds(now)}),
