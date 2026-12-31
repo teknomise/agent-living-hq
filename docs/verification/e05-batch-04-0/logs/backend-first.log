@@ -1,0 +1,18 @@
+=== FMT CHECK + CLIPPY + BUILD
+fmt=0
+clippy=0
+clippy_hist=0
+build=0
+=== MAIN SUITE (1/2)
+TOTAL passed=282 failed=0
+=== MAIN SUITE (2/2)
+test t02_eight_identical_requests_have_one_effect ... FAILED
+test result: FAILED. 31 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 101.25s
+TOTAL passed=109 failed=1
+thread 't02_eight_identical_requests_have_one_effect' (332) panicked at tests/commands.rs:196:9:
+409 {"error":"the previous instruction still waits for its turn","error_code":"ATTEMPT_QUEUED"}
+=== HISTORICAL REGRESSION (r3_http)
+TOTAL passed=15 failed=0
+=== RELEASE
+exit=0
+bins-ok

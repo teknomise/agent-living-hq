@@ -1,0 +1,10 @@
+PASS  Q1 the model, the scope and the number of sessions are told before anything is done - Coba penyedia dengan satu instruksi? Model fake/fake-model Antrean Anda 2 sesi Anda menunggu model ini Yang dikirim Satu instruksi Anda yang sudah mengantre, sebagai percobaan.  Tahanan berlaku per kredensial
+PASS  A11Y quota question: no WCAG violation
+PASS  Q1 keyboard: the focus stays in the question and Escape refuses it
+PASS  Q2 cancelled: nothing runs
+PASS  Q3 a number that is no longer true lifts nothing and is read again
+PASS  Q4 another account waits too: the question counts only your own and names nobody - Coba penyedia dengan satu instruksi? Model fake/fake-model Antrean Anda 1 sesi Anda menunggu model ini Yang dikirim Satu instruksi Anda yang sudah mengantre, sebagai percobaan.  Tahanan berlaku per kredensial pe
+PASS  Q6 the other account is told nothing of yours
+PASS  Q5 one trial of yours is answered: both waiting instructions run once; the refused one is not run again - spawns +2
+PASS  no page errors
+TOTAL 9 checks, 0 not ok

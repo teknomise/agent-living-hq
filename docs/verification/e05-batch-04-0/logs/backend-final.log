@@ -1,0 +1,14 @@
+=== FMT CHECK + CLIPPY + BUILD
+fmt=0
+clippy=0
+clippy_hist=0
+build=0
+=== MAIN SUITE (1/2)
+TOTAL passed=282 failed=0
+=== MAIN SUITE (2/2)
+TOTAL passed=111 failed=0
+=== HISTORICAL REGRESSION (r3_http)
+TOTAL passed=15 failed=0
+=== RELEASE
+exit=0
+bins-ok
