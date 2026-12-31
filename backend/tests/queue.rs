@@ -808,7 +808,13 @@ async fn r1_a_refusal_that_will_pass_keeps_the_work() {
 /// still be cancelled.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn r1_backing_off_keeps_the_order_and_can_be_cancelled() {
-    let (refuse, lab) = Refuse::lab("order").await;
+    let (refuse, mut lab) = Refuse::lab("order").await;
+    // A long pause between tries: while the first is being sent again it is not in the line, so a
+    // place read at that moment is another one. The places are read inside the first pause.
+    lab.h
+        .server_env
+        .push(("AHQ_QUEUE_BACKOFF_MS", "8000".into()));
+    lab.h.restart_server_sigkill().await;
     let (wb, wc) = (lab.workspace("ws-b").await, lab.workspace("ws-c").await);
     refuse.with("RUNTIME_BUSY");
     let first = waits(
@@ -821,7 +827,9 @@ async fn r1_backing_off_keeps_the_order_and_can_be_cancelled() {
         .as_str()
         .unwrap()
         .to_string();
+    assert_eq!(refuse.times(), 1, "read before the first is tried again");
     assert_eq!(lab.get(&second).await["queue"]["position"], 2);
+    assert_eq!(refuse.times(), 1, "read before the first is tried again");
     lab.cancel(&third).await;
     refuse.stop();
     lab.running(&first).await;

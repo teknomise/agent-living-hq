@@ -15,10 +15,17 @@ path = "src/bin/agent-hq-executor.rs"
 name = "poc-fixture"
 path = "src/bin/poc-fixture.rs"
 
+[[test]]
+name = "r3_http"
+path = "tests/r3_http.rs"
+required-features = ["historical"]
+
 [features]
 # Test builds only, switched on by the dev-dependency below: `cargo build` never has it. It allows
 # native executions side by side (fake runtimes) and refusals injected into the Executor.
 test-support = []
+# Regression suites kept from past reviews; `cargo test` leaves them out.
+historical = []
 
 [dependencies]
 axum = { version = "=0.8.9", features = ["tokio", "json", "ws"] }
