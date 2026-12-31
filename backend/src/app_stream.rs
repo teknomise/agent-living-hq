@@ -11,7 +11,7 @@
 use super::attention_api;
 use super::queue_api::{queue_view, writer_view};
 use super::sessions_api::{
-    attempt_resources, journal_of, lifecycle_of, session_summary, ApiResult,
+    activity_of, attempt_resources, journal_of, lifecycle_of, session_summary, ApiResult,
 };
 use super::{authenticate_request, is_revoked, AppState};
 use agent_hq_backend::attention::{is_active, Attention};
@@ -153,6 +153,13 @@ pub(super) async fn project(
         }
     };
 
+    // E05 batch 2.1: the number of each session in the order the account made them, from the whole
+    // list (newest first), so that a page or a window numbers them the same.
+    let ordinals: HashMap<&str, usize> = all
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.sid.as_str(), all.len() - i))
+        .collect();
     let sids: Vec<String> = chosen.iter().map(|s| s.sid.clone()).collect();
     let attempts = journal.attempts_light(&sids).await.map_err(failed)?;
     let waiting = journal.waiting().await.map_err(failed)?;
@@ -171,6 +178,7 @@ pub(super) async fn project(
         .iter()
         .map(|s| {
             let mut v = session_summary(s);
+            v["ordinal"] = json!(ordinals[s.sid.as_str()]);
             let last = latest.get(s.sid.as_str()).copied();
             let context: Value = serde_json::from_str(&s.work_context_json).unwrap_or(Value::Null);
             v["objective"] = context["objective"]
@@ -200,6 +208,7 @@ pub(super) async fn project(
             v["lifecycle"] = last.map_or(Value::Null, |a| {
                 lifecycle_of(state, s, std::slice::from_ref(a), &context)
             });
+            v["activity"] = activity_of(last, &v["lifecycle"]);
             v["workspace_reservation"] = last
                 .and_then(|a| writers.iter().find(|w| w.attempt_id == a.attempt_id))
                 .map_or(Value::Null, writer_view);

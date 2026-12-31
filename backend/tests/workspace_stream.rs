@@ -223,6 +223,38 @@ async fn pages_do_not_change_what_is_counted() {
         }
     }
     assert_eq!(seen, ids(&all));
+    // E05 batch 2.1: each session has its number in the order of the account, the same on every
+    // page: the first one made is 1.
+    let numbers = |v: &Value| -> Vec<(String, i64)> {
+        v["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["id"].as_str().unwrap().to_string(),
+                    s["ordinal"].as_i64().unwrap_or(0),
+                )
+            })
+            .collect()
+    };
+    let numbered = numbers(&all);
+    assert_eq!(
+        numbered.iter().map(|n| n.1).collect::<Vec<_>>(),
+        [5, 4, 3, 2, 1],
+        "{all}"
+    );
+    assert_eq!(numbers(&list(&lab, "?limit=2").await), numbered[..2]);
+    lab.try_create(&lab.wid, ONE, "req-stream-0199").await;
+    assert_eq!(numbers(&list(&lab, "").await)[1..], numbered[..]);
+    // A session read on its own carries the same number, so it keeps its name off the list.
+    for (sid, n) in &numbered {
+        let (status, one) = lab
+            .h
+            .call(&lab.cookie, "GET", &format!("/sessions/{sid}"), None)
+            .await;
+        assert_eq!((status, one["ordinal"].as_i64()), (200, Some(*n)), "{one}");
+    }
 }
 
 /// T22: another account sees nothing of it, and a logout ends the stream.

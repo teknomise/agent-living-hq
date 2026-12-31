@@ -228,6 +228,150 @@ struct DriverState {
     provider: Value,
     /// The configuration that chose the model of this execution, as a digest.
     route: String,
+    /// E05.03: the calls of tools that have not ended, oldest first, and the last one that did.
+    tools: Vec<ToolCall>,
+    ended_tool: Option<ToolCall>,
+}
+
+/// A call of a tool: only the kind of work, never the command, the file or what came back.
+struct ToolCall {
+    id: String,
+    kind: &'static str,
+    since_ms: u64,
+    ended_ms: Option<u64>,
+    /// The runtime called it. Before that the model is only writing what it will be given.
+    called: bool,
+}
+
+/// How long a call that succeeded is still told of.
+const RECENT_MS: u64 = 4_000;
+
+/// The parts of a command that run one after another. What stands in quotes is not split off.
+fn command_parts(command: &str) -> Vec<&str> {
+    let (mut parts, mut start, mut quote, mut escaped) = (Vec::new(), 0, None, false);
+    for (i, c) in command.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' && quote != Some('\'') {
+            escaped = true;
+        } else if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+        } else if matches!(c, '&' | ';' | '|' | '\n') {
+            parts.push(&command[start..i]);
+            start = i + 1;
+        }
+    }
+    parts.push(&command[start..]);
+    parts
+}
+
+/// Whether a command is known to run tests. When in doubt it is just a command.
+fn runs_tests(command: &str) -> bool {
+    const RUNNERS: [&str; 14] = [
+        "cargo test",
+        "cargo nextest",
+        "npm test",
+        "npm run test",
+        "pnpm test",
+        "yarn test",
+        "bun test",
+        "node --test",
+        "go test",
+        "pytest",
+        "python -m pytest",
+        "vitest",
+        "jest",
+        "make test",
+    ];
+    // Lines of a text block are data, not commands.
+    if command.contains("<<") {
+        return false;
+    }
+    command_parts(command).into_iter().any(|part| {
+        let part = part.trim_start();
+        let part = part.strip_prefix("npx ").unwrap_or(part);
+        let only_looks = part.split_whitespace().any(|w| {
+            matches!(
+                w,
+                "--no-run" | "--list" | "--listTests" | "--version" | "--help" | "--collect-only"
+            )
+        });
+        !only_looks
+            && RUNNERS
+                .iter()
+                .any(|r| part == *r || part.strip_prefix(r).is_some_and(|x| x.starts_with(' ')))
+    })
+}
+
+/// The kind of work of a tool, by its name. A name that is not known claims nothing more than work.
+fn tool_kind(name: &str) -> &'static str {
+    match name {
+        "read" | "grep" | "glob" | "list" | "ls" | "search" => "reading",
+        "write" | "edit" | "multiedit" | "patch" | "apply_patch" => "writing",
+        "bash" | "shell" => "command",
+        _ => "working",
+    }
+}
+
+impl DriverState {
+    /// E05.03: follow the calls of tools in the events of the runtime.
+    fn track_tool(&mut self, ty: &str, ev: &Value) {
+        let text = |at: &str| ev.pointer(at).and_then(Value::as_str);
+        let id = text("/data/id").unwrap_or("");
+        match ty {
+            "session.tool.input.started" => {
+                self.tools.retain(|t| t.id != id);
+                self.tools.push(ToolCall {
+                    id: id.to_string(),
+                    kind: tool_kind(text("/data/name").unwrap_or("")),
+                    since_ms: now_ms(),
+                    ended_ms: None,
+                    called: false,
+                });
+            }
+            "session.tool.called" => {
+                if let Some(t) = self.tools.iter_mut().find(|t| t.id == id) {
+                    t.called = true;
+                    t.since_ms = now_ms();
+                    if t.kind == "command" && text("/data/input/command").is_some_and(runs_tests) {
+                        t.kind = "test";
+                    }
+                }
+            }
+            "session.tool.success" | "session.tool.failed" | "session.tool.error" => {
+                if let Some(i) = self.tools.iter().position(|t| t.id == id) {
+                    let mut t = self.tools.remove(i);
+                    // Only a call that was made and succeeded is said to have been done.
+                    if t.called && ty == "session.tool.success" {
+                        t.ended_ms = Some(now_ms());
+                        self.ended_tool = Some(t);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn activity(&self) -> Value {
+        let now = now_ms();
+        let recent = |t: &&ToolCall| {
+            t.ended_ms
+                .is_some_and(|e| now.saturating_sub(e) < RECENT_MS)
+        };
+        self.tools
+            .iter()
+            .rev()
+            .find(|t| t.called)
+            .or(self.ended_tool.as_ref().filter(recent))
+            .map_or(
+                Value::Null,
+                |t| json!({"kind": t.kind, "since_ms": t.since_ms, "ended_ms": t.ended_ms}),
+            )
+    }
 }
 
 fn spool_path_for(shared: &Shared, stream_id: &str) -> PathBuf {
@@ -357,6 +501,7 @@ impl SessionEntry {
             _ => "alive",
         };
         json!({
+            "activity": self.driver.as_ref().map_or(Value::Null, DriverState::activity),
             "state": state,
             "alive": alive,
             "pid": self.session.root_pid,
@@ -2591,6 +2736,11 @@ async fn run_driver(
                 if ev.pointer("/data/sessionID").and_then(|v| v.as_str()) != Some(native.as_str()) {
                     continue;
                 }
+                if ty.starts_with("session.tool.") {
+                    if let Some(d) = entry_arc.lock().await.driver.as_mut() {
+                        d.track_tool(&ty, &ev);
+                    }
+                }
                 if native_event_kept(&ty) {
                     native_append(shared, &entry_arc, &ev).await;
                 }
@@ -2623,6 +2773,11 @@ async fn run_driver(
                 if let Some((ok, outcome)) = poll_outcome(&api, &native, prompt_ms).await {
                     driver_terminal(shared, sid, ok, &outcome).await;
                     return Ok(());
+                }
+                // E05.03: events were lost, so which call is still open is no longer known.
+                if let Some(d) = entry_arc.lock().await.driver.as_mut() {
+                    d.tools.clear();
+                    d.ended_tool = None;
                 }
                 if let Ok(next) = api.open_events().await {
                     es = next;
@@ -3735,6 +3890,77 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(test)]
 mod tests {
+    fn told(d: &mut super::DriverState, ty: &str, data: serde_json::Value) -> serde_json::Value {
+        d.track_tool(ty, &serde_json::json!({ "data": data }));
+        d.activity()
+    }
+
+    #[test]
+    fn a_tool_is_named_once_called_and_done_only_when_it_succeeded() {
+        let mut d = super::DriverState::default();
+        let start = serde_json::json!({"id": "a", "name": "write"});
+        let id = serde_json::json!({"id": "a"});
+        // The model is still writing the arguments: nothing has been called.
+        assert!(told(&mut d, "session.tool.input.started", start.clone()).is_null());
+        assert_eq!(
+            told(&mut d, "session.tool.called", id.clone())["kind"],
+            "writing"
+        );
+        // A call that failed did nothing.
+        assert!(told(&mut d, "session.tool.failed", id.clone()).is_null());
+        told(&mut d, "session.tool.input.started", start.clone());
+        assert!(told(&mut d, "session.tool.failed", id.clone()).is_null());
+        told(&mut d, "session.tool.input.started", start);
+        told(&mut d, "session.tool.called", id.clone());
+        let done = told(&mut d, "session.tool.success", id);
+        assert!(done["ended_ms"].is_number(), "{done}");
+        // "Just now" does not stay.
+        d.ended_tool.as_mut().unwrap().ended_ms = Some(super::now_ms() - super::RECENT_MS - 1);
+        assert!(d.activity().is_null());
+    }
+
+    #[test]
+    fn web_tools_are_not_said_to_read_files() {
+        for name in ["webfetch", "websearch", "codesearch"] {
+            assert_eq!(super::tool_kind(name), "working", "{name}");
+        }
+    }
+
+    #[test]
+    fn words_in_quotes_or_a_text_block_run_no_test() {
+        for c in [
+            "echo \"a; npm test now\"",
+            "git commit -m 'fix\nnpm test passes'",
+            "cat > R.md <<EOF\npytest -q\nEOF",
+            "cargo test --no-run",
+            "npx jest --listTests",
+            "vitest --version",
+        ] {
+            assert!(!super::runs_tests(c), "{c}");
+        }
+        assert!(super::runs_tests("echo \"go; now\" && npm test"));
+    }
+
+    #[test]
+    fn a_command_is_a_test_only_when_it_runs_one() {
+        for c in [
+            "npm test",
+            "cd web && npx vitest run",
+            "cargo test --locked",
+            "pytest -q",
+        ] {
+            assert!(super::runs_tests(c), "{c}");
+        }
+        for c in [
+            "ls -la",
+            "echo \"npm test\"",
+            "cat jest.config.js",
+            "npm testing",
+        ] {
+            assert!(!super::runs_tests(c), "{c}");
+        }
+    }
+
     use super::*;
     use std::future::Future;
 

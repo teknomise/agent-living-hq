@@ -2050,6 +2050,7 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
         );
     }
     v["lifecycle"] = lifecycle_of(state, s, attempts, &v);
+    v["activity"] = activity_of(attempts.last(), &v["lifecycle"]);
     if let Some(last) = attempts.last() {
         let (queue, writer) = place_in_line(&rows, &last.attempt_id);
         v["queue"] = queue;
@@ -2091,6 +2092,21 @@ fn place_in_line(rows: &SessionRows, attempt_id: &str) -> (Value, Value) {
 }
 
 /// The runtime of the attempt the session speaks for, as far as it is known (`liveness`).
+/// E05.03: what the runtime last showed it was doing. Only while it can be asked: an old answer
+/// says nothing about now.
+pub(super) fn activity_of(attempt: Option<&AttemptOut>, lifecycle: &Value) -> Value {
+    let live = lifecycle["executor"]["state"] == "responsive"
+        && matches!(
+            lifecycle["runtime_state"].as_str(),
+            Some("running" | "waiting_permission")
+        );
+    attempt
+        .filter(|a| live && !is_terminal(a))
+        .map_or(Value::Null, |a| {
+            observed_of(&a.attempt_id)["activity"].clone()
+        })
+}
+
 pub(super) fn lifecycle_of(
     state: &AppState,
     s: &AgentSessionOut,
@@ -2599,7 +2615,18 @@ pub async fn get_session(
         }
     }
     match view_with_pending(&state, &sid).await {
-        Ok(v) => (StatusCode::OK, Json(v)),
+        Ok(mut v) => {
+            // E05 batch 2.1: the number the list gives it, so that a session read on its own keeps
+            // its name. Without it the browser shows a tag instead, so a failure here is not one.
+            if let Ok(journal) = journal_of(&state) {
+                if let Ok(all) = journal.list_agent_sessions(&principal).await {
+                    if let Some(i) = all.iter().position(|s| s.sid == sid) {
+                        v["ordinal"] = json!(all.len() - i);
+                    }
+                }
+            }
+            (StatusCode::OK, Json(v))
+        }
         Err(e) => e,
     }
 }

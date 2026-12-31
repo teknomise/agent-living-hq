@@ -165,6 +165,13 @@ def run(sid, prompt):
     if 'DAEMON' in prompt:
         subprocess.run(['bash', '-c', 'bash -c "%s" & echo $! > tool.pid' % beat], start_new_session=True, **quiet)
         time.sleep(0.5)
+    # E05.03: USE:name[:command words] is a tool in the events of the runtime; DONE ends it.
+    use = re.search(r'USE:([a-z_]+)(?::([a-z0-9 _-]+))?', prompt)
+    if use:
+        emit(sid, 'session.tool.input.started', {'id': 'tu1', 'name': use.group(1)})
+        given = {'command': use.group(2).strip()} if use.group(2) else {'path': 'x'}
+        emit(sid, 'session.tool.called', {'id': 'tu1', 'input': given})
+        if 'DONE' in prompt: emit(sid, 'session.tool.success', {'id': 'tu1', 'content': []})
     if 'HOLD' in prompt:
         emit(sid, 'session.text.delta', {'delta': 'holding'})
         for _ in range(1200):
@@ -198,6 +205,8 @@ def run(sid, prompt):
             if not waiting or sid in interrupted: break
             time.sleep(0.05)
         if sid in interrupted: return
+        # SLOW (E05.03): it goes on working for a while after the answer.
+        if 'SLOW' in prompt: time.sleep(5)
         if 'reject' in answers:
             emit(sid, 'session.execution.failed', {'reason': 'permission rejected'})
             return
