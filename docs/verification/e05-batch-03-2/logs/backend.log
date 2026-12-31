@@ -1,0 +1,29 @@
+=== FMT CHECK + CLIPPY + BUILD
+info: downloading 2 components
+fmt=1
+Diff in /work/src/bin/agent-hq-executor.rs:4188:
+Diff in /work/tests/workspace_stream.rs:402:
+Diff in /work/tests/workspace_stream.rs:412:
+clippy=0
+clippy_hist=0
+build=0
+=== MAIN SUITE (1/2)
+test a_list_of_250_sessions_does_not_cost_250_queries ... FAILED
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.61s
+error: test failed, to rerun pass `--test workspace_stream`
+TOTAL passed=264 failed=1
+thread 'a_list_of_250_sessions_does_not_cost_250_queries' (16) panicked at tests/workspace_stream.rs:310:5:
+assertion `left == right` failed: the stream sends a window
+  left: 250
+ right: 50
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+=== MAIN SUITE (2/2)
+   --> tests/streaming.rs:426:5
+    --> tests/streaming.rs:1126:23
+TOTAL passed=110 failed=0
+=== HISTORICAL REGRESSION (r3_http)
+TOTAL passed=15 failed=0
+=== RELEASE
+exit=0
+bins-ok

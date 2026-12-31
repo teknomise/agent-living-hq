@@ -1,0 +1,22 @@
+PASS  7a a real permission request is in the conversation; the tool waits and is not shown as done - ["waiting"]
+PASS  1 from the Office the conversation of that session opens
+PASS  7b allowed once: the tool ran - completed
+PASS  6 the finished tool opens and shows what it did
+E05-STREAM runtime deltas=13 over 5291 ms; browser: 1 sockets, 1 snapshots, 13 delta frames over 5324 ms; attempt took 24841 ms; page drew 13 lengths over 5321 ms (171 319 467 630 779 935 975 1087 1235 1388 1485 1542 1554)
+PASS  4 the answer arrived piece by piece - 13 different lengths drawn while running
+PASS  8 the follow-up went to the same native session - ses_d35180248ffei7IV132HB6v1hI / ses_d35180248ffei7IV132HB6v1hI
+PASS  3 the instruction reached the runtime with its two lines - 2
+PASS  5 the code of the real answer is copied - "function add(a: number, b: number): number {\n  return a + b;"
+PASS  9 a reload in the middle of a run shows each instruction once - 3/3
+PASS  12 while the server is gone the history stays and it says old data
+PASS  9 after the reconnection nothing is doubled or lost - 3/3 -> 3/3
+PASS  7c rejected: the command did not run - one.txt
+PASS  7c and the tool is not shown as done or running - ["done","failed"]
+PASS  2 the other session shows its own conversation only
+PASS  10 and starts with its own empty draft
+PASS  10 the first draft is still there
+PASS  10 also after a reload
+PASS  the native id is under the technical details
+PASS  one native execution per instruction, never two at once - 5
+PASS  no page errors
+20 of 20 checks passed (real OpenCode)

@@ -1,0 +1,19 @@
+PASS  01 signed in
+PASS  02 workspace chosen - e07-ws
+PASS  03 a session was made and answered - completed, spawns 1
+PASS  04 the character of the session is opened from the Office
+PASS  05 the same session is in Comms
+PASS  06 real work is running
+PASS  07 the answer is seen arriving, then whole - 890 -> 1264 characters
+PASS  08 nothing is written before the answer
+PASS  08 allowed once: done - COMPLETED
+PASS  09 refused: "Izin ditolak" - FAILED
+PASS  10 the files are what was allowed and no more - ["one.txt"]
+PASS  11 a further instruction, in the same native session - " OpenCode 01  one.txt  Selesai 12.04 · 6 dtk Eksekusi: Selesai Koneksi: Tersambu"
+PASS  12 stopped, proven: the process is gone, one stop - CANCELLED, sleep processes 0
+PASS  13 reloaded: nothing ran again
+PASS  14 history and state are the same after the reload - ["COMPLETED","COMPLETED","COMPLETED","FAILED","COMPLETED","CANCELLED"]
+PASS  15 the next session waits: one native execution at a time - spawns +0
+PASS  15 then it runs, once, after the first ended - completed, started 1798718698944, first ended 1798718698678
+PASS  no page errors
+TOTAL 18 checks, 0 not ok; 178 frames

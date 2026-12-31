@@ -1,0 +1,12 @@
+PASS  R1 the real request is in the dock; nothing is written yet
+PASS  R1 allowed once: the command ran, once - completed, spawns 1
+PASS  R2 the tool is shown with its real name
+PASS  R2 name of the tool - shell: echo ONE > one.txt selesai
+PASS  R3 refused: the command did not run, and it says "Izin ditolak" - FAILED
+PASS  R3 the further instruction stayed in the same native session
+PASS  R4 stopped while the tool ran: the process is gone, one stop - CANCELLED, sleep processes 0
+PASS  R5 stopped while it wrote - CANCELLED
+PASS  R6 the answer to an instruction is lost: it ran once - spawns +1
+PASS  R7 after the server returns the data is current and nothing ran again
+PASS  no page errors
+TOTAL 11 checks, 0 not ok; 89 frames

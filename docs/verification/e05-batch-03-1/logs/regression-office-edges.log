@@ -1,0 +1,9 @@
+PASS  the open list takes the keyboard
+PASS  the badge says the list is open
+PASS  one picked from the list appears in place, without walking in - 0 walking
+PASS  the list closes when everyone fits again
+PASS  the badge says how many of the hidden need attention - 2 agen lain di ruangan ini, 2 perlu perhatian. Buka daftar semua 7 penghuni
+PASS  after the pinned one left, pointing at another still shows its card
+PASS  on a 375x667 phone the permission button can be reached - {"bottom":598,"on":true}
+PASS  no page errors
+NOT-OK 0
