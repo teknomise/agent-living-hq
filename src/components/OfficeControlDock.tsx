@@ -190,7 +190,7 @@ export function OfficeControlDock({
               onClick={() => toggleMenu('scope')}
               aria-expanded={openMenu === 'scope'}
               aria-haspopup="menu"
-              aria-label={`View scope: ${activeFloorMeta.label}`}
+              aria-label={`${isUltraNarrow ? activeFloorMeta.shortLabel : activeFloorMeta.label}, view scope ${activeFloorMeta.label}`}
               title={`View scope (${activeFloorMeta.label})`}
               className={`flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer border active:scale-[0.98] ${
                 openMenu === 'scope' || activeFloor !== 'all'

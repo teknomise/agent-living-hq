@@ -14,7 +14,7 @@ export function NeedsYouButton({ unresolvedCount, isOpen, onClick }: NeedsYouBut
       type="button"
       onClick={onClick}
       aria-expanded={isOpen}
-      aria-label={`Needs you (${unresolvedCount} unresolved)`}
+      aria-label={`Needs you ${unresolvedCount}, unresolved`}
       title={`Attention requests requiring operator action (${unresolvedCount} unresolved)`}
       className={`relative flex items-center gap-1 sm:gap-1.5 px-2 min-[1800px]:px-3 h-9 rounded-lg text-[12.5px] font-semibold transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer border active:scale-[0.98] ${
         hasUnresolved
@@ -28,6 +28,7 @@ export function NeedsYouButton({ unresolvedCount, isOpen, onClick }: NeedsYouBut
     >
       <Bell className={`w-4 h-4 shrink-0 ${hasUnresolved ? 'text-hq-gold-primary' : 'text-hq-muted'}`} />
       <span className="font-display hidden sm:inline">Needs you</span>
+      {' '}
       <span
         className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-md text-[11px] font-mono font-bold tabular-nums ${
           hasUnresolved

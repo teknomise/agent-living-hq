@@ -113,7 +113,7 @@ export function WorkspaceModeSwitcher({
             type="button"
             role="tab"
             aria-selected={active}
-            aria-label={tab.label}
+            aria-label={tab.shortLabel === tab.label ? tab.label : `${tab.label}, ${tab.shortLabel}`}
             title={tab.label}
             onClick={() => onChangeWorkspaceTab(tab.id)}
             className={`relative flex items-center gap-1.5 ${
