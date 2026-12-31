@@ -85,6 +85,9 @@ pub struct CreateSessionRequest {
 pub struct MessageRequest {
     prompt: String,
     client_request_id: String,
+    /// The latest attempt the sender saw. Stated: refused when a later one exists (E05.07).
+    #[serde(default)]
+    attempt_id: Option<String>,
 }
 
 pub(super) type ApiResult = (StatusCode, Json<Value>);
@@ -2063,7 +2066,7 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
         .map_or(Value::Null, attempt_resources);
     v["command"] = rows.commands.last().map_or(Value::Null, |c| {
         json!({"command_id": c.command_id, "type": c.command_type, "state": c.state,
-               "reason": c.reason, "attempt_id": c.attempt_id})
+               "reason": c.reason, "attempt_id": c.attempt_id, "target": c.target})
     });
     v["attention"] = rows
         .attention
@@ -2469,6 +2472,17 @@ async fn post_message_now(
     }
     let attempts = journal.list_attempts(&sid).await.unwrap_or(attempts);
     let last = attempts.last().cloned().expect("non-empty");
+    if req
+        .attempt_id
+        .as_ref()
+        .is_some_and(|a| *a != last.attempt_id)
+    {
+        // Another request with this id may have opened the newer attempt just now.
+        return match replay().await {
+            Some(answer) => answer,
+            None => stale_command(),
+        };
+    }
     if !is_terminal(&last) {
         return match last.attempt_phase() {
             AttemptPhase::CancelUnverified | AttemptPhase::Unknown => err(

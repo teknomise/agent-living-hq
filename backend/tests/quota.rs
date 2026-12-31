@@ -530,3 +530,95 @@ async fn a_hold_ending_during_a_round_keeps_the_order() {
     let (b, c) = (lab.get(&second).await, lab.get(&third).await);
     assert!(started(&b) < started(&c), "the third passed the second");
 }
+
+/// E05 batch 3.3: the hold is on a model, not on an account. What lifting it would reach is told
+/// before it is done, and it is not done when that includes the work of another account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shared_hold_is_not_lifted_by_one_account() {
+    let lab = quota_lab().await;
+    lab.refused("PFAIL:free-limit", "req-q33-0001").await;
+    lab.queued(ONE, "req-q33-0002", "PROVIDER_QUOTA_EXHAUSTED")
+        .await;
+    lab.queued(ONE, "req-q33-0003", "PROVIDER_QUOTA_EXHAUSTED")
+        .await;
+    tokio::time::sleep(Duration::from_millis(BACKOFF)).await;
+    let items = lab.quota_items().await;
+    let one = format!("/attention/{}", items[0]["id"].as_str().unwrap());
+    let reply = format!("{one}/respond");
+
+    // Only the caller's work waits: the model and the number of sessions are told.
+    let (s, v) = lab.h.call(&lab.cookie, "GET", &one, None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["impact"]["sessions"], json!(2), "{v}");
+    assert_eq!(v["impact"]["shared"], json!(false), "{v}");
+    assert!(
+        v["impact"]["model"].as_str().is_some_and(|m| !m.is_empty()),
+        "{v}"
+    );
+    // Said about another number than there is now: nothing is done.
+    let act = json!({"action": "retry_now", "affected": 1});
+    let (s, v) = lab.h.call(&lab.cookie, "POST", &reply, Some(&act)).await;
+    assert_eq!((s, code(&v)), (409, "IMPACT_CHANGED"), "{v}");
+
+    // Another account has work waiting for the same model.
+    let other = r2c_other_login(&lab.h, "mallory").await;
+    let wid = lab.h.register_workspace(&other, "other-ws").await;
+    let body = json!({"workspace_id": wid, "prompt": ONE, "client_request_id": "req-q33-0004"});
+    let (s, theirs) = lab.h.call(&other, "POST", "/sessions", Some(&body)).await;
+    assert!([200, 201, 202].contains(&s), "{s} {theirs}");
+    let theirs = format!("/sessions/{}", theirs["id"].as_str().unwrap());
+
+    let (_, v) = lab.h.call(&lab.cookie, "GET", &one, None).await;
+    assert_eq!(v["impact"]["shared"], json!(true), "{v}");
+    assert_eq!(
+        v["impact"]["sessions"],
+        json!(2),
+        "their work is not counted out: {v}"
+    );
+    let act = json!({"action": "retry_now", "affected": 2});
+    let (s, v) = lab.h.call(&lab.cookie, "POST", &reply, Some(&act)).await;
+    assert_eq!((s, code(&v)), (409, "SHARED_QUOTA_HOLD"), "{v}");
+    // Nor without saying a number.
+    let act = json!({"action": "retry_now"});
+    let (s, v) = lab.h.call(&lab.cookie, "POST", &reply, Some(&act)).await;
+    assert_eq!((s, code(&v)), (409, "SHARED_QUOTA_HOLD"), "{v}");
+    tokio::time::sleep(Duration::from_millis(BACKOFF)).await;
+    let (_, v) = lab.h.call(&other, "GET", &theirs, None).await;
+    assert_eq!(v["status"], "queued", "{v}");
+    assert_eq!(lab.h.spawn_count(), 1);
+}
+
+/// E05 batch 3.3: the queued work of a revoked account never runs, so it does not keep the hold
+/// for everybody else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn work_of_a_revoked_account_does_not_keep_the_hold() {
+    let lab = quota_lab().await;
+    lab.refused("PFAIL:free-limit", "req-q34-0001").await;
+    lab.queued(ONE, "req-q34-0002", "PROVIDER_QUOTA_EXHAUSTED")
+        .await;
+    let other = r2c_other_login(&lab.h, "mallory").await;
+    let wid = lab.h.register_workspace(&other, "other-ws").await;
+    let body = json!({"workspace_id": wid, "prompt": ONE, "client_request_id": "req-q34-0003"});
+    let (s, theirs) = lab.h.call(&other, "POST", "/sessions", Some(&body)).await;
+    assert!([200, 201, 202].contains(&s), "{s} {theirs}");
+    tokio::time::sleep(Duration::from_millis(BACKOFF)).await;
+    let items = lab.quota_items().await;
+    let one = format!("/attention/{}", items[0]["id"].as_str().unwrap());
+    let (_, v) = lab.h.call(&lab.cookie, "GET", &one, None).await;
+    assert_eq!(v["impact"]["shared"], json!(true), "{v}");
+
+    let gone = json!({"principal": "mallory"});
+    let (s, v) = lab
+        .h
+        .call(&other, "POST", "/admin/revoke", Some(&gone))
+        .await;
+    assert_eq!(s, 200, "{v}");
+    let (_, v) = lab.h.call(&lab.cookie, "GET", &one, None).await;
+    assert_eq!(v["impact"]["shared"], json!(false), "{v}");
+    let act = json!({"action": "retry_now", "affected": 1});
+    let (s, v) = lab
+        .h
+        .call(&lab.cookie, "POST", &format!("{one}/respond"), Some(&act))
+        .await;
+    assert_eq!(s, 200, "{v}");
+}

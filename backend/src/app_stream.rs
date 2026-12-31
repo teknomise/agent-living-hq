@@ -198,6 +198,7 @@ pub(super) async fn project(
                     "executor_session_id":
                         (!a.executor_session_id.is_empty()).then_some(&a.executor_session_id),
                     "started_ms": a.started_ms,
+                    "prompt": a.prompt,
                 })
             });
             let blocked = last.is_some_and(|a| !a.attempt_phase().is_ended());

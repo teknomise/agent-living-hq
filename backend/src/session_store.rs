@@ -1008,7 +1008,8 @@ impl Journal {
     /// session needs (E05.02).
     pub async fn attempts_light(&self, sids: &[String]) -> Result<Vec<AttemptOut>, DbError> {
         let columns = ATTEMPT_COLS
-            .replace(" prompt,", " '' AS prompt,")
+            // The list shows the beginning of the latest instruction (E05 batch 3.1).
+            .replace(" prompt,", " string::slice(prompt, 0, 160) AS prompt,")
             .replace(" output,", " '' AS output,")
             .replace(
                 "baseline_json ?? '' AS baseline_json",

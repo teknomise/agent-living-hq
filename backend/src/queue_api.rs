@@ -118,6 +118,39 @@ async fn provider_hold<'a>(
         .find(|l| l.holds(now) && l.applies(&model, route)))
 }
 
+/// What lifting the hold on `model` would let go (E05 batch 3.3): the caller's sessions whose
+/// queued work waits for it now, and whether work of another account waits for it too.
+pub(super) async fn quota_reach(
+    state: &AppState,
+    journal: &Journal,
+    principal: &str,
+    model: &str,
+) -> Result<(usize, bool), String> {
+    let now = agent_hq_backend::events::now_ms() as i64;
+    let limits = journal.limits().await.map_err(|e| format!("{e:?}"))?;
+    let of_model: Vec<Limit> = limits.into_iter().filter(|l| l.model == model).collect();
+    let mut routes = HashMap::new();
+    let mut own = std::collections::HashSet::new();
+    let mut shared = false;
+    for e in journal.waiting().await? {
+        // Never let go, so it keeps nothing for anybody.
+        if is_revoked(state, &e.principal) {
+            continue;
+        }
+        if provider_hold(state, journal, &e, &of_model, &mut routes, now)
+            .await?
+            .is_some()
+        {
+            if e.principal == principal {
+                own.insert(e.hq_session_id);
+            } else {
+                shared = true;
+            }
+        }
+    }
+    Ok((own.len(), shared))
+}
+
 /// Where an entry would write, or what about the entry itself keeps it back.
 async fn place_of(
     state: &AppState,

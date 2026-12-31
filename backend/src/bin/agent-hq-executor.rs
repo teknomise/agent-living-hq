@@ -2298,7 +2298,9 @@ fn spawn_poller(shared: Arc<Shared>, session_id: String) {
 // ---------------------------------------------------------------------------
 
 fn native_event_kept(t: &str) -> bool {
+    // `input.started` names the tool; the rest of `input.` is the same input in pieces (E05.07).
     t == "session.text.delta"
+        || t == "session.tool.input.started"
         || (t.starts_with("session.tool.") && !t.starts_with("session.tool.input."))
         || t == "session.step.ended"
         || t == "session.step.failed"
@@ -4177,5 +4179,13 @@ mod tests {
         assert!(survivors(&record, &seen).is_empty());
         seen.insert("token-1".to_string(), vec![proc_of(71), proc_of(72)]);
         assert_eq!(survivors(&record, &seen), [71, 72]);
+    }
+
+    /// E05.07: the event that names a tool is part of what is kept; its input, piece by piece, is not.
+    #[test]
+    fn the_name_of_a_tool_is_kept() {
+        assert!(native_event_kept("session.tool.input.started"));
+        assert!(!native_event_kept("session.tool.input.delta"));
+        assert!(!native_event_kept("session.tool.input.ended"));
     }
 }

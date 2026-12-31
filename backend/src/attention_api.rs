@@ -667,7 +667,13 @@ pub async fn get(
         let principal = signed_in(&state, &headers, false).await?;
         let j = journal(&state)?;
         let i = mine(&j, &principal, &id).await?;
-        Ok::<_, ApiResult>((StatusCode::OK, Json(view(&i))))
+        let mut shown = view(&i);
+        // Told before it is asked for: a hold is on a model, whoever waits for it.
+        if i.kind == kind::QUOTA && store::is_active(&i.state) {
+            let (model, sessions, shared) = reach(&state, &j, &i).await?;
+            shown["impact"] = json!({"model": model, "sessions": sessions, "shared": shared});
+        }
+        Ok::<_, ApiResult>((StatusCode::OK, Json(shown)))
     };
     found.await.unwrap_or_else(|e| e)
 }
@@ -689,10 +695,34 @@ pub async fn acknowledge(
     done.await.unwrap_or_else(|e| e)
 }
 
+/// The model a quota item holds back, and what lifting that hold would reach.
+async fn reach(
+    state: &AppState,
+    j: &Journal,
+    i: &Attention,
+) -> Result<(String, usize, bool), ApiResult> {
+    let detail: Value = serde_json::from_str(&i.detail_json).unwrap_or_default();
+    let model = detail["model"].as_str().unwrap_or("").to_string();
+    let (sessions, shared) = super::queue_api::quota_reach(state, j, &i.principal, &model)
+        .await
+        .map_err(|e| {
+            warn("quota", e);
+            err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "REGISTRY_UNAVAILABLE",
+                "what this would reach could not be read",
+            )
+        })?;
+    Ok((model, sessions, shared))
+}
+
 #[derive(Deserialize)]
 pub struct Answer {
-    /// `approve_once`, `reject` or `dismiss`.
+    /// `approve_once`, `reject`, `dismiss` or `retry_now`.
     action: String,
+    /// For `retry_now`: the number of sessions the person was told it reaches.
+    #[serde(default)]
+    affected: Option<usize>,
 }
 
 pub async fn respond(
@@ -719,10 +749,25 @@ pub async fn respond(
             }
             (kind::QUOTA, "retry_now") => {
                 if store::is_active(&i.state) {
-                    let detail: Value = serde_json::from_str(&i.detail_json).unwrap_or_default();
-                    let model = detail["model"].as_str().unwrap_or("");
+                    // One row per model, so lifting it lifts it for every account. Nobody does
+                    // that to the work of another one.
+                    let (model, sessions, shared) = reach(&state, &j, &i).await?;
+                    if shared {
+                        return Err(err(
+                            StatusCode::CONFLICT,
+                            "SHARED_QUOTA_HOLD",
+                            "work of another account waits for this model too",
+                        ));
+                    }
+                    if req.affected.is_some_and(|n| n != sessions) {
+                        return Err(err(
+                            StatusCode::CONFLICT,
+                            "IMPACT_CHANGED",
+                            "the number of sessions this reaches has changed",
+                        ));
+                    }
                     let now = agent_hq_backend::events::now_ms() as i64;
-                    j.clear_limit(model, &principal, now)
+                    j.clear_limit(&model, &principal, now)
                         .await
                         .map_err(|e| super::sessions_api::registry_failure(&e))?;
                     let evidence = json!({"source": "human", "action": "retry_now"});

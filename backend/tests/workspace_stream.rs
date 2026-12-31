@@ -284,8 +284,9 @@ async fn the_stream_is_the_callers_only() {
 async fn a_list_of_250_sessions_does_not_cost_250_queries() {
     let lab = lab().await;
     let sid = lab.create(ONE, "req-stream-bulk").await;
-    lab.see(&sid, "ended", |l| l["runtime_state"] == "ended")
-        .await;
+    // The stored status, not only the runtime: the two are written one after the other, and copies
+    // of a session still "running" are all open ones, which belong in the window.
+    lab.completed(&sid).await;
     r2b_sql(
         &lab.h,
         "LET $s = (SELECT * FROM agent_session)[0]; \
@@ -307,7 +308,24 @@ async fn a_list_of_250_sessions_does_not_cost_250_queries() {
     assert_eq!(all["counts"]["total"], 250);
     assert!(took < Duration::from_millis(1500), "took {took:?}");
     let browser = Browser::connect(lab.h.port, &lab.cookie).await;
-    assert_eq!(browser.sessions.len(), 50, "the stream sends a window");
+    // What made the window wider, should it ever be: the states and the open attention it saw.
+    let mut states = std::collections::BTreeMap::new();
+    for v in browser.sessions.values() {
+        let asks: Vec<&str> = v["attention"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i["kind"].as_str())
+            .collect();
+        *states
+            .entry(format!("{} {asks:?}", v["status"]))
+            .or_insert(0usize) += 1;
+    }
+    assert_eq!(
+        browser.sessions.len(),
+        50,
+        "the stream sends a window: {states:?}"
+    );
     assert_eq!(browser.counts["total"], 250);
 }
 
@@ -368,4 +386,61 @@ async fn nothing_is_sent_after_a_logout() {
     while let Some(frame) = old.frame().await {
         assert_eq!(frame["kind"], "ping", "data after the logout: {frame}");
     }
+}
+
+/// E05 batch 3.1: a summary tells what was last asked, cut at 160 characters, so that a list can
+/// show it without reading any conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_summary_carries_the_beginning_of_the_latest_instruction() {
+    let lab = lab().await;
+    let long = format!("{HOLD} {}", "é".repeat(300));
+    let sid = lab.create(&long, "req-stream-0301").await;
+    let listed = list(&lab, "").await;
+    let shown = listed["sessions"][0]["attempt"]["prompt"]
+        .as_str()
+        .unwrap_or("");
+    assert_eq!(
+        shown,
+        long.chars().take(160).collect::<String>(),
+        "{listed}"
+    );
+    let mut browser = Browser::connect(lab.h.port, &lab.cookie).await;
+    browser
+        .until("listed", |b| b.sessions.contains_key(&sid))
+        .await;
+    assert_eq!(browser.sessions[&sid]["attempt"]["prompt"], shown);
+}
+
+/// E05 batch 3.2: an instruction says which attempt the sender saw last. A screen that missed a
+/// later one is refused, and nothing is run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_instruction_from_a_screen_that_missed_one_is_not_run() {
+    let lab = lab().await;
+    let sid = lab.create("answer once", "req-stream-0401").await;
+    let first = lab.h.wait_session(&lab.cookie, &sid, "completed", 30).await;
+    let seen = first["attempts"][0]["attempt_id"].as_str().expect("id");
+    let path = format!("/sessions/{sid}/messages");
+    let say = |id: &str, prompt: &str, after: &str| serde_json::json!({"client_request_id": id, "prompt": prompt, "attempt_id": after});
+    let body = say("req-stream-0402", "second", seen);
+    let (s, v) = lab.h.call(&lab.cookie, "POST", &path, Some(&body)).await;
+    assert!(s == 200 || s == 201 || s == 202, "{s} {v}");
+    lab.h.wait_session(&lab.cookie, &sid, "completed", 30).await;
+
+    let stale = say("req-stream-0403", "third", seen);
+    let (s, v) = lab.h.call(&lab.cookie, "POST", &path, Some(&stale)).await;
+    assert_eq!(
+        (s, &v["error_code"]),
+        (409, &serde_json::json!("STALE_COMMAND")),
+        "{v}"
+    );
+    let (_, v) = lab
+        .h
+        .call(&lab.cookie, "GET", &format!("/sessions/{sid}"), None)
+        .await;
+    assert_eq!(v["attempts"].as_array().expect("attempts").len(), 2, "{v}");
+    assert_eq!(lab.h.spawn_count(), 2);
+
+    // The answer to the accepted instruction was lost: the same request still gets its result.
+    let (s, v) = lab.h.call(&lab.cookie, "POST", &path, Some(&body)).await;
+    assert_eq!((s, &v["replayed"]), (200, &serde_json::json!(true)), "{v}");
 }
