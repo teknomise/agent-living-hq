@@ -10,6 +10,8 @@ import type { ServerAttempt, ServerSession } from './api';
 import type { LiveStreamState } from './liveStream';
 import { parseOpenCodeOutput } from './opencodeEvents';
 import { lifecycleText, lifecycleView } from './lifecycle';
+import { agentName } from './agentIdentity';
+import type { AgentProfileInfo } from './api';
 import { queueRows, queueText, waiting, workLabel } from './queue';
 import { resourceRows } from './resources';
 
@@ -158,7 +160,9 @@ export function toAgentSession(
   session: ServerSession,
   live: LiveStreamState | null,
   username: string,
+  profile?: AgentProfileInfo | null,
 ): AgentSession {
+  const name = agentName(session.ordinal, session.id.slice(4, 8).toUpperCase(), profile);
   const attempts = session.attempts ?? [];
   const timeline: ConversationTimelineItem[] = [];
   let tokensIn = 0;
@@ -191,7 +195,7 @@ export function toAgentSession(
       timeline.push({
         id: `agent-${attempt.attempt_id}`,
         kind: 'agent_message',
-        authorName: 'OpenCode',
+        authorName: name,
         text: body.join('\n\n'),
         activities: parsed.activities,
         timestamp: attempt.ended_ms ? clock(attempt.ended_ms) : undefined,
@@ -221,7 +225,7 @@ export function toAgentSession(
   }
   return {
     id: session.id,
-    agentName: 'OpenCode',
+    agentName: name,
     project: session.workspace_name,
     shortTag: session.id.slice(4, 8).toUpperCase(),
     roomId: 'development',

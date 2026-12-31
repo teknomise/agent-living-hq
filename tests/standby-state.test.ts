@@ -21,6 +21,7 @@ import {
 } from '../src/lib/workspace';
 import { backendStatusFrom } from '../src/lib/api';
 import type { AgentSession } from '../src/types/agentHq';
+import type { ServerSession } from '../src/lib/api';
 
 const noop = () => {};
 const OWNER = accountFromPrincipal('owner');
@@ -73,19 +74,20 @@ function hudProps(
 }
 
 function officeProps(
-  sessions: AgentSession[],
+  records: ServerSession[],
 ): ComponentProps<typeof OfficeFloorplan> {
   return {
     selectedRoom: 'waiting',
     onSelectRoom: noop,
     activeFloor: 'all',
     onChangeFloor: noop,
-    sessions,
+    records,
+    link: 'live',
     activeSessionId: '',
     onSelectSession: noop,
-    attentionRequests: [],
+    onOpenCommunication: noop,
+    onOpenAttention: noop,
     workItems: [],
-    selectedRequestId: null,
   };
 }
 
@@ -202,17 +204,21 @@ test('App starts with the Attention Center closed and no seeded selection (sourc
 test('Office with no sessions renders the standby artwork and no seeded identity', () => {
   const html = renderToStaticMarkup(createElement(OfficeFloorplan, officeProps([])));
   assertNoSeededIdentity(html, 'Office (standby)');
-  assert.ok(!html.includes('claude-waiting.png'), 'walking Claude sprite rendered without a session');
+  assert.ok(!html.includes('claude-waiting.png') && !html.includes('data-character'), 'walking Claude sprite rendered without a session');
   assert.ok(html.includes('office-floorplan-standby.png'), 'standby artwork not used');
   assert.ok(!html.includes('office-floorplan-clean.png'), 'approved artwork with baked-in activity still used');
 });
 
 test('Office characters are data-driven: a real waiting session produces its own label', () => {
-  const seed = cloneDataset(DEMO_WORKSPACE_SEED);
-  const waiting = seed.sessions.find((s) => s.roomId === 'waiting')!;
+  const waiting: ServerSession = {
+    id: 'ses-7f3a0001', workspace_id: 'w1', workspace_name: 'ws', runtime: 'opencode',
+    native_session_id: null, model: null, status: 'queued', title: 'kerja', created_ms: 1,
+    last_activity_ms: Date.now(), event_cursor: 0, attention: [],
+  };
   const html = renderToStaticMarkup(createElement(OfficeFloorplan, officeProps([waiting])));
-  assert.ok(html.includes('claude-waiting.png'), 'sprite missing for a real waiting session');
-  assert.ok(html.includes(`${waiting.agentName} · ${waiting.project}`), 'label not derived from the session');
+  assert.ok(html.includes('data-variant=') && html.includes('hq-upper'), 'sprite missing for a real waiting session');
+  assert.ok(html.includes('OpenCode 7F3A, Mengantre'), 'label not derived from the session');
+  assert.ok(html.includes('data-room="waiting"'));
 });
 
 test('HUD with the authenticated account renders no seeded identity', () => {

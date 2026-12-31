@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { SessionBadgeMark } from './SessionBadgeMark';
 import {
   Blocks,
   Plus,
@@ -66,7 +67,8 @@ interface MultiAgentWorkspaceProps extends RequestDecisionActions {
   onSendMessage: (sessionId: string, text: string) => void;
 }
 
-function getStatusPillStyle(status: AgentSession['status']): { label: string; classes: string } {
+function getStatusPillStyle(status: AgentSession['status'], badge?: AgentSession['stateBadge']): { label: string; classes: string } {
+  if (badge?.label === 'DATA LAMA') return { label: 'Data lama', classes: 'bg-[#2A2416] border-hq-gold-warm/60 text-hq-gold-warm' };
   switch (status) {
     case 'needs-you':
       return {
@@ -80,22 +82,22 @@ function getStatusPillStyle(status: AgentSession['status']): { label: string; cl
       };
     case 'queued':
       return {
-        label: 'Queued',
+        label: 'Antre',
         classes: 'bg-transparent border-dashed border-hq-muted text-hq-platinum',
       };
     case 'idle':
       return {
-        label: 'Idle',
+        label: 'Diam',
         classes: 'bg-[#122232] border-hq-gunmetal/70 text-hq-platinum',
       };
     case 'historical':
       return {
-        label: 'Historical',
+        label: 'Riwayat',
         classes: 'bg-[#0F1E2D] border-hq-gunmetal/55 text-hq-muted',
       };
     case 'disconnected':
       return {
-        label: 'Disconnected',
+        label: 'Terputus',
         classes: 'bg-[#261216] border-hq-red/45 text-hq-red',
       };
   }
@@ -287,8 +289,8 @@ export function MultiAgentWorkspace({
               <div className="max-h-72 overflow-y-auto divide-y divide-hq-gunmetal/35">
                 {sessions.map((s) => {
                   const isOpen = openSessionIds.includes(s.id);
-                  const isLinked = Boolean(s.agentId && s.agentName);
-                  const statusPill = getStatusPillStyle(s.status);
+                  const isLinked = Boolean(s.runtime || (s.agentId && s.agentName));
+                  const statusPill = getStatusPillStyle(s.status, s.stateBadge);
                   return (
                     <button
                       key={s.id}
@@ -431,8 +433,8 @@ export function MultiAgentWorkspace({
             >
               {visiblePanels.map(({ slot, session }, idx) => {
                 const isFocused = focusedEntry?.slot.panelId === slot.panelId;
-                const isLinkedAgent = Boolean(session.agentId && session.agentName);
-                const statusPill = getStatusPillStyle(session.status);
+                const isLinkedAgent = Boolean(session.runtime || (session.agentId && session.agentName));
+                const statusPill = getStatusPillStyle(session.status, session.stateBadge);
                 const { primary: primaryAttention, count: pendingCount } =
                   getPrimaryAttentionForSession(session.id, attentionRequests);
                 const attentionMeta = primaryAttention
@@ -473,9 +475,7 @@ export function MultiAgentWorkspace({
                     <header className="px-3 py-2 border-b border-hq-gunmetal/45 hq-surface-header hq-brushed-overlay flex flex-wrap items-center justify-between gap-2 shrink-0">
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-bold tracking-wider uppercase shrink-0 bg-[#D9483B] text-white">
-                            LIVE
-                          </span>
+                          <SessionBadgeMark badge={session.stateBadge} />
                           <span className="font-display text-[12.5px] font-bold text-hq-platinum truncate">
                             {isLinkedAgent
                               ? `${session.agentName} · ${session.project}`

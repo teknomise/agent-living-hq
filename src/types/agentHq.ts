@@ -247,6 +247,8 @@ export interface RuntimeIdentity {
 }
 
 export interface AgentSession {
+  /** E05.03: the mark of a real session; none for demo data. */
+  stateBadge?: { label: string; tone: 'live' | 'quiet' | 'warn' };
   id: string;
   agentId?: string;
   agentName?: string;

@@ -17,11 +17,11 @@ const RESOURCES = new Set([
 
 /** Short name of what the work waits for. */
 export function waitLabel(reason: string | null | undefined): string {
-  if (!reason) return 'Queued';
-  if (reason.startsWith('WORKSPACE_')) return 'Waiting for workspace';
-  if (SLOT.has(reason)) return 'Waiting for execution slot';
-  if (RESOURCES.has(reason)) return 'Waiting for resources';
-  return 'Queued';
+  if (!reason) return 'Antre';
+  if (reason.startsWith('WORKSPACE_')) return 'Menunggu workspace';
+  if (SLOT.has(reason)) return 'Menunggu slot eksekusi';
+  if (RESOURCES.has(reason)) return 'Menunggu sumber daya';
+  return 'Antre';
 }
 
 export function waiting(session: ServerSession): ServerQueue | null {
@@ -29,22 +29,23 @@ export function waiting(session: ServerSession): ServerQueue | null {
 }
 
 const STOPPING = ['stopping', 'force_stopping', 'verifying_stop'];
+const ENDED: Record<string, string> = { completed: 'Selesai', failed: 'Gagal', cancelled: 'Dibatalkan' };
 
 /** What the session is doing, in the words of the status pill. An unknown value is shown as it came. */
 export function workLabel(session: ServerSession): string {
   if (session.status === 'queued') return waitLabel(session.queue?.reason);
-  if (session.status === 'unknown' || session.status === 'cancel_unverified') return 'Unknown';
+  if (session.status === 'unknown' || session.status === 'cancel_unverified') return 'Belum pasti';
   if (session.status === 'starting' || session.status === 'running') {
-    if (STOPPING.includes(session.lifecycle?.runtime_state ?? '')) return 'Stopping';
+    if (STOPPING.includes(session.lifecycle?.runtime_state ?? '')) return 'Menghentikan';
     if (
       (session.pending_permissions ?? []).length > 0 ||
       session.attention?.some((i) => i.kind === 'permission')
     ) {
-      return 'Needs attention';
+      return 'Menunggu izin';
     }
-    return session.status === 'starting' ? 'Starting' : 'Running';
+    return session.status === 'starting' ? 'Memulai' : 'Berjalan';
   }
-  return session.status;
+  return ENDED[session.status] ?? session.status;
 }
 
 /** One line for the user: where the work stands and what it waits for. */

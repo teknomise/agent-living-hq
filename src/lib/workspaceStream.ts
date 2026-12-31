@@ -109,7 +109,9 @@ export function keepNewer(held: ServerSession | undefined, told: ServerSession):
   const reopened = held.attempts?.some(
     (h) => h.terminal && told.attempts?.some((t) => t.attempt_id === h.attempt_id && !t.terminal),
   );
-  return reopened ? held : told;
+  if (reopened) return held;
+  // An answer to a command carries no number: the one already known stays.
+  return told.ordinal === undefined && held.ordinal !== undefined ? { ...told, ordinal: held.ordinal } : told;
 }
 
 /**
@@ -118,7 +120,8 @@ export function keepNewer(held: ServerSession | undefined, told: ServerSession):
  */
 export function mergeSession(summary: ServerSession, detail?: ServerSession): ServerSession {
   if (!detail) return summary;
-  if ((detail.registry_rev ?? 0) > (summary.registry_rev ?? 0)) return detail;
+  // A detail never takes the number, and so the name, away.
+  if ((detail.registry_rev ?? 0) > (summary.registry_rev ?? 0)) return { ...detail, ordinal: summary.ordinal ?? detail.ordinal };
   const told = summary.attempt;
   const attempts = detail.attempts?.map((a) =>
     told && a.attempt_id === told.attempt_id ? { ...a, phase: told.phase, terminal: told.terminal } : a,

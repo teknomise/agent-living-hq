@@ -151,7 +151,7 @@ test('T02 a session nobody opened shows that it asks, from the summary alone', (
     'owner',
   );
   assert.equal(view.status, 'needs-you');
-  assert.equal(view.statusLabel, 'Needs attention');
+  assert.equal(view.statusLabel, 'Menunggu izin');
   assert.equal(view.runtime?.latestExecutorSessionId, 'e1');
   assert.equal(view.runtime?.attemptCount, 1);
   assert.equal(view.lastActivitySummary, 'Perbaiki laporan');
@@ -205,4 +205,16 @@ test('the newest executor heartbeat is shown', () => {
   const life = (ms: number) => ({ executor: { last_heartbeat_ms: ms } }) as ServerSession['lifecycle'];
   const merged = mergeSession(summary('a', { lifecycle: life(10) }), summary('a', { lifecycle: life(20) }));
   assert.equal(merged.lifecycle?.executor.last_heartbeat_ms, 20);
+});
+
+test('a newer detail keeps the number the list gave the session', () => {
+  const summary = { id: 's1', registry_rev: 1, status: 'running', ordinal: 3 } as never;
+  const detail = { id: 's1', registry_rev: 2, status: 'running' } as never;
+  assert.equal(mergeSession(summary, detail).ordinal, 3);
+});
+
+test('an answer without a number does not take away the number already known', () => {
+  const had = { id: 's1', registry_rev: 1, ordinal: 7 } as never;
+  const got = { id: 's1', registry_rev: 2 } as never;
+  assert.equal(keepNewer(had, got).ordinal, 7);
 });

@@ -50,13 +50,13 @@ function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export function toAttentionRequest(i: ServerAttentionItem, workspaceName: string): AttentionRequest {
+export function toAttentionRequest(i: ServerAttentionItem, workspaceName: string, name = 'OpenCode'): AttentionRequest {
   const resources = i.detail?.resources?.join(', ');
   return {
     id: i.id,
     sessionId: i.session_id,
     roomId: 'development',
-    agentLabel: `OpenCode · ${workspaceName}`,
+    agentLabel: `${name} · ${workspaceName}`,
     shortTag: i.session_id.slice(4, 8).toUpperCase(),
     type: TYPE[i.kind],
     title: TITLE[i.kind],

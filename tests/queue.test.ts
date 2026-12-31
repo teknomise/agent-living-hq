@@ -35,24 +35,24 @@ const session = (over: Record<string, unknown>) =>
 
 test('the pill names what the work waits for, as the server said it', () => {
   const labels: Record<string, string> = {
-    EXECUTION_SLOT_EXHAUSTED: 'Waiting for execution slot',
-    UNRESOLVED_EXECUTION: 'Waiting for execution slot',
-    WORKSPACE_BUSY: 'Waiting for workspace',
-    WORKSPACE_QUEUED: 'Waiting for workspace',
-    WORKSPACE_UNRESOLVED: 'Waiting for workspace',
-    DISK_PRESSURE: 'Waiting for resources',
-    MEMORY_CAPACITY_INSUFFICIENT: 'Waiting for resources',
-    EXECUTOR_UNAVAILABLE: 'Queued',
-    SOMETHING_NEW: 'Queued',
+    EXECUTION_SLOT_EXHAUSTED: 'Menunggu slot eksekusi',
+    UNRESOLVED_EXECUTION: 'Menunggu slot eksekusi',
+    WORKSPACE_BUSY: 'Menunggu workspace',
+    WORKSPACE_QUEUED: 'Menunggu workspace',
+    WORKSPACE_UNRESOLVED: 'Menunggu workspace',
+    DISK_PRESSURE: 'Menunggu sumber daya',
+    MEMORY_CAPACITY_INSUFFICIENT: 'Menunggu sumber daya',
+    EXECUTOR_UNAVAILABLE: 'Antre',
+    SOMETHING_NEW: 'Antre',
   };
   for (const [code, want] of Object.entries(labels)) assert.equal(waitLabel(code), want, code);
-  assert.equal(waitLabel(null), 'Queued');
+  assert.equal(waitLabel(null), 'Antre');
 });
 
 test('queued, working and waiting for a human are three different things', () => {
   const queued = toAgentSession(session({}), null, 'u');
   assert.equal(queued.status, 'queued');
-  assert.equal(queued.statusLabel, 'Waiting for workspace');
+  assert.equal(queued.statusLabel, 'Menunggu workspace');
   assert.equal(queued.runtime?.running, false);
   assert.equal(queued.runtime?.canFollowUp, false);
   assert.equal(queued.runtime?.queue?.canCancel, true);
@@ -61,20 +61,20 @@ test('queued, working and waiting for a human are three different things', () =>
   const running = { status: 'running', queue: { ...queue([]), state: 'DISPATCHED', position: null } };
   const attempt = [{ attempt_id: 'a1', prompt: 'p', phase: 'RUNNING', terminal: false, started_ms: 1 }];
   const live = toAgentSession(session({ ...running, attempts: attempt }), null, 'u');
-  assert.deepEqual([live.status, live.statusLabel, live.runtime?.queue], ['live', 'Running', null]);
+  assert.deepEqual([live.status, live.statusLabel, live.runtime?.queue], ['live', 'Berjalan', null]);
 
   const asks = { ...running, attempts: attempt, pending_permissions: [{ id: 'p1', action: 'edit' }] };
   const human = toAgentSession(session(asks), null, 'u');
-  assert.deepEqual([human.status, human.statusLabel], ['needs-you', 'Needs attention']);
+  assert.deepEqual([human.status, human.statusLabel], ['needs-you', 'Menunggu izin']);
 });
 
 test('the other states keep their own names', () => {
   const l = (runtime_state: string) => ({ lifecycle: { runtime_state } });
-  assert.equal(workLabel(session({ status: 'starting' })), 'Starting');
-  assert.equal(workLabel(session({ status: 'running', ...l('verifying_stop') })), 'Stopping');
-  assert.equal(workLabel(session({ status: 'unknown' })), 'Unknown');
-  assert.equal(workLabel(session({ status: 'cancel_unverified' })), 'Unknown');
-  assert.equal(workLabel(session({ status: 'completed' })), 'completed');
+  assert.equal(workLabel(session({ status: 'starting' })), 'Memulai');
+  assert.equal(workLabel(session({ status: 'running', ...l('verifying_stop') })), 'Menghentikan');
+  assert.equal(workLabel(session({ status: 'unknown' })), 'Belum pasti');
+  assert.equal(workLabel(session({ status: 'cancel_unverified' })), 'Belum pasti');
+  assert.equal(workLabel(session({ status: 'completed' })), 'Selesai');
 });
 
 test('from the list alone, without attempts, waiting work is not taken for running work', () => {

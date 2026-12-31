@@ -1,4 +1,5 @@
 import { ContinuityPanel } from './ContinuityPanel';
+import { SessionBadgeMark } from './SessionBadgeMark';
 import { AttentionCards } from './AttentionCards';
 import { RuntimePermissionCards } from './RuntimePermissionCards';
 import { useState, type ReactNode } from 'react';
@@ -167,14 +168,7 @@ export function CommunicationWorkspace({
             )}
             <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              {activeSession.status === 'live' && (
-                <span
-                  title="Executor melaporkan proses OpenCode aktif"
-                  className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold tracking-wider uppercase shrink-0 bg-[#D9483B] text-white shadow-sm"
-                >
-                  LIVE
-                </span>
-              )}
+              <SessionBadgeMark badge={activeSession.stateBadge} />
               <h2 className="font-display text-[14.5px] font-bold text-hq-platinum truncate">
                 {sessionTitle}
               </h2>

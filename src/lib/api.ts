@@ -227,6 +227,8 @@ export interface ServerSession {
   recovery?: 'none' | 'needs_check';
   provider?: { status: string; holds: boolean } | null;
   registry_rev?: number;
+  /** E05 batch 2.1: the number of the session in the order the account made them (list and stream). */
+  ordinal?: number;
   freshness?: string;
   connection_state?: string;
   last_observed_ms?: number | null;
@@ -239,6 +241,8 @@ export interface ServerSession {
   resources?: ServerAttemptResources | null;
   queue?: ServerQueue | null;
   workspace_reservation?: ServerWorkspaceReservation | null;
+  /** E05.03: the kind of work the events of the runtime last showed; never a command or a file. */
+  activity?: { kind: string; since_ms: number; ended_ms: number | null } | null;
 }
 
 export interface ServerAttemptSummary {

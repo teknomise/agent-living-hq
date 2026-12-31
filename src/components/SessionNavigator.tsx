@@ -28,11 +28,12 @@ interface SessionNavigatorProps {
 
 type SessionFilter = 'all' | 'attention' | 'active' | 'history';
 
-function getObservedStatusMeta(status: AgentSession['status']): {
+function getObservedStatusMeta(status: AgentSession['status'], badge?: AgentSession['stateBadge']): {
   label: string;
   dotClass: string;
   textClass: string;
 } {
+  if (badge?.label === 'DATA LAMA') return { label: 'Data lama', dotClass: 'bg-hq-muted', textClass: 'text-hq-gold-warm' };
   switch (status) {
     case 'needs-you':
       return {
@@ -48,25 +49,25 @@ function getObservedStatusMeta(status: AgentSession['status']): {
       };
     case 'queued':
       return {
-        label: 'Queued',
+        label: 'Antre',
         dotClass: 'border border-hq-platinum',
         textClass: 'text-hq-platinum',
       };
     case 'idle':
       return {
-        label: 'Idle',
+        label: 'Diam',
         dotClass: 'bg-hq-muted',
         textClass: 'text-hq-platinum',
       };
     case 'historical':
       return {
-        label: 'Historical',
+        label: 'Riwayat',
         dotClass: 'bg-hq-muted/60',
         textClass: 'text-hq-muted',
       };
     case 'disconnected':
       return {
-        label: 'Disconnected',
+        label: 'Terputus',
         dotClass: 'bg-hq-red',
         textClass: 'text-hq-red',
       };
@@ -132,8 +133,8 @@ export function SessionNavigator({
     const isSelected = s.id === activeSessionId;
     const isOpenInWorkspace = openSessionIds ? openSessionIds.includes(s.id) : false;
     const pendingCount = getPendingCount(s.id);
-    const statusMeta = getObservedStatusMeta(s.status);
-    const isLinkedAgent = Boolean(s.agentId && s.agentName);
+    const statusMeta = getObservedStatusMeta(s.status, s.stateBadge);
+    const isLinkedAgent = Boolean(s.runtime || (s.agentId && s.agentName));
     const isOffline = isHistoricalOrDisconnected(s);
 
     return (

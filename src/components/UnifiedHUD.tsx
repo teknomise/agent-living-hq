@@ -295,7 +295,7 @@ export function UnifiedHUD({
             onChangeWorkspaceTab('office');
             closeAllPopovers();
           }}
-          aria-label="Agent HQ — Return to Command Center Office"
+          aria-label="AGENT HQ Industrial Intelligence — Return to Command Center Office"
           title="AGENT HQ — Industrial Intelligence"
           className="flex items-center gap-1.5 min-[1800px]:gap-2 pr-1.5 min-[1800px]:pr-2.5 border-r border-hq-gunmetal/55 shrink-0 group rounded-sm cursor-pointer active:scale-[0.99] transition-transform duration-150"
         >
@@ -321,6 +321,7 @@ export function UnifiedHUD({
             <span className="font-display text-[13px] lg:text-[13.5px] font-bold tracking-[0.07em] text-hq-platinum whitespace-nowrap">
               AGENT HQ
             </span>
+            {' '}
             <span className="text-[8.5px] font-mono uppercase tracking-[0.16em] text-hq-muted mt-0.5 hidden min-[1560px]:inline whitespace-nowrap">
               Industrial Intelligence
             </span>
@@ -413,7 +414,8 @@ export function UnifiedHUD({
             className="flex items-center gap-1.5 px-2 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 bg-[#1B160C] border-hq-gold-warm/60 text-hq-gold-primary"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-hq-gold-primary" />
-            <span>{link === 'connecting' ? 'MENYAMBUNG' : 'DATA LAMA'}</span>
+            {/* Where room is short, connecting is the dot alone; old data is always named. */}
+            <span className={link === 'connecting' ? 'sr-only min-[1160px]:not-sr-only' : undefined}>{link === 'connecting' ? 'MENYAMBUNG' : 'DATA LAMA'}</span>
           </div>
         )}
 
@@ -441,10 +443,10 @@ export function UnifiedHUD({
             type="button"
             onClick={() => {
               closeAllPopovers();
-              onSelectRoomAndSession('waiting', sessions[0]?.id);
+              onSelectRoomAndSession('development', (sessions.find((s) => s.status === 'live') ?? sessions[0])?.id);
             }}
             title="Observed live workspace runtime stream — active"
-            aria-label="Live runtime stream active — focus Waiting Area"
+            aria-label="Live runtime stream active — focus Development Room"
             className="flex items-center gap-1 min-[1800px]:gap-1.5 px-1.5 min-[1800px]:px-2.5 h-9 rounded-lg border text-[10.5px] sm:text-[11px] font-mono font-semibold tracking-wider whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-[#0B1E19] border-hq-green/35 text-hq-green hover:border-hq-green/65"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-hq-green" />
@@ -485,7 +487,7 @@ export function UnifiedHUD({
               type="button"
               onClick={() => toggleMenu('sessions')}
               aria-expanded={openDropdown === 'sessions'}
-              aria-label={`Sesi runtime (${counts?.total ?? activeSessionsCount})`}
+              aria-label={`Sessions ${counts?.total ?? activeSessionsCount}, sesi runtime`}
               title={`Sesi runtime yang tercatat: ${counts?.total ?? sessions.length}`}
               className={`${level3ButtonBase} px-2 min-[1800px]:px-2.5 ${
                 openDropdown === 'sessions' ? level3Open : level3Idle
@@ -493,6 +495,7 @@ export function UnifiedHUD({
             >
               <Terminal className="w-4 h-4 text-hq-muted shrink-0" />
               <span className="hidden min-[1160px]:inline">Sessions</span>
+              {' '}
               <span className="font-mono text-[12px] font-semibold text-hq-platinum tabular-nums">
                 {counts?.total ?? activeSessionsCount}
               </span>
@@ -555,7 +558,7 @@ export function UnifiedHUD({
                         />
                         <div className="min-w-0">
                           <div className="truncate font-medium">
-                            {s.agentName
+                            {s.agentName && (s.runtime || s.agentId)
                               ? `${s.agentName} · ${s.project}`
                               : `Unlinked Session ${s.id.slice(0, 8)}`}
                           </div>
@@ -656,7 +659,7 @@ export function UnifiedHUD({
               type="button"
               onClick={() => toggleMenu('view')}
               aria-expanded={openDropdown === 'view'}
-              aria-label={`View layout options (${getViewSummary()})`}
+              aria-label={`View · ${getViewSummary()}, layout options`}
               title={`Workspace layout controls (${getViewSummary()})`}
               className={`${level3ButtonBase} px-2 min-[1800px]:px-1.5 ${
                 openDropdown === 'view' ? level3Open : level3Idle
@@ -664,6 +667,7 @@ export function UnifiedHUD({
             >
               <SlidersHorizontal className="w-4 h-4 text-hq-gold-warm shrink-0" />
               <span className="font-display hidden min-[1440px]:inline">View</span>
+              {' '}
               <span className="hidden 2xl:inline text-[11px] font-mono text-hq-muted">
                 · {getViewSummary()}
               </span>
@@ -941,14 +945,14 @@ export function UnifiedHUD({
               type="button"
               onClick={() => toggleMenu('account')}
               aria-expanded={openDropdown === 'account'}
-              aria-label={`Account menu (${account.personName})`}
+              aria-label={`${account.username}, account menu of ${account.personName}`}
               title={`${account.personName} (${account.role})`}
               className={`${level3ButtonBase} px-2 min-[1800px]:px-2.5 ${
                 openDropdown === 'account' ? level3Open : level3Idle
               }`}
             >
               <User className="w-4 h-4 text-hq-gold-warm shrink-0" />
-              <span className="hidden lg:inline">{account.username}</span>
+              <span className="hidden min-[1600px]:inline">{account.username}</span>
             </button>
 
             {openDropdown === 'account' && (

@@ -17,6 +17,7 @@ import { UnansweredRequests } from './components/UnansweredRequests';
 import { isRunning, toAgentSession } from './lib/runtimeSessions';
 import { detailSignature, keepNewer, mergeSession, orderedSessions } from './lib/workspaceStream';
 import { useWorkspaceStream } from './lib/useWorkspaceStream';
+import { sessionBadge } from './lib/sessionBadge';
 import { useAttentionNotifications } from './lib/useAttentionNotifications';
 import { NotificationSettings } from './components/NotificationSettings';
 import { useAttemptStream } from './lib/useAttemptStream';
@@ -347,7 +348,8 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [authStatus]);
+    // A stream that comes back (or goes) is a reason to ask again at once.
+  }, [authStatus, workspace.link]);
 
   useEffect(() => {
     if (authStatus !== 'authed') return;
@@ -549,13 +551,19 @@ export default function App() {
       record,
       record.id === activeSessionId ? liveStream : null,
       dataset.account.username,
+      agentProfile,
     );
-    if (!session.runtime) return session;
+    const stateBadge = sessionBadge(record, workspace.link);
+    if (!session.runtime) return { ...session, stateBadge };
     const pendingPermissions = answerable(session.runtime.pendingPermissions, session.id, attention);
-    return { ...session, runtime: { ...session.runtime, pendingPermissions } };
+    return { ...session, stateBadge, runtime: { ...session.runtime, pendingPermissions } };
   });
   const uiAttentionRequests: AttentionRequest[] = attention.map((i) =>
-    toAttentionRequest(i, sessionList.find((s) => s.id === i.session_id)?.workspace_name ?? '—'),
+    toAttentionRequest(
+      i,
+      sessionList.find((s) => s.id === i.session_id)?.workspace_name ?? '—',
+      uiSessions.find((s) => s.id === i.session_id)?.agentName,
+    ),
   );
   const uiWorkItems: WorkItem[] = [];
   const openFromNotification = useRef<(id: string) => void>(() => {});
@@ -1175,12 +1183,21 @@ export default function App() {
             onSelectRoom={setSelectedRoom}
             activeFloor={activeFloor}
             onChangeFloor={setActiveFloor}
-            sessions={uiSessions}
+            records={sessionList}
+            profile={agentProfile}
+            link={workspace.link}
             activeSessionId={activeSessionId}
-            onSelectSession={setActiveSessionId}
-            attentionRequests={uiAttentionRequests}
+            onSelectSession={(id) => {
+              setActiveSessionId(id);
+              setInspectorOpen(true);
+              setSplitView(true);
+            }}
+            onOpenCommunication={(id) => {
+              setActiveSessionId(id);
+              setWorkspaceTab('communication');
+            }}
+            onOpenAttention={(id) => openFromNotification.current(id)}
             workItems={uiWorkItems}
-            selectedRequestId={selectedRequestId}
           />
 
           {inspectorOpen && activeSession && (
@@ -1208,6 +1225,10 @@ export default function App() {
               onResolveBlockedRequest={handleResolveBlockedRequest}
               onWorkReviewDecision={handleWorkReviewDecision}
               expandedPopout={expandedPopout}
+              actionBusy={actionBusy}
+              onReplyPermission={(sessionId, requestId, decision) => {
+                void handleReplyPermission(sessionId, requestId, decision);
+              }}
               onTogglePopout={() => setExpandedPopout((e) => !e)}
             />
           )}

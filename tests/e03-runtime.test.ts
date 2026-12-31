@@ -136,7 +136,7 @@ test('reload mid-run: a second connection starts from the snapshot, never duplic
 test('session mapping: LIVE only on Executor-proven running; unknown is read-only; model UNVERIFIED', () => {
   const done = toAgentSession(session(), null, 'owner');
   assert.equal(done.status, 'idle');
-  assert.equal(done.statusLabel, 'completed');
+  assert.equal(done.statusLabel, 'Selesai');
   assert.equal(done.sessionMeta.model, UNVERIFIED);
   assert.equal(done.runtime?.model, null);
   assert.equal(done.runtime?.canFollowUp, true);

@@ -186,3 +186,125 @@
   }
 }
 
+
+/* E05.03: the characters in the office. Animation only; the state comes from the server. */
+.hq-faded {
+  filter: grayscale(1);
+  opacity: 0.72;
+}
+
+.hq-character:focus-visible,
+.hq-attention:focus-visible {
+  outline: 2px solid #ffc83d;
+  outline-offset: 2px;
+}
+
+/* Sitting: the body is lower and the legs are folded. Walking, it stands again. */
+.hq-sit,
+.hq-character[data-seat] .hq-stand {
+  display: none;
+}
+
+.hq-character[data-seat] .hq-sit {
+  display: inline;
+}
+
+.hq-character[data-seat] .hq-upper {
+  transform: translateY(10px);
+}
+
+.hq-walker[data-walking='left'] .hq-stand,
+.hq-walker[data-walking='right'] .hq-stand {
+  display: inline;
+}
+
+.hq-walker[data-walking='left'] .hq-sit,
+.hq-walker[data-walking='right'] .hq-sit,
+.hq-walker[data-walking='left'] .hq-cover,
+.hq-walker[data-walking='right'] .hq-cover {
+  display: none;
+}
+
+.hq-walker[data-walking='left'] .hq-upper,
+.hq-walker[data-walking='right'] .hq-upper {
+  transform: none;
+}
+
+@keyframes hq-tap {
+  50% { transform: translateY(-2.2px); }
+}
+
+@keyframes hq-nod {
+  50% { transform: translateY(1.2px) rotate(3deg); }
+}
+
+@keyframes hq-turn-page {
+  0%, 80% { transform: translateX(0); }
+  90% { transform: translateX(1.6px); }
+}
+
+@keyframes hq-look {
+  0%, 60%, 100% { transform: rotate(0deg); }
+  70%, 85% { transform: rotate(-7deg); }
+}
+
+@keyframes hq-breathe {
+  50% { transform: translateY(-0.8px); }
+}
+
+@keyframes hq-wave-hand {
+  50% { transform: translateX(2.4px); }
+}
+
+@keyframes hq-rise {
+  50% { transform: translateY(-1.6px); opacity: 0.35; }
+}
+
+@keyframes hq-step {
+  50% { transform: translateY(-2.8px); }
+}
+
+.hq-m-work[data-pose='type'] .hq-hand-l { animation: hq-tap 0.42s ease-in-out infinite; }
+.hq-m-work[data-pose='type'] .hq-hand-r { animation: hq-tap 0.42s ease-in-out 0.21s infinite; }
+.hq-m-work[data-pose='read'] .hq-head { animation: hq-nod 2.6s ease-in-out infinite; }
+.hq-m-work[data-pose='read'] .hq-page { animation: hq-turn-page 3.4s ease-in-out infinite; }
+.hq-m-work[data-pose='watch'] .hq-head { animation: hq-look 4.2s ease-in-out infinite; }
+.hq-m-work[data-pose='sit'] .hq-body { animation: hq-breathe 2.4s ease-in-out infinite; }
+.hq-m-idle[data-pose='wait'] .hq-head { animation: hq-look 6.5s ease-in-out infinite; }
+.hq-m-idle[data-pose='raise'] .hq-wave { animation: hq-wave-hand 0.8s ease-in-out infinite; }
+.hq-m-idle .hq-body { animation: hq-breathe 3.6s ease-in-out infinite; }
+.hq-character[data-pose='rest'] .hq-steam { animation: hq-rise 2.2s ease-in-out infinite; }
+
+.hq-walker[data-walking='left'] .hq-leg-l,
+.hq-walker[data-walking='right'] .hq-leg-l,
+.hq-walker[data-walking='left'] .hq-arm-r,
+.hq-walker[data-walking='right'] .hq-arm-r {
+  animation: hq-step 0.38s linear infinite;
+}
+
+.hq-walker[data-walking='left'] .hq-leg-r,
+.hq-walker[data-walking='right'] .hq-leg-r,
+.hq-walker[data-walking='left'] .hq-arm-l,
+.hq-walker[data-walking='right'] .hq-arm-l {
+  animation: hq-step 0.38s linear 0.19s infinite;
+}
+
+@keyframes hq-attention-pulse {
+  50% { transform: scale(1.28); }
+}
+
+/* A few beats, then it holds still. The same beats show where the picked one went. */
+.hq-attention-pulse {
+  animation: hq-attention-pulse 0.9s ease-in-out 3;
+}
+
+.hq-picked {
+  animation: hq-attention-pulse 0.7s ease-in-out 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hq-character *,
+  .hq-attention-pulse {
+    animation: none !important;
+  }
+}
