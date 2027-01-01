@@ -211,7 +211,7 @@ const shot = async (page, name) => {
     await sleep(600);
     await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.route('**/api/**', (route) => route.fulfill({ status: 502, body: '' }));
-    await page.routeWebSocket('**/api/ws/workspace', (ws) => ws.close());
+    await page.routeWebSocket('**/api/ws/workspace*', (ws) => ws.close());
     ui.drop();
     await page.getByText('DATA LAMA').first().waitFor({ timeout: 20000 });
     await sleep(800);

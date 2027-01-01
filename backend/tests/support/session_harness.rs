@@ -497,6 +497,8 @@ impl Harness {
             .env("AHQ_WORKSPACE_ROOT", &self.workspace_root)
             .env("AHQ_INITIAL_OWNER_PASSWORD", OWNER_PASSWORD)
             .env("AHQ_INITIAL_OWNER_PRINCIPAL", "owner")
+            // Each harness keeps its own: one test must not see the logouts of another.
+            .env("AHQ_STATE_DIR", self.state_dir.join("cp"))
             .envs(self.server_env.iter().map(|(k, v)| (*k, v.as_str())))
             .stdout(std::process::Stdio::from(log))
             .stderr(std::process::Stdio::from(err))

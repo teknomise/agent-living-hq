@@ -48,7 +48,7 @@ const session = (who) => ({
       }[p];
       return body ? route.fulfill({ json: body }) : route.fulfill({ status: 404, json: { error: 'x', error_code: 'NOT_FOUND' } });
     });
-    await page.routeWebSocket('**/api/ws/workspace', (ws) => {
+    await page.routeWebSocket('**/api/ws/workspace*', (ws) => {
       sockets.push(ws);
       if (!cookie) return ws.close();
       ws.send(JSON.stringify({ kind: 'snapshot', principal: cookie, seq: 1, sessions: [session(cookie)], next: null, counts, attention: [], executor: 'responsive' }));

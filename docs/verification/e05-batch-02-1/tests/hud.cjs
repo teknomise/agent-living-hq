@@ -30,7 +30,7 @@ const counts = { total: 288, working: 12, queued: 240, disturbed: 3, needs_you: 
         if (p === '/healthz' && link === 'degraded') return route.fulfill({ json: { status: 'ok', database: 'unavailable' } });
         return route.fulfill({ json: body });
       });
-      await page.routeWebSocket('**/api/ws/workspace', (ws) => {
+      await page.routeWebSocket('**/api/ws/workspace*', (ws) => {
         if (link === 'connecting') return;
         ws.send(JSON.stringify({ kind: 'snapshot', seq: 1, sessions: [], next: null, counts, attention: [], executor: 'connected' }));
         if (link === 'stale' || link === 'down') setTimeout(() => ws.close(), 300);

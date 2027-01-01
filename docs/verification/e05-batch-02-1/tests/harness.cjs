@@ -79,7 +79,7 @@ async function office(browser, { viewport = { width: 1440, height: 900 }, scale 
     if (!body) return route.fulfill({ status: 404, json: { error: 'not in this fixture' } });
     return route.fulfill({ json: body });
   });
-  await page.routeWebSocket('**/api/ws/workspace', (ws) => {
+  await page.routeWebSocket('**/api/ws/workspace*', (ws) => {
     connections++;
     socket = ws;
     // As the server does: silence for long means the connection is gone.

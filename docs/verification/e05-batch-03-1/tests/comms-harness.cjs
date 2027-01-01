@@ -172,7 +172,7 @@ async function comms(browser, { viewport = { width: 1440, height: 900 }, scale =
     if (!body) return route.fulfill({ status: 404, json: { error: 'not in this fixture' } });
     return route.fulfill({ json: body });
   });
-  await page.routeWebSocket('**/api/ws/workspace', (ws) => {
+  await page.routeWebSocket('**/api/ws/workspace*', (ws) => {
     // A server that is away takes no connection.
     if (state.down) { ws.close(); return; }
     socket = ws;

@@ -1382,3 +1382,42 @@ fn a_schedule_of_the_runtime_does_not_become_the_providers_time() {
         ("exhausted", 0)
     );
 }
+
+/// E05 Batch 5.1.1, review S3: a workspace taken away must not take the question about the quota
+/// with it: what still waits in the other workspace is still asked about and let go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_taken_workspace_does_not_hide_the_question_about_the_quota() {
+    let lab = quota_lab().await;
+    let other = lab.workspace("b-ws").await;
+    lab.refused("PFAIL:free-limit", "req-q99-0001").await;
+    lab.queued(ONE, "req-q99-0002", "PROVIDER_QUOTA_EXHAUSTED")
+        .await;
+    let (s, v) = lab.try_create(&other, ONE, "req-q99-0003").await;
+    assert!([201, 202].contains(&s), "{s} {v}");
+    let kept = v["id"].as_str().unwrap().to_string();
+    lab.waits_for(&kept, &["PROVIDER_QUOTA_EXHAUSTED"]).await;
+    r2b_sql(
+        &lab.h,
+        &format!(
+            "UPDATE workspace SET owner_principal='nobody' WHERE meta::id(id)='{}';",
+            lab.wid
+        ),
+    )
+    .await;
+    let item = until("the question moves to what is left", 30, || async {
+        let items = lab.quota_items().await;
+        (items.len() == 1).then(|| items[0]["id"].as_str().unwrap().to_string())
+    })
+    .await;
+    let (s, v) = lab
+        .h
+        .call(&lab.cookie, "GET", &format!("/attention/{item}"), None)
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["impact"]["sessions"], 1, "{v}");
+    let path = format!("/attention/{item}/respond");
+    let act = json!({"action": "retry_now"});
+    let (s, v) = lab.h.call(&lab.cookie, "POST", &path, Some(&act)).await;
+    assert_eq!(s, 200, "{v}");
+    lab.completed(&kept).await;
+}
