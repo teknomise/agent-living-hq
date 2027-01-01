@@ -1,0 +1,57 @@
+--- F2 the stream shows the new session before the answer does
+PASS  F2 the sent form is closed; it cannot be sent a second time - form 0, sessions 1, spawns 1
+--- F1 the answer to a new session is lost and the second question fails
+PASS  F1 one session and one execution - sessions +1, spawns +1, asked 1
+--- F3 sent words, another tab, reload, and the question still fails
+PASS  F3 the kept words sent again run nothing twice - draft "Create f3.txt containing exactly T.", attempts 2, spawns +1
+--- F4a a late answer, after the user went to another session
+PASS  F4a the choice of the user stays - chosen ses-40180c82153d591cf5fc
+--- F4b a late answer, while a second form is half typed
+PASS  F4b the second form and its words stay; one session was made - form 1
+--- F4c resending from the notice, then going elsewhere
+PASS  F4c the late answer does not take the user away - chosen ses-f486372574080628db5b
+--- F4d a late answer, after the words in the form were changed
+PASS  F4d the changed words stay - form 1
+--- F4e the answer to an earlier new session, while a later one is under way
+PASS  F4e the earlier answer does not close the later form or choose a session for it - {"form":1,"words":"answer f4-later","chosen":"ses-6d964f3b7ed3326105a3"}
+--- R1 a slow answer does not put older data over newer
+PASS  R1 the state and the conversation stay as new as they were - state completed, text 231 -> 231
+--- R2 the chosen session is not yet in what a reloaded page has
+PASS  R2 no other session stands in while the chosen one is read - docks while restoring 0, loading shown 1
+--- P1 processes left by an Executor that was replaced
+PASS  P1 the leftovers are alive and the workspace is held until the user acts - pid 674
+PASS  P1 ended once, recorded once, the outcome stays unknown, nothing was run again - audit 1, unknown
+--- P2 a new execution from a checkpoint
+PASS  P2 one new session with one execution - sessions +1, spawns +1, ses-c9a4d8b8cff12548cf6b
+--- C the same facts and buttons in Office and in Comms
+PASS  C running: Office and Comms show the same - {"state":"running","facts":["Berjalan","Tersambung","Terkini","Tidak ada"],"buttons":["Hentikan","Info sesi"]} / {"state":"running","facts":["Berjalan","Tersambung","Terkini","Tidak ada"],"buttons":["Hentikan","Info sesi"]}
+PASS  C stop_unverified: Office and Comms show the same - {"state":"stop_unverified","facts":["Penghentian belum terverifikasi","Tersambung","Terkini","Perlu ditinjau"],"buttons":["Sudah saya lihat","Ulangi penghentian","Periksa lagi","Detail & pemulihan"]} / {"state":"stop_unverified","facts":["Penghentian belum terverifikasi","Tersambung","Terkini","Perlu ditinjau"],"buttons":["Sudah saya lihat","Ulangi penghentian","Periksa lagi","Detail & pemulihan"]}
+PASS  A11Y Comms with the Control Dock: no WCAG violation
+PASS  A11Y Office with the Control Dock: no WCAG violation
+PASS  C why a new instruction is blocked is said once - "diblokir" 1, "belum terbukti/terverifikasi" 2: BELUM PASTI OpenCode 20 e07-other · Belum pasti · aktivitas terakhir 17.31 Detail Instruksi 1 · 17.31 owner Terkirim DAEMON HOLD c OpenCode 20  holding  Penghentian diminta, tetapi masih ada proses yang belum terbukti berhenti. Sudah saya lihat Eksekusi: Penghentian belum terverifikasi Koneksi: Tersambung Data: Terkini Perhatian: Perlu ditinjau Ulangi penghentian Periksa lagi Detail & pemulihan Instruksi baru diblokir sampai prosesnya terbukti berhenti.
+PASS  C cancelled: Office and Comms show the same - {"state":"cancelled","facts":["Dibatalkan","Tersambung","Terkini","Tidak ada"],"buttons":["Info sesi"]} / {"state":"cancelled","facts":["Dibatalkan","Tersambung","Terkini","Tidak ada"],"buttons":["Info sesi"]}
+--- Q a quota hold that reaches several sessions
+PASS  Q1 the model, the scope and the number of sessions are told before anything is done - Coba penyedia dengan satu instruksi? Model fake/fake-model Antrean Anda 2 sesi Anda menunggu model ini Yang dikirim Satu instruksi Anda yang sudah mengantre, sebagai percobaan.  Tahanan berlaku per kredensial penyedia, yang bisa dipakai bersama akun lain. Bila penyedia menjawab, antrean untuk model ini dengan kredensial itu jalan lagi. Bila ditolak, tahanan tetap dan instruksi percobaan gagal. Penyedia dan model tidak diganti.  Batal Coba satu instruksi
+PASS  A11Y quota question: no WCAG violation
+PASS  Q1 keyboard: the focus stays in the question and Escape refuses it
+PASS  Q2 cancelled: nothing runs
+PASS  Q3 a number that is no longer true lifts nothing and is read again
+
+#
+#  Welcome to the SurrealDB SQL shell
+#
+#  How to use this shell:
+#    - Different statements within a query should be separated by a (;) semicolon.
+#    - To create a multi-line query, end your lines with a (\) backslash, and press enter.
+#    - To exit, send a SIGTERM or press CTRL+C
+#
+#  Consult https://surrealdb.com/docs/cli/sql for further instructions
+#
+#  SurrealDB version: 4.0.2
+#
+		
+PASS  Q4 another account waits too: the question counts only your own and names nobody - Coba penyedia dengan satu instruksi? Model fake/fake-model Antrean Anda 1 sesi Anda menunggu model ini Yang dikirim Satu instruksi Anda yang sudah mengantre, sebagai percobaan.  Tahanan berlaku per kredensial penyedia, yang bisa dipakai bersama akun lain. Bila penyedia menjawab, antrean untuk model ini dengan kredensial itu jalan lagi. Bila ditolak, tahanan tetap dan instruksi percobaan gagal. Penyedia dan model tidak diganti.  Batal Coba satu instruksi
+PASS  Q6 the other account is told nothing of yours
+PASS  Q5 one trial of yours is answered: both waiting instructions run once; the refused one is not run again - spawns +2
+PASS  no page errors
+TOTAL 28 checks, 0 not ok

@@ -1,0 +1,93 @@
+--- T01 send an instruction
+PASS  T01 one execution, the file is there, no stop is offered - spawns 1
+--- T02 stop a working agent
+PASS  T02 running: connection, data and attention are told apart
+PASS  T02 stopped: proven by the Executor, the process is gone, nothing new ran - CANCELLED pid 156 alive=false
+PASS  T02 the conversation is still there
+--- T03 stop while a tool runs
+PASS  T03 the real name of the tool is shown - shell: sleep 60 t03 berjalan
+PASS  T03 the tool runs - pid 227
+PASS  T03 the tool is ended with it and writes no more - pid 227
+--- T04 allow once
+PASS  T04 nothing is done before the answer
+PASS  T04 the session view says which request the last decision was for - {"attempt_id":"ses-1fb8d1056a0c8ad1be39-a1","command_id":"hq-ses-1fb8d1056a0c8ad1be39-a1-perm-per_ac37d38577df-1","reason":"","state":"COMPLETED","target":"per_ac37d38577df","type":"session.permission"}
+PASS  T04 allowed once: one decision in the ledger and at the runtime, the file written - ledger 1, runtime 1
+--- T05 refuse
+PASS  T05 refused: nothing written, and it says "Izin ditolak"
+PASS  T05 the failure is said once, and nothing repeats it below - "Eksekusi: Gagal Koneksi: Tersambung Data: Terkini Perhatian: Tidak ada Info sesi"
+--- T06 leave the queue
+PASS  T06 waiting: no stop, only leaving the queue
+PASS  T06 it never ran - spawns 6 -> 6
+--- T07 stop pressed again and again
+PASS  T07 one request, one command, one interruption - requests 1, ledger 1, runtime 1
+--- T08 the answer is lost after the server took the command
+PASS  T08a it ran once; the draft goes when the server is found to have it - spawns +1, requests 1
+PASS  T08b the draft stays and it is told
+PASS  T08b sending again with the same request runs nothing twice - attempts 3, spawns +1
+PASS  T08c the lost stop is not sent again and the state comes from the server
+PASS  T08d the lost decision is not sent again and was applied once - requests 1, runtime 1
+PASS  T08e a new session whose answer is lost is made once and then opened - sessions +1, spawns +1
+PASS  T08f another tab cleared the list; after a reload the sent words are not left to be sent again - draft "", spawns +1
+--- T09 reload while a command is under way
+PASS  T09 after the reload the stop shows as under way and cannot be pressed again - state stopping, disabled true
+PASS  T09 one stop all the same
+--- T10 the connection goes and comes back
+PASS  T10 browser cut off: old data, nothing claimed stopped - Menunggu izin (terakhir diketahui)
+PASS  T10 approving is disabled with the reason; refusing and stopping stay
+PASS  T10 back: current again, the same execution
+PASS  T10 Executor silent: execution unknown, not ended; stop disabled with the reason
+PASS  T10 and it can be finished, once
+--- T11 a command from an old screen
+PASS  T11 an instruction from the old screen is refused and runs nothing - Perintah ini untuk instruksi sebelumnya, jadi tidak diterapkan.
+old tab stop: 409 {"client_request_id":"619199b2-420b-4779-a202-1fba11ab32f8","attempt_id":"ses-7faf6e5ffe0cff25a07e-a2"}
+PASS  T11 a stop from the old screen does not touch the newer instruction - running; pressed; Perintah ini untuk instruksi sebelumnya, jadi tidak diterapkan.
+PASS  T11 the server refuses both for an earlier attempt - STALE_COMMAND STALE_COMMAND
+--- T12 somebody without the right
+
+#
+#  Welcome to the SurrealDB SQL shell
+#
+#  How to use this shell:
+#    - Different statements within a query should be separated by a (;) semicolon.
+#    - To create a multi-line query, end your lines with a (\) backslash, and press enter.
+#    - To exit, send a SIGTERM or press CTRL+C
+#
+#  Consult https://surrealdb.com/docs/cli/sql for further instructions
+#
+#  SurrealDB version: 4.0.2
+#
+		
+PASS  T12 another account: every command refused - [403,403,403,403]
+PASS  T12 another account does not even see it
+PASS  T12 signed out, and without the CSRF header, refused - 401 403
+PASS  T12 the execution is untouched
+--- T13 a stop that cannot be proven
+PASS  T13 not called stopped: the process still runs - pid 1525
+PASS  T13 repeat, check and recovery are offered; sending is blocked
+PASS  T13 checking sends no instruction and claims nothing
+PASS  T13 repeated after the process ended: now proven
+--- T14 an unknown outcome
+PASS  T14 not done and not stopped; no new instruction
+PASS  T14 checking again keeps it unknown while the process lives
+PASS  T14 settled by evidence, not by the button - completed
+--- T15 a further instruction
+PASS  T15 one more execution in the same native session
+--- T17 Office and Comms during an execution
+PASS  T17 the inspector of the Office has the same dock
+PASS  T17 stopped from the Office: one command; the panel stays open
+--- T18 two tabs control one session
+PASS  T18 two different instructions at once: exactly one runs - spawns +1
+PASS  T18 both press stop: one interruption, both show the result - runtime 1, ledger 1
+PASS  T18 opposite answers at once: one decision reaches the runtime - runtime 1, ledger 1
+--- small screens and keyboard
+PASS  1024px: stop and dock are in reach, no sideways scroll - {"b":{"x":810.8125,"y":650,"width":97.78125,"height":32},"overflow":0}
+PASS  768px: stop and dock are in reach, no sideways scroll - {"b":{"x":278,"y":664,"width":97.78125,"height":32},"overflow":0}
+PASS  390px: stop and dock are in reach, no sideways scroll - {"b":{"x":14,"y":564,"width":97.78125,"height":32},"overflow":0}
+PASS  keyboard: stop is reached with Tab and used with Enter
+--- T16 quota used up
+PASS  T16 quota is its own state
+PASS  T16 the reason is said once, above its buttons - "Tandai sudah ditangani Sudah saya lihat Eksekusi: Kuota habis Koneksi: Tersambung Data: Terkini Perhatian: Perlu ditinjau Info sesi  Instruksi ini ditolak penyedia karena kuota habis."
+PASS  T16 a further instruction waits; nothing runs while the allowance is used up - blocked spawns +0
+PASS  T16 "Coba lagi" lets exactly that one instruction run - spawns +1
+PASS  no page errors
+TOTAL 58 checks, 0 not ok

@@ -1,0 +1,21 @@
+office     rc=0 PASS=57 NOT-OK=0 | 
+hud        rc=0 PASS=40 NOT-OK=0 | 
+account    rc=0 PASS=5 NOT-OK=0 | 
+edges      rc=0 PASS=8 NOT-OK=0 | 
+labels     rc=0 PASS=25 NOT-OK=0 | 
+a11y       rc=0 PASS=6 NOT-OK=0 | 
+comms      rc=0 PASS=70 NOT-OK=0 | 70 of 70 checks passed (fixtures)
+multi41 rc=1 PASS=75 NOT-OK=1
+NOT-OK  responsive: script - TimeoutError: locator.evaluate: Timeout 30000ms exceeded. | Call log: | [2m  - waiting for locator('[data-panel]').getByRole('button', { name: 'Izinkan sekali' }).first()
+multi42 rc=0 PASS=125 NOT-OK=0
+dock       rc=0 PASS=58 NOT-OK=0 | TOTAL 58 checks, 0 not ok
+integrate  rc=0 PASS=28 NOT-OK=0 | TOTAL 28 checks, 0 not ok
+control    rc=0 PASS=52 NOT-OK=0 | TOTAL 52 checks, 0 not ok
+loop       rc=0 PASS=0 NOT-OK=0 | LOOP-RESULT over the bound: 0
+guard      rc=0 PASS=20 NOT-OK=0 | TOTAL 20 checks, 0 not ok
+finalwalk  rc=0 PASS=20 NOT-OK=0 | 20 of 20 checks passed (fixture runtime)
+session    rc=0 PASS=40 NOT-OK=0 | 40/40 passed
+closing    rc=0 PASS=28 NOT-OK=0 | 28/28 passed
+load       rc=0 PASS=0 NOT-OK=0 | {"seconds":60,"requests":{"/api/sessions/:id":6,"/api/healthz":4},"total_requests":10,"soc
+repo-unchanged
+done

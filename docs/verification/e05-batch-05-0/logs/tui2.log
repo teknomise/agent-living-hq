@@ -1,0 +1,10 @@
+client process (rss KB, cpu time) ['113676 00:00:00 opencode mini --server http://127.0.0.1:4096 --session ses_d3002']
+after 20 s idle ['111776 00:00:00 opencode mini --server http://127.0.0.1:4096 --session ses_d3002']
+SLASH MENU: ┃ / /automation create an automation, or list, pause, resume and delete this project's automations /compact compact older session context to free space /editor compose in your external editor /exit close OpenCode /goal keep working until an objective is met [pause|resume|clear] /init guided AGENTS.md setup /new start a new session /q close OpenCode
+CTRL+P MENU: Commands esc Search Session Open editor /editor Show status Compact session /compact New session /new Agent Switch agent Switch model Variant cycle ctrl+t ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+prompt via API 200
+permission pending True | TUI PROMPT: › Run exactly this shell command and nothing else: touch /work/ws/agent-made ┃ Ask anything, / for commands, @ for context… 🯦 esc interrupt · Build · Big Pickle · OpenCode · ctrl+p menu 🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧 Thinking: Running the command ┃ Ask anything, / for commands, @ for context… 🯧 esc interrupt · Build · Big Pickle · OpenCode · ctrl+p menu 🯧🯦🯦🯦 △ Permission required # Shell command █ █ $ touch /work/ws/agent-made █ █ █ █ █ Allow once Always allow Reject ⇆ select enter confirm esc reject
+Enter in the TUI decided it: True | file made True
+server killed -> client exited False | says: 🯦 esc interrupt · Build ·Big Pickle · 3.9K(2%) ·OpenCode · ctrl+p menu🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦🯦🯦🯦🯦🯧🯧🯧🯧🯧🯦
+client after ['137220 00:00:02 opencode mini --server http://127.0.0.1:4096 --session ses_d3002']
+synthetic password in all terminal bytes: False

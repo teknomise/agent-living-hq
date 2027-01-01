@@ -1,0 +1,36 @@
+PASS  setup: two accounts; the owner has a session in each of two workspaces - ses-ed2565d795b43a1dfd56 ses-7e7203fa5d6e342652d9
+--- T11 another account signs in, two tabs open, nobody logs out
+PASS  the cookie is eve's now - HTTP 200
+PASS  T11 both tabs show the new account
+PASS  T11 both stay on the view that was open
+PASS  T11 neither shows anything of the owner
+PASS  T11 no tab sends a logout - ["/auth/login"]
+PASS  T11 the tabs come to rest - 0 requests in 8 s: []
+PASS  T11 the new login stands
+--- T02 T03 T04 the server takes a logout it cannot store, then restarts
+PASS  T02 the page says the server took it and has not stored it - Keluar belum terkonfirmasi: server sudah menerima permintaan dan menolak login ini, tetapi belum tersimpan di database. 
+PASS  T03 after a restart the login is still refused - 401 LOGOUT_UNCONFIRMED
+PASS  T06 the other account stays signed in
+PASS  T05 a reload does not sign in again
+PASS  T04 the database gets the logout without anybody asking
+PASS  T04 the repeat confirms it
+--- a request that may never have arrived is said as such
+PASS  offline: the page says the request may not have arrived - Keluar belum terkonfirmasi: permintaan mungkin belum sampai ke server, jadi login di server mungkin masih berlaku. Data 
+--- T08 T09 T10 workspace A is taken away while it is on screen
+PASS  T08 T09 what is of workspace A leaves the screen - 423 ms
+PASS  T08 workspace B stays on screen, the account stays signed in
+PASS  T10 workspace A cannot be read or commanded - 403 403
+PASS  T08 workspace B can
+PASS  T09 no later frame speaks of workspace A - 0
+PASS  T09 nor does Comms
+PASS  T12 the agent of workspace A was not stopped - ["RUNNING"]
+--- review: a session read earlier goes with its workspace
+PASS  review: nothing of the taken workspace stays in the list or the view
+PASS  review: the workspace is no longer offered - ["Pilih workspace","e07-other"]
+--- review: an answer asked before the workspace was taken arrives after
+PASS  review: the late answer does not bring workspace A back - held true, in Multi false
+--- review: late word about a logout
+PASS  review: a late answer about an old login signs nobody out - asked ["/me","/me","/me"]
+PASS  review: the notice and its retry stay
+PASS  no uncaught error in any page
+28/28 passed

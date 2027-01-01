@@ -1,0 +1,2 @@
+GET /api/shell while running: [(4.0, 1, 7), (5.0, 1, 7), (6.0, 2, 14), (7.0, 2, 14), (8.1, 3, 21), (9.1, 3, 21), (10.1, 4, 28), (11.1, 4, 28)] | metadata keys ['callID', 'sessionID']
+events: {'session.tool.input.started': [(3.3, 0)], 'session.tool.input.ended': [(3.4, 1)], 'session.tool.called': [(3.4, 1)], 'shell.created': [(3.4, 1)], 'session.tool.progress': [(3.4, 0)], 'shell.exited': [(15.4, 0)], 'session.tool.success': [(15.4, 6)]}

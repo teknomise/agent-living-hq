@@ -1,0 +1,1 @@
+{"seconds":60,"requests":{"/api/sessions/:id":6,"/api/healthz":4},"total_requests":10,"sockets_opened_to_here":3,"sockets_opened_during":0,"frames":211,"cpu_ms":{"control_plane":1080,"database":9460}}

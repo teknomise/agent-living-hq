@@ -1,0 +1,24 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.63s
+     Running tests/auth_session.rs (/target/debug/build/agent-hq-backend/14fdad78c82da260/out/auth_session-14fdad78c82da260)
+
+running 1 test
+test a_login_ended_meanwhile_is_no_longer_an_unconfirmed_logout ... FAILED
+
+failures:
+
+---- a_login_ended_meanwhile_is_no_longer_an_unconfirmed_logout stdout ----
+
+thread 'a_login_ended_meanwhile_is_no_longer_an_unconfirmed_logout' (1167) panicked at tests/auth_session.rs:365:5:
+assertion `left == right` failed: {"error":"logout not yet confirmed","error_code":"LOGOUT_UNCONFIRMED"}
+  left: (401, "LOGOUT_UNCONFIRMED")
+ right: (401, "SESSION_INVALID")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_login_ended_meanwhile_is_no_longer_an_unconfirmed_logout
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 4.22s
+
+error: test failed, to rerun pass `--test auth_session`

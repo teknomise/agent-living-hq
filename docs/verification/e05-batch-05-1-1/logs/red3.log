@@ -1,0 +1,58 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.74s
+     Running unittests src/lib.rs (/target/debug/build/agent-hq-backend/7ece26d8beacd447/out/agent_hq_backend-7ece26d8beacd447)
+
+running 10 tests
+test logout_hold::tests::a_record_that_cannot_be_read_stops_the_start ... ok
+test logout_hold::tests::a_folder_that_cannot_be_made_is_said ... ok
+test logout_hold::tests::a_damaged_record_refuses_every_earlier_login ... ok
+test logout_hold::tests::what_is_written_down_is_in_force_for_the_next_process ... ok
+test logout_hold::tests::nothing_is_kept_longer_than_a_login_lives ... ok
+test logout_hold::tests::enforcing_after_a_withdrawal_writes_it_again ... ok
+test logout_hold::tests::a_request_that_ends_nothing_is_withdrawn_and_one_in_force_is_not ... ok
+test logout_hold::tests::writing_the_record_does_not_hold_up_the_runtime ... FAILED
+test logout_hold::tests::a_full_list_refuses_every_earlier_login_instead_of_forgetting_one ... ok
+test logout_hold::tests::made_up_logouts_never_close_other_logins ... ok
+
+failures:
+
+---- logout_hold::tests::writing_the_record_does_not_hold_up_the_runtime stdout ----
+
+thread 'logout_hold::tests::writing_the_record_does_not_hold_up_the_runtime' (572) panicked at src/logout_hold.rs:435:9:
+the only worker was held by the write
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'tokio-rt-worker' (573) panicked at src/logout_hold.rs:432:52:
+called `Result::unwrap()` on an `Err` value: SendError { .. }
+
+
+failures:
+    logout_hold::tests::writing_the_record_does_not_hold_up_the_runtime
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 78 filtered out; finished in 56.68s
+
+error: test failed, to rerun pass `--lib`
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.76s
+     Running tests/auth_session.rs (/target/debug/build/agent-hq-backend/14fdad78c82da260/out/auth_session-14fdad78c82da260)
+
+running 1 test
+test a_logout_there_is_no_room_for_is_not_said_to_be_refused ... FAILED
+
+failures:
+
+---- a_logout_there_is_no_room_for_is_not_said_to_be_refused stdout ----
+
+thread 'a_logout_there_is_no_room_for_is_not_said_to_be_refused' (931) panicked at tests/auth_session.rs:837:5:
+assertion `left == right` failed: {"error":"logout not confirmed","error_code":"LOGOUT_UNCONFIRMED","held":false}
+  left: (503, "LOGOUT_UNCONFIRMED")
+ right: (503, "JOURNAL_UNAVAILABLE")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_logout_there_is_no_room_for_is_not_said_to_be_refused
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 15.11s
+
+error: test failed, to rerun pass `--test auth_session`

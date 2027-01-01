@@ -1,0 +1,24 @@
+session ses_d3004f73effeHpBQBC4hnQ6uA7
+=== A. general PTY
+create 200 pty_2cffb08cc001Kf4fIyPQ9oelWo pid 1267
+connect HTTP/1.1 101 Switching Protocols
+input->output True 'echo MARK-$((6*7)); stty size\r\n\x1b[?2004l\rMARK-42\r\n24 80\r\n\x1b[?2004hI have no name!@eef5e81d8c26:/work/ws$ ' controls []
+resize 200 True
+same ticket again HTTP/1.1 403 Forbidden
+second client can also type True and sees True
+reconnect replays history True 356 controls [b'\x00{"cursor":356}']
+cursor=-1 skips history True 0
+=== B. session terminal (persistent PTY)
+create 200 {'id': 'pty_persistent_2749864602899874', 'status': 'running', 'pid': 1275, 'sessionID': 'ses_d3004f73effeHpBQBC4hnQ6uA7', 'size': {'cols': 100, 'rows': 30}, 'foregroundProcess': None}
+controller HTTP/1.1 101 Switching Protocols
+ first frames [b'{"type":"attached","attachmentID":"one","inputProtocol":0,"info":{"id":"pty_persistent_2749864602899874","title":"probe"', b'{"type":"replay_complete","endOffset":18}', b'{"type":"controller_changed","attachmentID":"one","generation":1}']
+controller input works True
+observer input blocked False observer closed None
+second controller without takeover types: False closed (4404, 'terminal unavailable') []
+takeover types True | old controller closed None [b'{"type":"controller_changed","attachmentID":"four","generation":3}']
+old controller input after takeover accepted True
+resize by one 200 {'cols': 90, 'rows': 25}
+resize by four 503 {"_tag":"ServiceUnavailableError","message":"attachment four is not the terminal controller","service":"opencode-pty"}
+read by session 200 {"data": {"ptyID": "pty_persistent_2749864602899874", "title": "probe", "cwd": "/work/ws", "foregroundProcess": "bash", "screen": {"text": "\n\n\n\n\n\n\n", "cols": 90, "rows": 25, "cursor": {"x": 10, "y": 8}}}}
+snapshot 200 {'text': 166, 'checkpoint': 368, 'cursor': {'x': 10, 'y': 8}}
+SID ses_d3004f73effeHpBQBC4hnQ6uA7 PTY pty_2cffb08cc001Kf4fIyPQ9oelWo

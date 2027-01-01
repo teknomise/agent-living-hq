@@ -1,0 +1,32 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.47s
+     Running tests/auth_session.rs (/target/debug/build/agent-hq-backend/14fdad78c82da260/out/auth_session-14fdad78c82da260)
+
+running 3 tests
+test a_revoked_reader_is_cut_off_and_the_owner_is_not ... ok
+test a_logout_ends_the_login_and_both_streams ... FAILED
+test the_work_goes_on_after_a_logout ... FAILED
+
+failures:
+
+---- a_logout_ends_the_login_and_both_streams stdout ----
+
+thread 'a_logout_ends_the_login_and_both_streams' (272) panicked at tests/auth_session.rs:48:23:
+the stream is still open after 3s: 6 frames
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- the_work_goes_on_after_a_logout stdout ----
+
+thread 'the_work_goes_on_after_a_logout' (274) panicked at tests/support/session_harness.rs:603:13:
+timeout waiting for status completed; last={"acceptance":{"note":"Eksekusi selesai bukan berarti pekerjaan diterima; menunggu penilaian manusia.","status":"NOT_ASSESSED"},"activity":null,"attempts":[{"attempt_id":"ses-e17428c0ec06e15d64a4-a1","attempt_no":1,"blocks_new_execution":true,"command_id":"hq-ses-e17428c0ec06e15d64a4-a1","ended_ms":null,"evidence":null,"executor_epoch":null,"executor_instance_id":null,"executor_session_id":null,"exit":null,"last_seq":0,"native_session_id":null,"note":"Menunggu giliran; belum ada proses yang dijalankan.","output":null,"output_truncated":false,"phase":"QUEUED","prompt":"Create ONE.txt containing exactly ONE_OK.","report":null,"spawn_count":0,"started_ms":1798805795804,"stop_verified":null,"terminal":false}],"attention":[],"command":{"attempt_id":"ses-e17428c0ec06e15d64a4-a1","command_id":"hq-ses-e17428c0ec06e15d64a4-a1","reason":"","state":"ACCEPTED","target":"","type":"session.create"},"connection_state":"none","created_ms":1798805795804,"event_cursor":0,"execution_state":"queued","freshness":"final","id":"ses-e17428c0ec06e15d64a4","identity":{"active_attempt_id":"ses-e17428c0ec06e15d64a4-a1","agent_profile":{"principal":"owner","revision":1},"executor":{"epoch":null,"instance_id":null,"session_id":null},"hq_session_id":"ses-e17428c0ec06e15d64a4","native_session_id":null,"new_execution_blocked":true,"unresolved_attempt_ids":["ses-e17428c0ec06e15d64a4-a1"],"workspace_id":"37fe9d5b6784bc2a"},"last_activity_ms":1798805795804,"last_observed_ms":null,"lifecycle":{"actions":{"answer_permission":{"available":false,"reason":"NOTHING_ASKED"},"cancel_queue":{"available":true,"reason":null},"send_message":{"available":false,"reason":"NOT_ENDED"},"stop":{"available":false,"reason":"NOT_STARTED"}},"containment":{"cgroup_delegated":false,"cgroup_v2":true,"level":"DEGRADED","missing":["CGROUP_NOT_DELEGATED","NO_CGROUP_BOUNDARY"],"tracking":"child_subreaper"},"executor":{"failures":0,"instance_id":"exi-ab10f85aae5455052ba7d8363ae61bd5","last_heartbeat_ms":1798805839745,"previous_instance_id":null,"reason":null,"replaced_ms":null,"replaced_since_start":false,"since_ms":1798805795534,"state":"responsive"},"failure":null,"freshness":"final","runtime_liveness":"not_started","runtime_state":"queued","survivors":null,"termination":{"ended_by":null,"forced":null,"state":"not_requested"}},"model":null,"native_session_id":null,"ordinal":2,"pending_permissions":[],"profile":{"principal":"owner","revision":1},"queue":{"attempt_id":"ses-e17428c0ec06e15d64a4-a1","checked_ms":1798805795897,"command_id":"hq-ses-e17428c0ec06e15d64a4-a1","decided_ms":null,"enqueued_ms":1798805795804,"entry_id":"q-ses-e17428c0ec06e15d64a4-a1","need":{"cpu_milli":1500,"memory_bytes":2415919104,"pids":384},"position":1,"priority":0,"reason":"WORKSPACE_BUSY","reasons":[{"code":"WORKSPACE_BUSY","needed":null,"resource":"workspace"},{"code":"EXECUTION_SLOT_EXHAUSTED","needed":1,"resource":"slot"}],"state":"WAITING"},"registry_rev":1,"resources":{"freshness":"unknown","reservation":{"amounts":null,"executor_instance_id":null,"policy_revision":null,"state":"none"},"usage":null},"runtime":"opencode","status":"queued","title":"Create ONE.txt containing exactly ONE_OK.","work_context":{"acceptance":null,"agent_profile":{"principal":"owner","revision":1},"created_ms":1798805795803,"objective":"Create ONE.txt containing exactly ONE_OK.","owner":"owner","scope":null,"task_revision":1,"workspace":{"id":"37fe9d5b6784bc2a","name":"e03-ws"}},"workspace_id":"37fe9d5b6784bc2a","workspace_name":"e03-ws","workspace_reservation":null}
+
+
+failures:
+    a_logout_ends_the_login_and_both_streams
+    the_work_goes_on_after_a_logout
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 7 filtered out; finished in 48.19s
+
+error: test failed, to rerun pass `--test auth_session`
+error: 1 target failed:
+    `--test auth_session`

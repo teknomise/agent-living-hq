@@ -1,0 +1,26 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.55s
+     Running tests/auth_session.rs (/target/debug/build/agent-hq-backend/14fdad78c82da260/out/auth_session-14fdad78c82da260)
+
+running 18 tests
+test a_login_ended_meanwhile_is_no_longer_an_unconfirmed_logout ... ok
+test a_logout_needs_the_csrf_header_and_our_origin ... ok
+test a_logout_nothing_can_store_says_how_little_it_holds ... ok
+test a_logout_ends_the_login_and_both_streams ... ok
+test a_confirmed_logout_stays_after_a_restart ... ok
+test a_login_ended_in_the_database_closes_the_session_stream ... ok
+test a_logout_cut_off_by_a_crash_still_holds ... ok
+test a_logout_that_ends_nothing_leaves_the_cookie_alone ... ok
+test a_page_of_another_account_cannot_act ... ok
+test a_logout_that_cannot_be_stored_says_so_and_can_be_repeated ... ok
+test a_logout_the_database_did_not_take_survives_a_restart ... ok
+test a_revoked_reader_is_cut_off_and_the_owner_is_not ... ok
+test a_new_login_ends_the_one_it_replaces ... ok
+test an_expired_login_closes_both_streams ... ok
+test a_workspace_taken_away_closes_it_and_nothing_else ... ok
+test logins_from_before_an_overflow_are_refused ... ok
+test the_work_goes_on_after_a_logout ... ok
+test a_logout_without_a_database_is_not_a_logout ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.94s
+

@@ -1,0 +1,22 @@
+PASS  step 3: three sessions from the form, each with its own instruction
+PASS  step 4-5: the three stand in the grid - ["ses-68811dc0b2ddd1a2608a","ses-38234568fb60f53b391d","ses-b31f1269e47d28aa07bd",null]
+PASS  step 6: one needs you, two wait in the queue, one process - ["Menunggu izin","Mengantre","Mengantre",1]
+PASS  step 7: Needs you lists the request and offers no approval there
+PASS  step 7: it leads to the panel that asks
+PASS  step 8: allowed in its panel, the tool wrote its own file
+PASS  step 9: focus keeps the three
+PASS  step 10: two panels changed places, no session lost - [["ses-68811dc0b2ddd1a2608a","ses-38234568fb60f53b391d","ses-b31f1269e47d28aa07bd",null],["ses-38234568fb60f53b391d","ses-68811dc0b2ddd1a2608a","ses-b31f1269e47d28aa07bd",null]]
+PASS  step 11: Comms shows that session
+PASS  step 12: the follow-up is taken for that session and waits its turn
+PASS  step 13: back in Multi as it was left
+PASS  step 14: the running one is stopped, on the attempt that ran - cancelled
+PASS  step 16: after a reload the arrangement and the identities are the same - {"mode":"focus","slots":["ses-38234568fb60f53b391d","ses-68811dc0b2ddd1a2608a","ses-b31f1269e47d28aa07bd",null],"active":0,"ratio":0.5}
+PASS  step 18: the server ends with completed, cancelled, completed - ["completed","cancelled","completed"]
+PASS  step 18: the Office says the same of each - ["OpenCode 01 Selesai Pekerjaan ASK Create one.txt containing exactly ONE. Aktivitas Selesai Terakhir pukul 17.38.29 Works","OpenCode 02 Dibatalkan Pekerjaan HOLD payload-DUA Aktivitas Dibatalkan Terakhir pukul 17.38.28 Workspace e07-ws Runtime ","OpenCode 03 Selesai Pekerjaan answer payload-TIGA Aktivitas Selesai Terakhir pukul 17.38.29 Workspace e07-ws Runtime ope"]
+PASS  ledger: one stop, on the second session and its attempt - [0,1,0]
+PASS  attempts: four, each of its own session - [2,1,1]
+PASS  spawns: one process for each attempt - 4
+ANSWERS {"more":"done ","three":"done ","two":"-"}
+PASS  each instruction is in its own session
+PASS  no page errors
+20 of 20 checks passed (fixture runtime)

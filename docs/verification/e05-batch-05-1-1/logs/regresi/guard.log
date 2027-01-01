@@ -1,0 +1,30 @@
+--- G1 stop on old data
+PASS  G1 the server cannot be asked: nothing is sent, and it is said - []
+PASS  G1 and the agent still runs
+PASS  G1 the server answers again while the stream is still down: one stop - ["/sessions/ses-d1f92283241e482a8b65/cancel"]
+--- G2 refuse on old data
+PASS  G2 old data: allowing is not offered or is disabled
+PASS  G2 old data: the queue cannot be left
+PASS  G2 old data: no instruction can be written
+PASS  G2 old data: checking again and reading stay
+PASS  G2 the server cannot be asked: nothing is sent - []
+PASS  G2 asked first, then one refusal to that request - ["/sessions/ses-7419aa261194e2bb2c17/permissions/per_e1e7eede87a2/reply"]
+--- G3 refuse from Needs you on old data
+PASS  G3 the list sends nothing either - []
+--- G4 a double click on the first of two cards
+PASS  G4 one decision only, for the card that was clicked - ["/sessions/ses-c7a893182294984a328c/permissions/per_2a486316c0a0/reply"]
+PASS  G4 the other request still asks, its card did not take the place
+PASS  G4 the second is answered by its own card
+--- G5 stop after a swap
+PASS  G5 the stop follows the session, not the place - ["/sessions/ses-a782074f9e404619f962/cancel"]
+--- G6 another account on the same browser
+PASS  G6 nothing of the account stays on the screen or is sent after logout - [{"ahq.logout-pending.v1":"{\"principal\":\"owner\"}","ahq.multi.v1.owner":"{\"mode\":\"split\",\"slots\":[\"ses-1d104bd073852f8bc484\",null,null,null],\"active\":0,\"ratio\":0.5}"},{"ahq.drafts.v1":"
+--- G7 the second click of a double click, whatever lies under it
+PASS  G7 a second click decides nothing - []
+PASS  G7 a single click does
+--- G8 the server is gone: asking does not pile up
+PASS  G8 at most about one read in three seconds during the outage - 15 in 45 s
+--- G9 a late refusal does not release the form that came after
+PASS  G9 the second session is made once and its form is closed - 1 made, form 0
+PASS  no page errors
+TOTAL 20 checks, 0 not ok

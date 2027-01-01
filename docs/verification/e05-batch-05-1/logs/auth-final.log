@@ -1,0 +1,123 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+warning: variable does not need to be mutable
+   --> tests/streaming.rs:427:5
+    |
+427 |     mut pred: F,
+    |     ----^^^^
+    |     |
+    |     help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `dropped` is never read
+    --> tests/streaming.rs:1127:23
+     |
+1127 |       let mut dropped = 0u64;
+     |                         ^^^^ this value is reassigned later and never used
+...
+1131 | /         dropped = health
+1132 | |             .get("dropped_queue_items_total")
+1133 | |             .and_then(|v| v.as_u64())
+1134 | |             .unwrap_or(0);
+     | |_________________________- `dropped` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `agent-hq-backend` (test "streaming") generated 2 warnings (run `cargo fix --test "streaming" -p agent-hq-backend` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.17s
+     Running tests/auth_session.rs (/target/debug/build/agent-hq-backend/14fdad78c82da260/out/auth_session-14fdad78c82da260)
+
+running 12 tests
+test a_logout_that_ends_nothing_leaves_the_cookie_alone ... ok
+test a_logout_needs_the_csrf_header_and_our_origin ... ok
+test a_login_ended_meanwhile_is_no_longer_an_unconfirmed_logout ... ok
+test a_logout_ends_the_login_and_both_streams ... ok
+test a_login_ended_in_the_database_closes_the_session_stream ... ok
+test a_page_of_another_account_cannot_act ... ok
+test a_revoked_reader_is_cut_off_and_the_owner_is_not ... FAILED
+test a_new_login_ends_the_one_it_replaces ... ok
+test a_logout_that_cannot_be_stored_says_so_and_can_be_repeated ... ok
+test an_expired_login_closes_both_streams ... ok
+test a_logout_without_a_database_is_not_a_logout ... ok
+test the_work_goes_on_after_a_logout ... ok
+
+failures:
+
+---- a_revoked_reader_is_cut_off_and_the_owner_is_not stdout ----
+
+thread 'a_revoked_reader_is_cut_off_and_the_owner_is_not' (2566) panicked at tests/auth_session.rs:277:5:
+[Object {"event": Object {"durability": String("durable"), "event_id": String("exec-09a5f532d85c20f7c9c826d4:g1:2"), "event_type": String("opencode.session"), "generation": Number(1), "payload": Object {"native_session_id": String("ses_fakecf1d3a5121"), "resumed": Bool(false)}, "received_at_ms": Number(1798808571213), "resource_revision": Number(1), "source_seq": Null, "source_time_ms": Number(1798808571213), "stream_id": String("exec-09a5f532d85c20f7c9c826d4"), "stream_seq": Number(2)}, "kind": String("event")}, Object {"kind": String("revoked")}]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_revoked_reader_is_cut_off_and_the_owner_is_not
+
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.02s
+
+error: test failed, to rerun pass `--test auth_session`
+     Running tests/foundation.rs (/target/debug/build/agent-hq-backend/efa419bebc50d887/out/foundation-efa419bebc50d887)
+
+running 5 tests
+test f02_workspace_registry_security ... ok
+test f05_csrf_origin_host_contract ... ok
+test f03_profile_and_restart_persistence ... ok
+test f04_password_storage_and_anon_denial ... ok
+test f01_authentication_lifecycle ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.27s
+
+     Running tests/revocation.rs (/target/debug/build/agent-hq-backend/0bfbd56d99e68bf0/out/revocation-0bfbd56d99e68bf0)
+
+running 7 tests
+test a_revocation_that_cannot_be_stored_says_so ... ok
+test an_expired_token_is_no_way_to_log_in ... ok
+test a_stored_revocation_is_enforced_without_being_told ... ok
+test a_revoked_account_stays_revoked_after_a_restart ... ok
+test the_last_owner_cannot_be_revoked ... ok
+test a_new_login_and_queued_work_do_not_bring_the_right_back ... ok
+test two_owners_cannot_leave_nobody ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.79s
+
+     Running tests/streaming.rs (/target/debug/build/agent-hq-backend/9bb216d45f51195b/out/streaming-9bb216d45f51195b)
+
+running 16 tests
+test t01_live_event_delivery ... ok
+test t02_multiple_subscribers ... ok
+test t03_duplicate_and_reconnect_dedupe ... ok
+test t04_reconnect_from_cursor ... ok
+test t10_idempotency_and_conflict ... ok
+test t09_lost_command_ack_reconcile ... ok
+test t06_control_plane_restart ... ok
+test t12_stale_permission_and_expiry ... ok
+test t05_snapshot_boundary_no_gap ... ok
+test t11_executor_restart_uncertain ... ok
+test t13_revocation_stops_delivery ... ok
+test t15_session_privacy_isolation ... ok
+test t07_slow_client_isolation ... ok
+test t14_retention_expired_resync ... ok
+test t16_snapshot_boundary_consistency ... ok
+test t08_burst_overflow_gap ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.69s
+
+     Running tests/workspace_stream.rs (/target/debug/build/agent-hq-backend/ebb311a7c799478a/out/workspace_stream-ebb311a7c799478a)
+
+running 11 tests
+test a_summary_carries_the_beginning_of_the_latest_instruction ... ok
+test the_events_count_the_callers_own_line ... ok
+test nothing_is_sent_after_a_logout ... ok
+test pages_do_not_change_what_is_counted ... ok
+test a_list_of_250_sessions_does_not_cost_250_queries ... ok
+test an_instruction_from_a_screen_that_missed_one_is_not_run ... ok
+test a_change_and_a_request_are_pushed ... ok
+test a_new_connection_starts_from_the_whole_state ... ok
+test the_stream_is_the_callers_only ... ok
+test what_the_provider_told_one_account_is_in_no_event_of_another ... ok
+test what_does_not_change_is_not_sent_again ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.81s
+
+error: 1 target failed:
+    `--test auth_session`

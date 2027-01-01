@@ -1,0 +1,52 @@
+PASS  setup: two accounts, each with a session of its own - ses-0cb919dcb4fadeeeaa01 ses-02f5141115cb5399b95e
+--- T02 logout without a valid CSRF
+PASS  T02 a logout without the CSRF header is refused - HTTP 403
+PASS  T02 and the login stays
+--- T01 T05 T08 T09 T13 logout with two tabs
+PASS  before: both tabs show the account and hold streams - sockets 1/2
+PASS  T01 the tab that signs out shows the login
+PASS  T05 the other tab leaves the account too
+PASS  T01 the server ended the login
+PASS  T01 T05 nothing of the account stays on either screen
+PASS  T08 T09 every socket of both tabs is closed - open 0/0
+PASS  T01 T13 no draft, no pending mark, nothing of the session in storage - [{"ahq.multi.v1.owner":"{\"mode\":\"split\",\"slots\":[\"ses-0cb919dcb4fadeeeaa01\",null,null,null],\"active\":0,\"ratio\":0.5}"},{"ahq.drafts.v1":"{}","ahq.tab-account.v1":"owner","ahq.ui.v1":"{\"tab
+--- T15 T16 the work goes on and comes back
+PASS  T15 the session still runs after the logout - running, attempts 1
+PASS  T15 it still holds its workspace
+PASS  T16 after signing in again it is shown
+--- T03 the database cannot store the logout
+PASS  T03 the page says the logout is not confirmed, and offers to repeat it - Keluar belum terkonfirmasi server. Data sudah dihapus dari layar ini, tetapi login di serv
+PASS  T03 nothing of the account is on the screen - open 0
+PASS  T03 the browser stores no token
+PASS  T03 a reload does not sign in again
+PASS  T03 the server refuses the login meanwhile - 401 LOGOUT_UNCONFIRMED
+PASS  T03 the repeat finishes it
+--- T04 the connection is lost
+PASS  T04 without a connection the page says it is not confirmed
+PASS  T04 and shows nothing of the account
+PASS  T04 back online, the next load finishes the logout by itself
+--- T06 T07 T17 another account, Multi-Agent open, a late answer
+PASS  T06 T17 the old tab shows the new account
+PASS  T07 an answer of the earlier account that arrives late is not shown - held true
+PASS  T17 nothing of the earlier account in Multi
+PASS  T13 each account keeps its own layout - ["{\"mode\":\"split\",\"slots\":[\"ses-0cb919dcb4fadeeeaa01\",null,null,null],\"active\":0,\"ratio\":0.5}","{\"mode\":\"split\",\"slots\":[null,null,null,null],
+--- T14 another login that no tab was told about
+PASS  the cookie is eve's now - HTTP 200
+PASS  T14 a command of the old page is refused - 409 IDENTITY_CHANGED
+PASS  T14 the old tab notices by the server and drops the account - 485 ms
+PASS  T14 and never mixes the two
+--- T10 the login runs out
+PASS  T10 an expired login ends the view and its streams - 2250 ms, open 0
+PASS  T10 nothing of it stays
+--- R-F1 the answer of a logout arrives after the next login
+PASS  R-F1 the new login survives the late answer - HTTP 200
+--- R-F3 a login ran out, another account signs in on the same tab
+PASS  R-F3 no draft of the earlier account in the tab
+--- T11 T18 the account is revoked while open
+PASS  before: eve sees her own session
+PASS  the owner revoked eve - HTTP 200
+PASS  T11 the open application leaves the account - 3 ms
+PASS  T18 no private frame arrives after the revocation took effect - 0: 
+PASS  T11 nothing of eve stays and her sockets are closed - open 0
+PASS  no uncaught error in any page
+40/40 passed

@@ -1,0 +1,6 @@
+roles told: controller observer
+controller types (True, [])
+OBSERVER types (other size 60x20) (True, ['{"type":"controller_changed","attachmentID":"two","generation":2}', '{"type":"resized","cols":60,"rows":20,"generation":2,"checkpoint":"G1s/MjAwNGhiY']) size now {'cols': 60, 'rows': 20}
+after takeover, new types (True, ['{"type":"resized","cols":80,"rows":24,"generation":3,"checkpoint":"G1s/MjAwNGhiY'])
+OLD controller types (True, ['{"type":"controller_changed","attachmentID":"two","generation":2}', '{"type":"resized","cols":60,"rows":20,"generation":2,"checkpoint":"G1s/MjAwNGhiY']) size now {'cols': 70, 'rows': 22}
+new controller types again (True, ['{"type":"controller_changed","attachmentID":"one","generation":4}', '{"type":"resized","cols":70,"rows":22,"generation":4,"checkpoint":"G1s/MjAwNGhiY'])

@@ -1,0 +1,8 @@
+processes before ["opencode serve"] sessions 11
+PASS  the existing session is shown, from the runtime
+PASS  unicode is drawn
+processes with the terminal ["opencode serve","opencode mini"]
+PASS  keys from the browser reach that session, no new session - {"sessions":11,"typed":4,"permissions":0}
+PASS  resize reaches the runtime, which redraws - 128,42 -> 81,31, 6525 bytes
+PASS  after a reconnect the history is back
+PASS  the synthetic server password is in none of the bytes sent to the browser - 39436 bytes

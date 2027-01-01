@@ -1,0 +1,6 @@
+pipe, no password given | lines "server password": 1 | lines with the supplied synthetic value: 0 | bytes: 102
+pipe, password given by env | lines "server password": 0 | lines with the supplied synthetic value: 0 | bytes: 42
+pipe, password by OPENCODE_SERVER_PASSWORD | lines "server password": 0 | lines with the supplied synthetic value: 0 | bytes: 42
+tty, no password given | lines "server password": 1 | lines with the supplied synthetic value: 0 | bytes: 153
+tty, password given by env | lines "server password": 0 | lines with the supplied synthetic value: 0 | bytes: 92
+log of the probe server (started with OPENCODE_SERVER_PASSWORD) | lines "server password": 0

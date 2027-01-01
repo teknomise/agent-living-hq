@@ -1,0 +1,14 @@
+=== input protocol: raw
+ controller attached, says {"type":"attached","attachmentID":"one","inputProtocol":0,"info":{"id":"pty_persistent_662
+ controller types: True
+ OBSERVER types: True
+ after takeover by four: ['{"type":"attached","attachmentID":"four","inputProtocol":0,"info":{"id":"pty_persistent_66']
+ new controller types: True
+ OLD controller still types: True | its socket closed: None
+ no role given, no takeover -> closed: (4404, 'terminal unavailable')
+=== input protocol: framed
+ controller attached, says {"type":"attached","attachmentID":"one","inputProtocol":1,"info":{"id":"pty_persistent_319
+ frame input: controller types: False closed None
+ frame input+gen: controller types: False closed None
+ plain text on framed observer: False closed None
+ observer heard ['{"type":"controller_changed","attachmentID":"p-input","generation":2}', '{"type":"controller_changed","attachmentID":"p-input gen","generation":3}']

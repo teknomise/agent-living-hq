@@ -1,0 +1,8 @@
+no credential: 401 | wrong: 401 | supplied by env: 200 | banner lines: 0
+made pty_persistent_134233838685165 pty_2cffe80a7001bFS7UFW317MF2m
+terminal and daemon processes before kill: 1
+terminal and daemon processes after kill -9 of the server: 0
+session terminals after restart 200 []
+snapshot 404 history kept False
+general pty after restart 200 0
+session itself 200

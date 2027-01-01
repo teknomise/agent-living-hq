@@ -1,0 +1,12 @@
+prompt 200
+model answered True | limit seen False
+sessions before attach 16 | processes ['3044 bash -c cd /work/ws; OPENCODE_SERVER_PASSWORD=SYNTH-PTY-PROBE-7f3a /bin2/opencode ser', '270148 /bin2/opencode serve --hostname 127.0.0.1 --port 4096']
+attached: history shown True | bytes 8298 | screen tail '                                                                                                                                                                     Build · Default model · ctrl+p menu                                                                 Big Pickle · OpenCode · ctrl+p menu'
+processes with one TUI ['3044 bash -c cd /work/ws; OPENCODE_SERVER_PASSWORD=SYNTH-PTY-PROBE-7f3a /bin2/opencode ser', '267548 /bin2/opencode serve --hostname 127.0.0.1 --port 4096'] | sessions 16
+input reaches the same session True | new sessions 0
+resize redraws True 1868
+reconnect (new client) shows history True True
+"!" shell from the TUI ran True | permission asked 0 | recorded in the session True
+slash menu offers []
+synthetic password in all terminal bytes: False
+SID ses_d3003b1a9ffe2Xbv7KW9SPzTqw
