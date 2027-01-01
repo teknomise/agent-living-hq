@@ -140,7 +140,7 @@ async function comms(browser, { viewport = { width: 1440, height: 900 }, scale =
   const answers = [];
   const summaries = () => list().map((s, k) => ({ ordinal: k + 1, ...s.summary }));
   const snapshot = () => JSON.stringify({
-    kind: 'snapshot', seq: ++seq, principal: 'owner', sessions: summaries(), next: null,
+    kind: 'snapshot', seq: ++seq, principal: state.principal ?? 'owner', sessions: summaries(), next: null,
     counts: countsOf(summaries(), state.items), attention: { items: state.items }, executor: 'responsive',
   });
   await page.route('**/api/**', async (route) => {
@@ -158,14 +158,16 @@ async function comms(browser, { viewport = { width: 1440, height: 900 }, scale =
     }
     const one = p.startsWith('/sessions/') && list().find((s) => p === `/sessions/${s.summary.id}` || p.startsWith(`/sessions/${s.summary.id}/`));
     if (one && p.endsWith('/continuity')) return route.fulfill({ json: { attempt_id: null, phase: null, checkpoint: null, workspace: null, runtime: null, provider: [], conditions: [], actions: [], continuity: { level: 'none', note: 'Data tiruan: belum ada checkpoint.' } } });
+    if (p === '/me' && state.loggedOut) return route.fulfill({ status: 401, json: { error: 'unauthorized', code: 'UNAUTHENTICATED' } });
     // What the server knows of an earlier request: nothing, unless the test says it arrived.
     if (p.startsWith('/requests/')) return route.fulfill({ json: { found: Boolean(state.arrived) } });
     const body = one ? { ordinal: list().indexOf(one) + 1, ...one.detail } : {
-      '/me': { principal: 'owner', workspace_id: 'w1' },
+      '/me': { principal: state.principal ?? 'owner', workspace_id: 'w1' },
       '/workspaces': { workspaces: [{ id: 'w1', name: 'e07-ws', canonical_path: '/w' }] },
       '/healthz': { status: 'ok', journal: true },
       '/sessions': { sessions: summaries(), next: null, counts: countsOf(summaries(), state.items) },
       '/attention': { items: state.items },
+      '/agent-profile': state.profile,
     }[p];
     if (!body) return route.fulfill({ status: 404, json: { error: 'not in this fixture' } });
     return route.fulfill({ json: body });
