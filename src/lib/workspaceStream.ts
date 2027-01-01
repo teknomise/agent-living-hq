@@ -144,17 +144,58 @@ export function mergeSession(summary: ServerSession, detail?: ServerSession): Se
   };
 }
 
-/** Changes exactly when the detail of a session would show something else. */
+/**
+ * Changes exactly when the detail of a session would show something else.
+ * While an attempt has not ended, `registry_rev` is left out: the server raises it on every read,
+ * so fetching on it would fetch without end. New output moves `event_cursor` instead.
+ */
 export function detailSignature(s: ServerSession): string {
+  const ended = !s.attempt || s.attempt.terminal;
+  const life = s.lifecycle;
   return JSON.stringify([
-    s.registry_rev,
+    ended ? s.registry_rev : null,
+    s.event_cursor,
     s.status,
     s.attempt?.attempt_id,
     s.attempt?.phase,
     s.queue?.position,
     s.queue?.reason,
-    s.lifecycle?.runtime_state,
-    s.lifecycle?.failure?.code,
+    // The stream does not carry the command ledger: see `commandUnderWay` for that.
+    s.workspace_reservation?.state,
+    s.reservation,
+    s.activity?.kind,
+    s.recovery,
+    s.provider?.status,
+    s.connection_state,
+    life?.runtime_state,
+    life?.failure?.code,
+    life?.freshness,
+    life?.termination?.state,
+    life?.executor?.state,
+    life?.actions?.stop?.available,
+    life?.actions?.answer_permission?.available,
     s.attention?.map((i) => `${i.id}:${i.state}`),
   ]);
+}
+
+/**
+ * Keeps answers of one session in the order they were asked. An answer older than the newest one
+ * already shown is dropped; a newer question never discards the answers before it, so a session
+ * that keeps changing still gets shown.
+ */
+export function answerOrder() {
+  const asked = new Map<string, number>();
+  const shown = new Map<string, number>();
+  return {
+    ask(id: string): number {
+      const turn = (asked.get(id) ?? 0) + 1;
+      asked.set(id, turn);
+      return turn;
+    },
+    take(id: string, turn: number): boolean {
+      if (turn < (shown.get(id) ?? 0)) return false;
+      shown.set(id, turn);
+      return true;
+    },
+  };
 }

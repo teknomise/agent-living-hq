@@ -7,13 +7,15 @@ interface Props {
   onClose: () => void;
   /** Said after the answer, whatever it was: what is shown may be old now. */
   onDone: () => void;
+  /** Releasing sends the instruction again: not on old data. */
+  old?: boolean;
 }
 
 /**
  * Asked before an instruction is sent to a provider that refused. Nothing is lifted by hand: the
  * provider's answer to that one instruction decides.
  */
-export function QuotaReleaseDialog({ requestId, onClose, onDone }: Props) {
+export function QuotaReleaseDialog({ requestId, onClose, onDone, old = false }: Props) {
   const box = useRef<HTMLDialogElement>(null);
   const [impact, setImpact] = useState<QuotaImpact | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +45,7 @@ export function QuotaReleaseDialog({ requestId, onClose, onDone }: Props) {
   }, [requestId, round]);
 
   const release = async () => {
-    if (!impact) return;
+    if (!impact || old) return;
     setBusy(true);
     setError(null);
     try {
@@ -104,7 +106,7 @@ export function QuotaReleaseDialog({ requestId, onClose, onDone }: Props) {
         </button>
         <button
           type="button"
-          disabled={!impact || impact.sessions === 0 || busy}
+          disabled={!impact || impact.sessions === 0 || busy || old}
           onClick={() => void release()}
           className="rounded border border-[var(--hq-gold-primary)] bg-[var(--hq-gold-primary)] px-3 py-1.5 text-xs font-bold text-black disabled:opacity-40"
         >

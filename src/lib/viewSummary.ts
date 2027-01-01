@@ -1,4 +1,5 @@
-import type { MultiAgentLayout, TopSection, WorkspaceTab } from '../types/agentHq';
+import type { TopSection, WorkspaceTab } from '../types/agentHq';
+import type { Mode } from './multiLayout';
 
 export type OrgSubTab = 'overview' | 'people' | 'agents';
 
@@ -9,7 +10,7 @@ export interface ViewSummaryContext {
   splitView: boolean;
   inspectorOpen: boolean;
   commNavigatorOpen: boolean;
-  multiAgentLayout: MultiAgentLayout;
+  multiAgentMode: Mode;
 }
 
 export function getCurrentViewSummary(ctx: ViewSummaryContext): string {
@@ -23,11 +24,5 @@ export function getCurrentViewSummary(ctx: ViewSummaryContext): string {
     if (!ctx.commNavigatorOpen && !ctx.inspectorOpen) return 'Focus';
     return ctx.inspectorOpen && ctx.commNavigatorOpen ? '3-Col' : 'Split';
   }
-  return ctx.multiAgentLayout === 'dual'
-    ? 'Dual'
-    : ctx.multiAgentLayout === 'quad'
-    ? 'Quad'
-    : ctx.multiAgentLayout === 'six'
-    ? 'Six'
-    : 'Focus';
+  return ctx.multiAgentMode === 'grid' ? 'Grid' : ctx.multiAgentMode === 'focus' ? 'Focus' : 'Split';
 }

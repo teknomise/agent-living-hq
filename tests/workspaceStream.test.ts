@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   applyFrame,
   applyPage,
+  answerOrder,
   detailSignature,
   emptyWorkspace,
   keepNewer,
@@ -136,6 +137,42 @@ test('a detail is fetched again only when something it shows has changed', () =>
     detailSignature(s),
     detailSignature({ ...s, attention: [{ id: 'x', kind: 'permission', state: 'OPEN' }] }),
   );
+});
+
+const running = { attempt_id: 'a-1', attempt_no: 1, phase: 'RUNNING', terminal: false, executor_session_id: 'e1' };
+
+test('reading a running session does not by itself ask for it again', () => {
+  // Every read of a running attempt raises registry_rev on the server, so following it never ends.
+  const s = summary('a', { status: 'running', attempt: running, registry_rev: 4, event_cursor: 7 });
+  assert.equal(detailSignature(s), detailSignature({ ...s, registry_rev: 5 }));
+  assert.notEqual(detailSignature(s), detailSignature({ ...s, event_cursor: 8 }));
+  assert.notEqual(detailSignature(s), detailSignature({ ...s, status: 'completed' }));
+  // Everything the stream says about a running session that its detail also shows.
+  for (const changed of [
+    { queue: { position: 2, reason: 'x' } as unknown as ServerSession['queue'] },
+    { attempt: { ...running, phase: 'CANCELLING' } },
+    { workspace_reservation: { state: 'released' } as unknown as ServerSession['workspace_reservation'] },
+    { reservation: 'released' },
+    { recovery: 'needs_check' as const },
+    { provider: { status: 'exhausted', holds: true } },
+    { attention: [{ id: 'att-2', kind: 'permission' as const, state: 'ACKNOWLEDGED' as const }] },
+  ]) assert.notEqual(detailSignature(s), detailSignature({ ...s, ...changed }), Object.keys(changed)[0]);
+});
+
+test('a session that has ended is read again when its record changes', () => {
+  const s = summary('a', { status: 'completed', attempt: { ...running, phase: 'COMPLETED', terminal: true }, registry_rev: 4 });
+  assert.notEqual(detailSignature(s), detailSignature({ ...s, registry_rev: 5 }));
+});
+
+test('a late answer is dropped, and newer requests do not starve the ones before them', () => {
+  const order = answerOrder();
+  const first = order.ask('a');
+  const second = order.ask('a');
+  const third = order.ask('a');
+  assert.equal(order.take('a', first), true);
+  assert.equal(order.take('a', third), true);
+  assert.equal(order.take('a', second), false);
+  assert.equal(order.take('b', order.ask('b')), true);
 });
 
 test('T02 a session nobody opened shows that it asks, from the summary alone', () => {

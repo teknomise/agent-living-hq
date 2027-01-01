@@ -2,12 +2,10 @@ import type {
   AccountIdentity,
   AgentSession,
   BlockedResolutionAction,
-  MultiAgentLayout,
   PermissionDecisionKind,
   WorkItem,
   WorkItemReviewDecision,
   WorkspaceDataset,
-  WorkspacePanelSlot,
 } from '../types/agentHq';
 import { hasUnresolvedRequestForSession, isUnresolvedRequest } from './attention';
 
@@ -77,21 +75,6 @@ export function createEmptyDataset(account: AccountIdentity): WorkspaceDataset {
 /** Sessions that are actually connected to a runtime (not historical/disconnected). */
 export function countConnectedSessions(sessions: readonly AgentSession[]): number {
   return sessions.filter((s) => s.status !== 'historical' && s.status !== 'disconnected').length;
-}
-
-export function buildInitialPanels(seed: WorkspaceDataset, maxCount: number): WorkspacePanelSlot[] {
-  const active = seed.sessions.filter(
-    (s) => s.status !== 'historical' && s.status !== 'disconnected'
-  );
-  const initialList = active.length > 0 ? active.slice(0, maxCount) : seed.sessions.slice(0, maxCount);
-  return initialList.map((s, index) => ({
-    panelId: `panel-${index + 1}-${s.id.slice(0, 8)}`,
-    sessionId: s.id,
-  }));
-}
-
-export function getVisiblePanelLimit(layout: MultiAgentLayout): number {
-  return layout === 'focus' ? 1 : layout === 'dual' ? 2 : layout === 'quad' ? 4 : 6;
 }
 
 /* ---------- Request / review transformations ---------- */

@@ -90,7 +90,7 @@ export function CommsDetailPanel({ session, onClose }: { session: AgentSession; 
           </section>
         )}
 
-        <ContinuityPanel sessionId={session.id} />
+        <ContinuityPanel sessionId={session.id} old={session.runtime?.control.data === 'Lama'} />
 
         <details className="group">
           <summary className={`${heading} flex items-center gap-1 cursor-pointer select-none`}>

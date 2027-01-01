@@ -14,7 +14,6 @@ import {
   PanelRight,
   Maximize2,
   Minimize2,
-  Grid3X3,
   Check,
   Plus,
   MoreHorizontal,
@@ -27,7 +26,6 @@ import {
   AccountIdentity,
   AgentSession,
   AttentionRequest,
-  MultiAgentLayout,
   RoomId,
   TaskItem,
   TopSection,
@@ -48,6 +46,7 @@ import type { BackendStatus } from '../lib/api';
 import { downloadSessionTranscript } from '../lib/transcript';
 import { findRoomForTask } from '../lib/rooms';
 import { getCurrentViewSummary } from '../lib/viewSummary';
+import type { Mode } from '../lib/multiLayout';
 
 export type { OrgSubTab } from '../lib/viewSummary';
 import type { OrgSubTab } from '../lib/viewSummary';
@@ -104,12 +103,8 @@ interface UnifiedHUDProps {
   onToggleCommNavigator: () => void;
   onFocusConversationOnly: () => void;
   // Multi-Agent layout state
-  multiAgentLayout: MultiAgentLayout;
-  onChangeMultiAgentLayout: (layout: MultiAgentLayout) => void;
-  multiAgentNavigatorOpen: boolean;
-  onToggleMultiAgentNavigator: () => void;
-  multiAgentInspectorOpen: boolean;
-  onToggleMultiAgentInspector: () => void;
+  multiAgentMode: Mode;
+  onChangeMultiAgentMode: (mode: Mode) => void;
   onOpenAddSessionPicker: () => void;
 }
 
@@ -182,12 +177,8 @@ export function UnifiedHUD({
   commNavigatorOpen,
   onToggleCommNavigator,
   onFocusConversationOnly,
-  multiAgentLayout,
-  onChangeMultiAgentLayout,
-  multiAgentNavigatorOpen,
-  onToggleMultiAgentNavigator,
-  multiAgentInspectorOpen,
-  onToggleMultiAgentInspector,
+  multiAgentMode,
+  onChangeMultiAgentMode,
   onOpenAddSessionPicker,
 }: UnifiedHUDProps) {
   const [openDropdown, setOpenDropdown] = useState<HudMenuId | null>(null);
@@ -271,7 +262,7 @@ export function UnifiedHUD({
       splitView,
       inspectorOpen,
       commNavigatorOpen,
-      multiAgentLayout,
+      multiAgentMode,
     });
 
   return (
@@ -861,21 +852,20 @@ export function UnifiedHUD({
                 ) : (
                   <div className="py-1">
                     <div className="px-3.5 pt-1 pb-1 text-[10px] font-mono uppercase tracking-wider text-hq-muted">
-                      Grid Layout
+                      Susunan panel
                     </div>
                     {(
                       [
-                        ['dual', 'Dual View', <Columns2 key="d" className="w-4 h-4 text-hq-muted" />],
-                        ['quad', 'Quad View', <LayoutGrid key="q" className="w-4 h-4 text-hq-muted" />],
-                        ['six', 'Six View', <Grid3X3 key="s" className="w-4 h-4 text-hq-muted" />],
-                        ['focus', 'Focus View', <Maximize2 key="f" className="w-4 h-4 text-hq-muted" />],
-                      ] as [MultiAgentLayout, string, React.ReactNode][]
+                        ['split', 'Split View', <Columns2 key="s" className="w-4 h-4 text-hq-muted" />],
+                        ['grid', 'Grid View', <LayoutGrid key="g" className="w-4 h-4 text-hq-muted" />],
+                        ['focus', 'Focus View', <PanelRight key="f" className="w-4 h-4 text-hq-muted" />],
+                      ] as [Mode, string, React.ReactNode][]
                     ).map(([id, label, icon]) => (
                       <button
                         key={id}
                         type="button"
                         onClick={() => {
-                          onChangeMultiAgentLayout(id);
+                          onChangeMultiAgentMode(id);
                           setOpenDropdown(null);
                         }}
                         className="w-full px-3.5 py-2 text-left text-[12.5px] text-hq-platinum hover:bg-hq-steel flex items-center justify-between cursor-pointer"
@@ -884,41 +874,11 @@ export function UnifiedHUD({
                           {icon}
                           <span>{label}</span>
                         </span>
-                        {multiAgentLayout === id && (
+                        {multiAgentMode === id && (
                           <Check className="w-3.5 h-3.5 text-hq-gold-warm" />
                         )}
                       </button>
                     ))}
-
-                    <div className="my-1 border-t border-hq-gunmetal/45" />
-
-                    <button
-                      type="button"
-                      onClick={() => onToggleMultiAgentNavigator()}
-                      className="w-full px-3.5 py-2 text-left text-[12.5px] text-hq-platinum hover:bg-hq-steel flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <PanelLeft className="w-4 h-4 text-hq-muted" />
-                        <span>Session Navigator</span>
-                      </span>
-                      <span className="text-[11px] font-mono text-hq-muted">
-                        {multiAgentNavigatorOpen ? 'Visible' : 'Hidden'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onToggleMultiAgentInspector()}
-                      className="w-full px-3.5 py-2 text-left text-[12.5px] text-hq-platinum hover:bg-hq-steel flex items-center justify-between cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <PanelRight className="w-4 h-4 text-hq-muted" />
-                        <span>Context Inspector</span>
-                      </span>
-                      <span className="text-[11px] font-mono text-hq-muted">
-                        {multiAgentInspectorOpen ? 'Visible' : 'Hidden'}
-                      </span>
-                    </button>
 
                     <div className="my-1 border-t border-hq-gunmetal/45" />
 
@@ -931,7 +891,7 @@ export function UnifiedHUD({
                       className="w-full px-3.5 py-2 text-left text-[12.5px] text-hq-gold-primary hover:bg-hq-steel flex items-center gap-2 cursor-pointer font-medium"
                     >
                       <Plus className="w-4 h-4" />
-                      <span>Add Session to Workspace</span>
+                      <span>Pilih sesi untuk panel</span>
                     </button>
                   </div>
                 )}

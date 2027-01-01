@@ -43,6 +43,15 @@ const NO_STOP: Record<string, string> = {
   ALREADY_ENDED: 'Eksekusi sudah berakhir.',
 };
 
+/**
+ * A stop or a decision of this session has no result yet. Its result may change nothing else the
+ * stream tells. Not an instruction: one that waits in the queue stays unsettled for as long as it waits.
+ */
+export function commandUnderWay(session: ServerSession | undefined): boolean {
+  const command = session?.command;
+  return Boolean(command && ['session.stop', 'session.permission'].includes(command.type) && UNDER_WAY.includes(command.state));
+}
+
 export function controlState(session: ServerSession): ControlState {
   const last = session.attempts?.at(-1);
   const latest = session.attempt ?? last ?? null;
@@ -137,7 +146,11 @@ export function quotaControl(c: ControlState): ControlState {
 
 const OLD = 'Data lama: sambungan browser ke server terputus.';
 
-/** Over a screen that stopped updating: nothing is current; stopping stays possible. */
+/**
+ * Over a screen that stopped updating: nothing is current. Stopping and refusing stay possible, both
+ * are tied to the attempt on the screen. Leaving the queue does not: the instruction may have started
+ * since, and the same command would then end running work.
+ */
 export function staleControl(c: ControlState): ControlState {
   return {
     ...c,
@@ -146,6 +159,7 @@ export function staleControl(c: ControlState): ControlState {
     execution: `${c.execution} (terakhir diketahui)`,
     approveBlock: `${OLD} Izin baru dapat diberikan setelah tersambung lagi.`,
     check: 'reload',
-    note: `${OLD} Menghentikan dan menolak tetap dapat dikirim.`,
+    cancelQueue: c.cancelQueue && { disabled: `${OLD} Instruksi ini mungkin sudah berjalan; antrean dapat dibatalkan setelah tersambung lagi.` },
+    note: `${OLD} Hentikan dan Tolak dikirim hanya bila server dapat memeriksa sasarannya.`,
   };
 }

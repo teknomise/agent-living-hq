@@ -27,6 +27,8 @@ import {
 } from './ConversationTimeline';
 
 interface InspectorPanelProps extends RequestDecisionActions {
+  /** An instruction to this session is under way. */
+  sending?: boolean;
   session: AgentSession;
   currentUsername: string;
   activeTab: InspectorTab;
@@ -62,6 +64,7 @@ export function InspectorPanel({
   draft,
   onDraftChange,
   onSendMessage,
+  sending = false,
   onPermissionDecision,
   onUserInputReply,
   onResolveBlockedRequest,
@@ -196,7 +199,7 @@ export function InspectorPanel({
             onViewEvidence={() => onChangeTab('evidence')}
             onWorkReviewDecision={onWorkReviewDecision}
           />
-          {activeTab === 'session' && session.runtime && <ContinuityPanel sessionId={session.id} />}
+          {activeTab === 'session' && session.runtime && <ContinuityPanel sessionId={session.id} old={session.runtime?.control.data === 'Lama'} />}
         </div>
       )}
 
@@ -221,6 +224,7 @@ export function InspectorPanel({
         draft={draft}
         onDraftChange={onDraftChange}
         onSendMessage={onSendMessage}
+        sending={sending}
       />
     </aside>
   );

@@ -17,13 +17,7 @@ export type RoomId =
 
 export type TopSection = 'command-center' | 'organization';
 export type WorkspaceTab = 'office' | 'communication' | 'multi-agent';
-export type MultiAgentLayout = 'dual' | 'quad' | 'six' | 'focus';
 export type InspectorTab = 'conversation' | 'work' | 'files' | 'evidence' | 'session';
-
-export interface WorkspacePanelSlot {
-  panelId: string;
-  sessionId: string;
-}
 
 export interface SessionDraftState {
   text: string;
@@ -228,6 +222,8 @@ export interface RuntimePermission {
   resources: string[];
   /** Pratinjau perubahan bila runtime menyertakannya. */
   patch: string | null;
+  /** What else the runtime attached to the request, as text; null = nothing. */
+  extra: string | null;
   message: string | null;
 }
 

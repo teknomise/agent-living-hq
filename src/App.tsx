@@ -18,7 +18,9 @@ import type { DockHandlers } from './components/ControlDock';
 import { answerable, toAttentionRequest } from './lib/serverAttention';
 import { UnansweredRequests } from './components/UnansweredRequests';
 import { asStale, isRunning, toAgentSession } from './lib/runtimeSessions';
-import { detailSignature, keepNewer, mergeSession, orderedSessions } from './lib/workspaceStream';
+import { commandUnderWay } from './lib/controls';
+import { rejectStillMeant, stopStillMeant } from './lib/decisionGuard';
+import { answerOrder, detailSignature, keepNewer, mergeSession, orderedSessions } from './lib/workspaceStream';
 import { useWorkspaceStream } from './lib/useWorkspaceStream';
 import { sessionBadge } from './lib/sessionBadge';
 import { useAttentionNotifications } from './lib/useAttentionNotifications';
@@ -32,13 +34,11 @@ import {
   BlockedResolutionAction,
   FloorId,
   InspectorTab,
-  MultiAgentLayout,
   RoomId,
   SessionDraftState,
   TopSection,
   WorkItem,
   WorkspaceDataset,
-  WorkspacePanelSlot,
   WorkspaceTab,
 } from './types/agentHq';
 import { UnifiedHUD, OrgSubTab } from './components/UnifiedHUD';
@@ -47,6 +47,9 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { SecondaryViews } from './components/SecondaryViews';
 import { CommunicationWorkspace } from './components/CommunicationWorkspace';
 import { MultiAgentWorkspace } from './components/MultiAgentWorkspace';
+import {
+  EMPTY_LAYOUT, activate, add, drop, loadLayout, saveLayout, setMode, shownSlots, streamTarget, type Layout,
+} from './lib/multiLayout';
 import { getPrimaryAttention } from './lib/attention';
 import {
   accountFromPrincipal,
@@ -55,7 +58,6 @@ import {
   applyUserInputReply,
   applyWorkReviewDecision,
   createEmptyDataset,
-  getVisiblePanelLimit,
   markRequestProcessing,
 } from './lib/workspace';
 
@@ -66,9 +68,6 @@ interface UiState {
   sessionId?: string;
   floor?: FloorId;
   room?: RoomId;
-  layout?: MultiAgentLayout;
-  panels?: WorkspacePanelSlot[];
-  focused?: string | null;
 }
 
 function readUiState(): UiState {
@@ -186,24 +185,13 @@ export default function App() {
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [scrollTrigger, setScrollTrigger] = useState<number>(0);
 
-  // Multi-Agent Parallel Workspace state
-  const [multiAgentLayout, setMultiAgentLayout] = useState<MultiAgentLayout>(
-    () => readUiState().layout ?? 'quad',
-  );
-  const [previousMultiAgentLayout, setPreviousMultiAgentLayout] =
-    useState<Exclude<MultiAgentLayout, 'focus'>>('quad');
-  const [multiAgentPanels, setMultiAgentPanels] = useState<WorkspacePanelSlot[]>(
-    () => readUiState().panels ?? [],
-  );
-  const [focusedPanelId, setFocusedPanelId] = useState<string | null>(
-    () => readUiState().focused ?? null,
-  );
-  const [multiAgentNavigatorOpen, setMultiAgentNavigatorOpen] = useState<boolean>(true);
-  const [multiAgentInspectorOpen, setMultiAgentInspectorOpen] = useState<boolean>(false);
-  const [addSessionPickerOpen, setAddSessionPickerOpen] = useState<boolean>(false);
-  const [pendingUnopenedRequest, setPendingUnopenedRequest] = useState<AttentionRequest | null>(
-    null
-  );
+  // Multi-Agent workspace (E05.06): which session is in which panel, kept per account.
+  const [layout, setLayout] = useState<Layout>(EMPTY_LAYOUT);
+  const [layoutOwner, setLayoutOwner] = useState<string | null>(null);
+  const [picking, setPicking] = useState<number | null>(null);
+  // On a phone the Multi view keeps the account line short; the rest is one tap away.
+  const [accountOpen, setAccountOpen] = useState<boolean>(false);
+  const [offered, setOffered] = useState<AttentionRequest | null>(null);
 
   // Per-session unsent drafts preserved across mode/layout/focus transitions without cross-session leakage
   const [sessionDrafts, setSessionDrafts] = useState<Record<string, SessionDraftState>>(() =>
@@ -224,6 +212,11 @@ export default function App() {
   const [sessionDetails, setSessionDetails] = useState<Record<string, ServerSession>>({});
   const [composingNew, setComposingNew] = useState<boolean>(false);
   const [actionBusy, setActionBusy] = useState<boolean>(false);
+  /** The new session being made for the form on screen. It holds that form only, no session's controls. */
+  const [creating, setCreating] = useState<symbol | null>(null);
+  useEffect(() => {
+    if (!composingNew) setCreating(null);
+  }, [composingNew]);
   const [actionError, setActionError] = useState<string | null>(null);
   // The same words, kept with the session they are about, for its conversation.
   const [sessionErrors, setSessionErrors] = useState<Record<string, string>>({});
@@ -240,10 +233,18 @@ export default function App() {
   /** The state of a session each detail was last asked for. */
   const fetched = useRef(new Map<string, string>());
   const [detailRetry, setDetailRetry] = useState(0);
+  /** Details that did not answer. Asked again by one timer, never by a chain per failure. */
+  const failing = useRef(new Set<string>());
+  const retryTimer = useRef<number | null>(null);
+  /** Details can answer out of order; an older one must not replace a newer one. */
+  const [detailOrder] = useState(answerOrder);
   const refreshDetail = useCallback(async (id: string) => {
     if (!id) return;
+    const turn = detailOrder.ask(id);
     try {
       const detail = await api.session(id);
+      failing.current.delete(id);
+      if (!detailOrder.take(id, turn)) return;
       setSessionDetails((prev) => {
         const kept = keepNewer(prev[id], detail);
         return kept === prev[id] ? prev : { ...prev, [id]: kept };
@@ -252,11 +253,18 @@ export default function App() {
       if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
         // It is not there (any more) or not the caller's: nothing to wait for.
         setActiveSessionId((open) => (open === id ? '' : open));
+        // Its panel is emptied and nothing that was read before stays on the screen.
+        setLayout((prev) => drop(prev, id));
+        setSessionDetails(({ [id]: _gone, ...rest }) => rest);
         return;
       }
       // Keep what is known and ask again: the change that asked for it may not come twice.
       fetched.current.delete(id);
-      window.setTimeout(() => setDetailRetry((n) => n + 1), 3_000);
+      failing.current.add(id);
+      retryTimer.current ??= window.setTimeout(() => {
+        retryTimer.current = null;
+        setDetailRetry((n) => n + 1);
+      }, 3_000);
     }
   }, []);
 
@@ -367,6 +375,16 @@ export default function App() {
     if (authStatus === 'authed' && principal) void findUnanswered();
   }, [authStatus, principal, backendStatus, findUnanswered]);
 
+  // The layout of this account only; nothing is read or written while nobody is signed in.
+  useEffect(() => {
+    const owner = authStatus === 'authed' ? (principal ?? null) : null;
+    setLayout(owner ? loadLayout(window.localStorage, owner) : EMPTY_LAYOUT);
+    setLayoutOwner(owner);
+  }, [authStatus, principal]);
+  useEffect(() => {
+    if (layoutOwner) saveLayout(window.localStorage, layoutOwner, layout);
+  }, [layoutOwner, layout]);
+
   // One state for every mode (E05.02): sessions, what asks for a human and the counts, pushed by
   // the server. It is never seeded and never made up here.
   const refreshSessionRef = useRef<() => void>(() => {});
@@ -383,12 +401,21 @@ export default function App() {
     ...Object.values(sessionDetails).filter((d) => !workspace.sessions[d.id]),
   ];
   const activeDetail = sessionList.find((s) => s.id === activeSessionId);
-  const activeAttempts = activeDetail?.attempts ?? [];
-  const latestAttempt = activeAttempts[activeAttempts.length - 1];
-  const streamExecutorId =
-    latestAttempt && !latestAttempt.terminal ? latestAttempt.executor_session_id : null;
+  /** The attempt of a session that is still going, if there is one. */
+  const executorOf = (id: string) => {
+    const attempts = sessionList.find((s) => s.id === id)?.attempts ?? [];
+    const last = attempts[attempts.length - 1];
+    return last && !last.terminal ? last.executor_session_id : null;
+  };
+  // There is one live stream. In the Multi-Agent workspace it belongs to the active panel if that
+  // session runs, else to the first panel that does.
+  const onPanels = workspaceTab === 'multi-agent' && topSection !== 'organization';
+  // An attempt nobody can prove any more (state unknown) is not one that says anything.
+  const speaks = (id: string) => ['running', 'starting'].includes(sessionList.find((s) => s.id === id)?.status ?? '') && Boolean(executorOf(id));
+  const streamSessionId = onPanels ? (streamTarget(layout, speaks) ?? '') : activeSessionId;
+  const streamExecutorId = streamSessionId ? executorOf(streamSessionId) : null;
   const liveStream = useAttemptStream(streamExecutorId, () => {
-    void refreshDetail(activeSessionId);
+    void refreshDetail(streamSessionId);
   });
 
   // What was said about a lost answer goes once the session shows what happened.
@@ -495,7 +522,7 @@ export default function App() {
   // shows that something changed.
   const onScreen = [
     activeSessionId,
-    ...(workspaceTab === 'multi-agent' ? multiAgentPanels.map((p) => p.sessionId) : []),
+    ...(workspaceTab === 'multi-agent' ? shownSlots(layout).map((i) => layout.slots[i] ?? '') : []),
   ].filter((id, i, all) => id && all.indexOf(id) === i);
   const wanted = onScreen
     .map((id) => `${id}=${workspace.sessions[id] ? detailSignature(workspace.sessions[id]) : ''}`)
@@ -516,13 +543,23 @@ export default function App() {
     }
   }, [authStatus, wanted, detailRetry, refreshDetail]);
 
-  // What a running session uses is measured, not announced: looked at now and then.
-  const activeRunning = Boolean(activeDetail && isRunning(activeDetail));
+  // A command still without a result is read again until it has one: its end may move nothing else.
+  const unsettled = onScreen.filter((id) => commandUnderWay(sessionDetails[id])).join(',');
   useEffect(() => {
-    if (authStatus !== 'authed' || !activeRunning) return;
-    const timer = window.setInterval(() => void refreshDetail(activeSessionId), 10_000);
+    if (!unsettled) return;
+    const timer = window.setInterval(() => unsettled.split(',').forEach((id) => !failing.current.has(id) && void refreshDetail(id)), 3_000);
     return () => window.clearInterval(timer);
-  }, [authStatus, activeRunning, activeSessionId, refreshDetail]);
+  }, [unsettled, refreshDetail]);
+
+  // What a running session uses is measured, not announced: looked at now and then.
+  const watched = streamSessionId || activeSessionId;
+  const watchedDetail = sessionList.find((s) => s.id === watched);
+  const watchedRunning = Boolean(watchedDetail && isRunning(watchedDetail));
+  useEffect(() => {
+    if (authStatus !== 'authed' || !watchedRunning) return;
+    const timer = window.setInterval(() => void (failing.current.has(watched) ? undefined : refreshDetail(watched)), 10_000);
+    return () => window.clearInterval(timer);
+  }, [authStatus, watchedRunning, watched, refreshDetail]);
 
   useEffect(() => {
     try {
@@ -533,26 +570,29 @@ export default function App() {
           sessionId: activeSessionId,
           floor: activeFloor,
           room: selectedRoom,
-          layout: multiAgentLayout,
-          panels: multiAgentPanels,
-          focused: focusedPanelId,
         } satisfies UiState),
       );
     } catch {
       /* storage unavailable: navigation state simply is not restored */
     }
-  }, [workspaceTab, activeSessionId, activeFloor, selectedRoom, multiAgentLayout, multiAgentPanels, focusedPanelId]);
+  }, [workspaceTab, activeSessionId, activeFloor, selectedRoom]);
 
   const handleCreateSession = async (prompt: string, task?: { scope?: string; acceptance?: string }) => {
     if (!me?.workspace_id) {
       setActionError('Pilih workspace terdaftar dulu.');
       return;
     }
-    setActionBusy(true);
+    // A new session sends an instruction. ('connecting' is only the first moment of a page.)
+    if (workspace.link === 'stale') {
+      setActionError('Data lama: sesi baru dapat dibuat setelah tersambung lagi.');
+      return;
+    }
+    const mine = Symbol();
+    setCreating(mine);
     setActionError(null);
+    let asked = '';
     try {
       const workspaceId = me.workspace_id;
-      let asked = '';
       const created = await requestIds.run(['create', workspaceId, prompt, task ?? null], (id) => {
         asked = id;
         pendingCreate.current = { id, form: formNo.current, moves: moves.current };
@@ -561,19 +601,21 @@ export default function App() {
       setSessionDetails((prev) => ({ ...prev, [created.id]: keepNewer(prev[created.id], created) }));
       settleCreate(created.id, asked);
     } catch (err) {
-      if (!answerLost(err)) pendingCreate.current = null;
+      // Only its own: a later form may be waiting for another answer.
+      if (!answerLost(err) && pendingCreate.current?.id === asked) pendingCreate.current = null;
       setActionError(commandErrorText(err, 'Gagal memulai sesi.'));
       // The button stays busy until it is known whether the session exists.
       await findUnanswered();
     } finally {
-      setActionBusy(false);
+      // A later form that is waiting keeps its own.
+      setCreating((held) => (held === mine ? null : held));
     }
   };
 
   /** E05.07: one command at a time per session; a second click while it is under way does nothing. */
   const underWay = useRef(new Set<string>());
   const [dockBusy, setDockBusy] = useState<Record<string, string>>({});
-  const runFor = async (sessionId: string, what: string, task: () => Promise<void>) => {
+  const runFor = async (sessionId: string, what: string, task: () => Promise<void>): Promise<void> => {
     if (underWay.current.has(sessionId)) return;
     underWay.current.add(sessionId);
     setDockBusy((prev) => ({ ...prev, [sessionId]: what }));
@@ -587,9 +629,34 @@ export default function App() {
     }
   };
 
+  const oldData = workspace.link !== 'live';
+  /**
+   * On old data nothing is sent on the browser's word: the server is asked first, which checks the
+   * account and shows what the target is now. No answer, or another target: nothing is sent.
+   */
+  const confirmedNow = async (sessionId: string, meant: (fresh: ServerSession) => boolean) => {
+    let fresh: ServerSession;
+    try {
+      fresh = await api.session(sessionId);
+    } catch {
+      tellSession(sessionId, 'Server belum dapat memeriksa sasarannya; perintah tidak dikirim.');
+      return null;
+    }
+    setSessionDetails((prev) => ({ ...prev, [sessionId]: keepNewer(prev[sessionId], fresh) }));
+    if (!meant(fresh)) {
+      tellSession(sessionId, 'Sasaran perintah sudah berubah; perintah tidak dikirim.');
+      return null;
+    }
+    return fresh;
+  };
+
   // `attemptId` is the attempt on the screen: the server refuses the command for any other one.
   const handleStopSession = (sessionId: string, attemptId: string | null, queued: boolean, again = false) =>
     void runFor(sessionId, 'stop', async () => {
+      if (oldData) {
+        if (queued) return tellSession(sessionId, 'Data lama: antrean dapat dibatalkan setelah tersambung lagi.');
+        if (!(await confirmedNow(sessionId, (fresh) => stopStillMeant(fresh, attemptId)))) return;
+      }
       try {
         // Repeating a stop that was not proven is a new command (E04.06): a kept id would only
         // bring back the old result and ask nothing of the Executor.
@@ -617,8 +684,20 @@ export default function App() {
   const handleReplyPermission = (sessionId: string, requestId: string, decision: 'once' | 'reject') =>
     void runFor(sessionId, `reply:${requestId}`, async () => {
       try {
-        const request = sessionDetails[sessionId]?.pending_permissions?.find((p) => p.id === requestId);
-        const updated = await api.replyPermission(sessionId, requestId, decision, request?.attempt_id);
+        // A decision is for the request on the screen and its attempt, or it is not sent.
+        let request = sessionList.find((s) => s.id === sessionId)?.pending_permissions?.find((p) => p.id === requestId);
+        if (oldData) {
+          if (decision === 'once') return tellSession(sessionId, 'Data lama: izin baru dapat diberikan setelah tersambung lagi.');
+          const fresh = await confirmedNow(sessionId, (f) => Boolean(rejectStillMeant(f, requestId)));
+          if (!fresh) return;
+          request = rejectStillMeant(fresh, requestId);
+        }
+        if (!request) {
+          tellSession(sessionId, 'Permintaan izin ini sudah tidak berlaku; keputusan tidak dikirim.');
+          void refreshDetail(sessionId);
+          return;
+        }
+        const updated = await api.replyPermission(sessionId, requestId, decision, request.attempt_id);
         setSessionDetails((prev) => ({ ...prev, [sessionId]: keepNewer(prev[sessionId], updated) }));
       } catch (err) {
         tellSession(
@@ -644,8 +723,12 @@ export default function App() {
       await refreshDetail(sessionId);
     });
 
+  // An instruction under way, per session: it stays known when its panel or view is closed.
+  const sendingFor = useRef(new Map<string, Promise<boolean>>());
+  const [sending, setSending] = useState<Record<string, boolean>>({});
+
   const dockFor = (sessionId: string | undefined): DockHandlers => ({
-    busy: (sessionId ? dockBusy[sessionId] : undefined) ?? (actionBusy ? 'other' : null),
+    busy: (sessionId ? (dockBusy[sessionId] ?? (sending[sessionId] ? 'send' : undefined)) : undefined) ?? (actionBusy ? 'other' : null),
     onStop: handleStopSession,
     onCheck: handleCheckSession,
     onReply: handleReplyPermission,
@@ -720,19 +803,24 @@ export default function App() {
   // Lifting a quota hold reaches past the session in view, so it is asked about first.
   const [releaseFor, setReleaseFor] = useState<string | null>(null);
   const actOnAttention = async (id: string, action: 'approve_once' | 'reject' | 'dismiss' | 'retry_now' | 'acknowledge') => {
-    if (action === 'retry_now') return setReleaseFor(id);
-    setActionBusy(true);
-    setActionError(null);
-    const sessionId = attention.find((i) => i.id === id)?.session_id;
-    try {
-      if (action === 'acknowledge') await api.acknowledgeAttention(id);
-      else await api.respondAttention(id, action);
-    } catch (err) {
-      setActionError(commandErrorText(err, 'Gagal menjawab permintaan.'));
-    } finally {
-      setActionBusy(false);
-      if (sessionId) void refreshDetail(sessionId);
-    }
+    // Retrying sends the instruction again: not on old data.
+    if (action === 'retry_now') return oldData ? undefined : setReleaseFor(id);
+    const item = attention.find((i) => i.id === id);
+    const sessionId = item?.session_id;
+    // What is no longer asked is not answered.
+    if (!sessionId) return;
+    await runFor(sessionId, `reply:${id}`, async () => {
+      if (oldData && action === 'approve_once') return;
+      if (oldData && action === 'reject' && !(await confirmedNow(sessionId, (f) => Boolean(rejectStillMeant(f, item.native_request_id ?? ''))))) return;
+      try {
+        if (action === 'acknowledge') await api.acknowledgeAttention(id);
+        else await api.respondAttention(id, action);
+      } catch (err) {
+        tellSession(sessionId, commandErrorText(err, 'Gagal menjawab permintaan.'));
+      } finally {
+        void refreshDetail(sessionId);
+      }
+    });
   };
 
   // Prevent duplicate concurrent submissions per request ID
@@ -743,7 +831,7 @@ export default function App() {
   const uiSessions: AgentSession[] = sessionList.map((record) => {
     const session = toAgentSession(
       record,
-      record.id === activeSessionId ? liveStream : null,
+      record.id === streamSessionId ? liveStream : null,
       dataset.account.username,
       agentProfile,
     );
@@ -753,13 +841,15 @@ export default function App() {
     const shown = { ...session, stateBadge, runtime: { ...session.runtime, pendingPermissions } };
     return stateBadge.label === 'DATA LAMA' ? asStale(shown) : shown;
   });
-  const uiAttentionRequests: AttentionRequest[] = attention.map((i) =>
-    toAttentionRequest(
+  const uiAttentionRequests: AttentionRequest[] = attention.map((i) => {
+    const request = toAttentionRequest(
       i,
       sessionList.find((s) => s.id === i.session_id)?.workspace_name ?? '—',
       uiSessions.find((s) => s.id === i.session_id)?.agentName,
-    ),
-  );
+    );
+    // Retrying and allowing are not offered on old data.
+    return workspace.link === 'live' ? request : { ...request, actions: request.actions?.filter((a) => a !== 'retry_now' && a !== 'approve_once') };
+  });
   const uiWorkItems: WorkItem[] = [];
   const openFromNotification = useRef<(id: string) => void>(() => {});
   const notifications = useAttentionNotifications(
@@ -802,7 +892,7 @@ export default function App() {
     setExpandedPopout(false);
     setInspectorTab('conversation');
     setSelectedRequestId(null);
-    setPendingUnopenedRequest(null);
+    setOffered(null);
     setActiveSessionId(dataset.sessions[0]?.id ?? '');
   };
 
@@ -812,24 +902,16 @@ export default function App() {
     setTopSection('command-center');
 
     if (workspaceTab === 'multi-agent') {
-      const limit = getVisiblePanelLimit(multiAgentLayout);
-      const visibleSlice = multiAgentPanels.slice(0, limit);
-      const visibleMatch =
-        multiAgentLayout === 'focus'
-          ? visibleSlice.find(
-              (p) => p.panelId === focusedPanelId && p.sessionId === req.sessionId
-            )
-          : visibleSlice.find((p) => p.sessionId === req.sessionId);
-
-      if (visibleMatch) {
-        setPendingUnopenedRequest(null);
-        setFocusedPanelId(visibleMatch.panelId);
+      const at = layout.slots.indexOf(req.sessionId);
+      if (at >= 0 && shownSlots(layout).includes(at)) {
+        setOffered(null);
+        setLayout(activate(layout, at));
         setActiveSessionId(req.sessionId);
         setSelectedRoom(req.roomId);
         setScrollTrigger((n) => n + 1);
       } else {
-        // Non-disruptive prompt so operator can open the session without losing existing panels
-        setPendingUnopenedRequest(req);
+        // Offered, so that no panel changes under the user's hands.
+        setOffered(req);
       }
       return;
     }
@@ -855,12 +937,7 @@ export default function App() {
     const session = dataset.sessions.find((s) => s.id === wi.sessionId);
     setTopSection('command-center');
     if (workspaceTab === 'multi-agent') {
-      const match = multiAgentPanels.find((p) => p.sessionId === wi.sessionId);
-      if (match) {
-        setFocusedPanelId(match.panelId);
-      } else {
-        handleAddSessionToWorkspace(wi.sessionId);
-      }
+      setLayout((prev) => add(prev, wi.sessionId));
       if (session) {
         setSelectedRoom(session.roomId);
         setActiveSessionId(session.id);
@@ -887,115 +964,23 @@ export default function App() {
     setScrollTrigger((n) => n + 1);
   };
 
-  const handleChangeMultiAgentLayout = (nextLayout: MultiAgentLayout) => {
-    if (nextLayout === 'focus' && multiAgentLayout !== 'focus') {
-      setPreviousMultiAgentLayout(multiAgentLayout);
-    }
-    setMultiAgentLayout(nextLayout);
+  const openCommunication = (id: string) => {
+    setActiveSessionId(id);
+    setComposingNew(false);
+    setActionError(null);
+    if (window.innerWidth < 768) setCommNavigatorOpen(false);
+    setWorkspaceTab('communication');
   };
 
-  const handleFocusMultiAgentPanel = (panelId: string, sessionId: string) => {
-    setFocusedPanelId(panelId);
-    setActiveSessionId(sessionId);
-  };
-
-  const handleAssignPanelSession = (panelId: string, sessionId: string) => {
-    setMultiAgentPanels((prev) =>
-      prev.map((p) => (p.panelId === panelId ? { ...p, sessionId } : p))
-    );
-    setFocusedPanelId(panelId);
-    setActiveSessionId(sessionId);
-  };
-
-  const handleReorderPanel = (panelId: string, direction: -1 | 1) => {
-    setMultiAgentPanels((prev) => {
-      const idx = prev.findIndex((p) => p.panelId === panelId);
-      if (idx < 0) return prev;
-      const targetIdx = idx + direction;
-      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
-      const copy = [...prev];
-      const [moved] = copy.splice(idx, 1);
-      copy.splice(targetIdx, 0, moved);
-      return copy;
-    });
-  };
-
-  const handleClosePanel = (panelId: string) => {
-    setMultiAgentPanels((prev) => {
-      const next = prev.filter((p) => p.panelId !== panelId);
-      if (focusedPanelId === panelId) {
-        const fallback = next[0];
-        setFocusedPanelId(fallback?.panelId ?? null);
-        if (fallback) {
-          setActiveSessionId(fallback.sessionId);
-        }
-      }
-      return next;
-    });
-    if (multiAgentLayout === 'focus') {
-      setMultiAgentLayout(previousMultiAgentLayout);
-    }
-  };
-
-  const handleAddSessionToWorkspace = (sessionId: string) => {
-    const existing = multiAgentPanels.find((p) => p.sessionId === sessionId);
-    if (existing) {
-      setFocusedPanelId(existing.panelId);
-      setActiveSessionId(sessionId);
-      const existingIdx = multiAgentPanels.findIndex((p) => p.panelId === existing.panelId);
-      if (multiAgentLayout === 'focus') {
-        // Keep Focus View centered on the newly requested session
-      } else if (existingIdx >= getVisiblePanelLimit(multiAgentLayout)) {
-        setMultiAgentLayout(existingIdx >= 4 ? 'six' : 'quad');
-      }
-      return;
-    }
-
-    const newPanel: WorkspacePanelSlot = {
-      panelId: `panel-${Date.now()}-${sessionId.slice(0, 6)}`,
-      sessionId,
-    };
-
-    const nextCount = multiAgentPanels.length + 1;
-    setMultiAgentPanels((prev) => [...prev, newPanel]);
-    setFocusedPanelId(newPanel.panelId);
-    setActiveSessionId(sessionId);
-
-    if (multiAgentLayout !== 'focus') {
-      if (nextCount > 4 && multiAgentLayout !== 'six') {
-        setMultiAgentLayout('six');
-      } else if (nextCount > 2 && multiAgentLayout === 'dual') {
-        setMultiAgentLayout('quad');
-      }
-    }
-  };
-
-  const handleRemoveSessionFromWorkspace = (sessionId: string) => {
-    const match = multiAgentPanels.find((p) => p.sessionId === sessionId);
-    if (match) {
-      handleClosePanel(match.panelId);
-    }
-  };
-
-  const handleToggleFocusPanel = (panelId: string) => {
-    const slot = multiAgentPanels.find((p) => p.panelId === panelId);
-    if (slot) {
-      setFocusedPanelId(panelId);
-      setActiveSessionId(slot.sessionId);
-    }
-    if (multiAgentLayout === 'focus') {
-      setMultiAgentLayout(previousMultiAgentLayout);
-    } else {
-      setPreviousMultiAgentLayout(multiAgentLayout);
-      setMultiAgentLayout('focus');
-    }
-  };
-
-  const handleOpenRequestedSessionInMultiAgent = (req: AttentionRequest) => {
-    setPendingUnopenedRequest(null);
-    handleAddSessionToWorkspace(req.sessionId);
-    setSelectedRequestId(req.id);
-    setScrollTrigger((n) => n + 1);
+  /** The Office with the character of this session selected. */
+  const openOffice = (id: string) => {
+    const session = uiSessions.find((s) => s.id === id);
+    setActiveSessionId(id);
+    if (session) setSelectedRoom(session.roomId);
+    setActiveFloor('all');
+    setInspectorOpen(true);
+    setSplitView(true);
+    setWorkspaceTab('office');
   };
 
   const handlePermissionDecision = (requestId: string, decision: 'approved' | 'rejected') => {
@@ -1073,8 +1058,20 @@ export default function App() {
   };
 
   /** true = the server took it, and only then the draft goes. */
-  const handleSendMessage = async (sessionId: string, text: string): Promise<boolean> => {
-    setActionBusy(true);
+  /** A second press for the same session waits for the first, from whichever panel or view. */
+  const handleSendMessage = (sessionId: string, text: string): Promise<boolean> => {
+    const under = sendingFor.current.get(sessionId);
+    if (under) return under;
+    const sent = sendNow(sessionId, text).finally(() => {
+      sendingFor.current.delete(sessionId);
+      setSending(({ [sessionId]: _done, ...rest }) => rest);
+    });
+    sendingFor.current.set(sessionId, sent);
+    setSending((prev) => ({ ...prev, [sessionId]: true }));
+    return sent;
+  };
+
+  const sendNow = async (sessionId: string, text: string): Promise<boolean> => {
     setActionError(null);
     tellSession(sessionId, null);
     try {
@@ -1093,8 +1090,6 @@ export default function App() {
       void findUnanswered();
       void refreshDetail(sessionId);
       return false;
-    } finally {
-      setActionBusy(false);
     }
   };
 
@@ -1109,6 +1104,9 @@ export default function App() {
     return <LoginGate initialError={authError} onSuccess={refreshSession} />;
   }
 
+  const shortBar = workspaceTab === 'multi-agent' && topSection !== 'organization' && !accountOpen;
+  const secondary = shortBar ? 'max-sm:hidden' : '';
+
   return (
     <div className="h-screen w-screen flex flex-col bg-hq-deep text-hq-platinum overflow-hidden selection:bg-hq-gold-primary/25 selection:text-[#FFE394]">
       <UnifiedHUD
@@ -1119,8 +1117,8 @@ export default function App() {
         workspaceTab={workspaceTab}
         onChangeWorkspaceTab={(tab) => {
           setAttentionOpen(false);
-          setPendingUnopenedRequest(null);
-          setAddSessionPickerOpen(false);
+          setOffered(null);
+          setPicking(null);
           setWorkspaceTab(tab);
         }}
         account={dataset.account}
@@ -1140,7 +1138,7 @@ export default function App() {
           setWorkspaceTab('communication');
         }}
         onAttentionAction={(id, action) => void actOnAttention(id, action)}
-        attentionBusy={actionBusy}
+        attentionBusy={actionBusy || Object.keys(dockBusy).length > 0}
         attentionFooter={
           <NotificationSettings settings={notifications.settings} onChange={notifications.change} />
         }
@@ -1176,18 +1174,16 @@ export default function App() {
           setCommNavigatorOpen(false);
           setCommDetailOpen(false);
         }}
-        multiAgentLayout={multiAgentLayout}
-        onChangeMultiAgentLayout={handleChangeMultiAgentLayout}
-        multiAgentNavigatorOpen={multiAgentNavigatorOpen}
-        onToggleMultiAgentNavigator={() => setMultiAgentNavigatorOpen((o) => !o)}
-        multiAgentInspectorOpen={multiAgentInspectorOpen}
-        onToggleMultiAgentInspector={() => setMultiAgentInspectorOpen((o) => !o)}
-        onOpenAddSessionPicker={() => setAddSessionPickerOpen(true)}
+        multiAgentMode={layout.mode}
+        onChangeMultiAgentMode={(mode) => setLayout((prev) => setMode(prev, mode))}
+        onOpenAddSessionPicker={() =>
+          setPicking(shownSlots(layout).find((i) => !layout.slots[i]) ?? layout.active)
+        }
       />
 
       {me && (
         <div className="flex flex-wrap items-center gap-3 px-4 py-1.5 border-b border-hq-gunmetal/55 bg-hq-deep text-xs text-hq-platinum/85 shrink-0">
-          <span>{me.principal}</span>
+          <span className={secondary}>{me.principal}</span>
           <select
             aria-label="Workspace"
             className="bg-transparent border border-hq-gunmetal/70 rounded px-2 py-1"
@@ -1205,18 +1201,18 @@ export default function App() {
               </option>
             ))}
           </select>
-          <span title="Konfigurasi profil agen dari database. Ini bukan sesi agent yang berjalan.">
+          <span className={secondary} title="Konfigurasi profil agen dari database. Ini bukan sesi agent yang berjalan.">
             {agentProfile
               ? `Profil agen: ${agentProfile.display_name} · revisi ${agentProfile.revision}`
               : 'Profil agen belum tersedia'}
           </span>
-          <span title="Jumlah sesi native OpenCode yang tercatat di server (bukan jumlah proses aktif).">
+          <span className={secondary} title="Jumlah sesi native OpenCode yang tercatat di server (bukan jumlah proses aktif).">
             Sesi native: {workspace.counts?.total ?? uiSessions.length}
           </span>
           {workspace.next && (
             <button
               type="button"
-              className="px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20"
+              className={`px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20 ${secondary}`}
               onClick={() => void loadMore().catch(() => setActionError('Gagal memuat sesi lama.'))}
             >
               Muat sesi lebih lama ({uiSessions.length} tampil)
@@ -1224,7 +1220,7 @@ export default function App() {
           )}
           <button
             type="button"
-            className="px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20"
+            className={`px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20 ${secondary}`}
             onClick={() => {
               setActionError(null);
               setComposingNew(true);
@@ -1236,14 +1232,27 @@ export default function App() {
           </button>
           {workspaceError && <span className="text-red-300">{workspaceError}</span>}
           {actionError &&
-            !((workspaceTab === 'communication' || (workspaceTab === 'office' && inspectorOpen)) && topSection !== 'organization' && sessionErrors[activeSessionId] === actionError) && (
+            !((workspaceTab === 'communication' || (workspaceTab === 'multi-agent' && shownSlots(layout).some((i) => sessionErrors[layout.slots[i] ?? ''] === actionError)) || (workspaceTab === 'office' && inspectorOpen)) && topSection !== 'organization' && (workspaceTab === 'multi-agent' || sessionErrors[activeSessionId] === actionError)) && (
             <span role="alert" className="text-red-300">
+              {/* Beside other sessions, a message that is about one of them says which. */}
+              {workspaceTab === 'multi-agent' &&
+                uiSessions.find((x) => sessionErrors[x.id] === actionError)?.agentName?.concat(': ')}
               {actionError}
             </span>
           )}
+          {workspaceTab === 'multi-agent' && topSection !== 'organization' && (
+            <button
+              type="button"
+              aria-expanded={accountOpen}
+              className="sm:hidden ml-auto px-2 py-1 rounded border border-hq-gunmetal/70"
+              onClick={() => setAccountOpen((open) => !open)}
+            >
+              Akun &amp; detail
+            </button>
+          )}
           <button
             type="button"
-            className="ml-auto px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20"
+            className={`ml-auto px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20 ${secondary}`}
             onClick={() => {
               void handleLogout();
             }}
@@ -1255,7 +1264,9 @@ export default function App() {
 
       <UnansweredRequests
         requests={unanswered}
-        busy={actionBusy}
+        // Sending again is sending an instruction: not while the data is old.
+        busy={actionBusy || creating !== null || oldData}
+        nameOf={(id) => uiSessions.find((x) => x.id === id)?.agentName}
         onRetry={(r) => void retryUnanswered(r)}
         onDiscard={discardUnanswered}
       />
@@ -1305,13 +1316,14 @@ export default function App() {
             draft={activeSession ? sessionDrafts[activeSession.id] : undefined}
             onDraftChange={handleDraftChange}
             onSendMessage={handleSendMessage}
+            sending={Boolean(activeSession && sending[activeSession.id])}
             dock={dockFor(activeSession?.id)}
             loading={restoring}
             newSession={
               composingNew || (uiSessions.length === 0 && !restoring) ? (
                 <NewSessionPanel
                   workspaceName={workspaces.find((w) => w.id === me?.workspace_id)?.name ?? null}
-                  busy={actionBusy}
+                  busy={actionBusy || creating !== null}
                   error={actionError}
                   onCreate={(prompt, task) => {
                     void handleCreateSession(prompt, task);
@@ -1333,45 +1345,29 @@ export default function App() {
         <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <MultiAgentWorkspace
             sessions={uiSessions}
-            activeSessionId={activeSessionId}
+            layout={layout}
+            onLayout={setLayout}
+            onSelect={setActiveSessionId}
+            hasMore={Boolean(workspace.next)}
+            onLoadMore={() => void loadMore().catch(() => setActionError('Gagal memuat sesi lama.'))}
+            picking={picking}
+            onPick={setPicking}
+            offered={offered && uiAttentionRequests.some((r) => r.id === offered.id) ? offered : null}
+            onDismissOffered={() => setOffered(null)}
             currentUsername={dataset.account.username}
             attentionRequests={uiAttentionRequests}
-            workItems={uiWorkItems}
-            evidenceRecords={[]}
-            tasks={[]}
-            layout={multiAgentLayout}
-            previousLayout={previousMultiAgentLayout}
-            panels={multiAgentPanels}
-            focusedPanelId={focusedPanelId}
-            navigatorOpen={multiAgentNavigatorOpen}
-            onToggleNavigator={() => setMultiAgentNavigatorOpen((o) => !o)}
-            addPickerOpen={addSessionPickerOpen}
-            onSetAddPickerOpen={setAddSessionPickerOpen}
-            inspectorOpen={multiAgentInspectorOpen}
-            onToggleInspector={() => setMultiAgentInspectorOpen((o) => !o)}
             highlightedRequestId={selectedRequestId}
             scrollTrigger={scrollTrigger}
-            sessionDrafts={sessionDrafts}
-            pendingUnopenedRequest={pendingUnopenedRequest}
-            onDismissPendingUnopenedRequest={() => setPendingUnopenedRequest(null)}
-            onOpenRequestedSession={handleOpenRequestedSessionInMultiAgent}
+            liveSessionId={streamExecutorId ? streamSessionId : null}
+            linkUp={workspace.link === 'live'}
+            drafts={sessionDrafts}
             onDraftChange={handleDraftChange}
-            onFocusPanel={handleFocusMultiAgentPanel}
-            onAssignPanelSession={handleAssignPanelSession}
-            onReorderPanel={handleReorderPanel}
-            onClosePanel={handleClosePanel}
-            onAddSessionToWorkspace={handleAddSessionToWorkspace}
-            onRemoveSessionFromWorkspace={handleRemoveSessionFromWorkspace}
-            onToggleFocusPanel={handleToggleFocusPanel}
-            onFocusRequestInSession={(req) => {
-              setSelectedRequestId(req.id);
-              setScrollTrigger((n) => n + 1);
-            }}
-            onOpenOrganization={() => {
-              setAttentionOpen(false);
-              setTopSection('organization');
-            }}
             onSendMessage={handleSendMessage}
+            sending={sending}
+            sendError={(id) => sessionErrors[id] ?? null}
+            dockFor={dockFor}
+            onOpenComms={openCommunication}
+            onOpenOffice={openOffice}
             onPermissionDecision={handlePermissionDecision}
             onUserInputReply={handleUserInputReply}
             onResolveBlockedRequest={handleResolveBlockedRequest}
@@ -1394,19 +1390,14 @@ export default function App() {
               setInspectorOpen(true);
               setSplitView(true);
             }}
-            onOpenCommunication={(id) => {
-              setActiveSessionId(id);
-              setComposingNew(false);
-              setActionError(null);
-              if (window.innerWidth < 768) setCommNavigatorOpen(false);
-              setWorkspaceTab('communication');
-            }}
+            onOpenCommunication={openCommunication}
             onOpenAttention={(id) => openFromNotification.current(id)}
             workItems={uiWorkItems}
           />
 
           {inspectorOpen && activeSession && (
             <InspectorPanel
+              sending={Boolean(sending[activeSession.id])}
               session={activeSession}
               currentUsername={dataset.account.username}
               activeTab={inspectorTab}
@@ -1438,6 +1429,7 @@ export default function App() {
       {releaseFor && (
         <QuotaReleaseDialog
           requestId={releaseFor}
+          old={oldData}
           onClose={() => setReleaseFor(null)}
           onDone={() => {
             const sessionId = attention.find((i) => i.id === releaseFor)?.session_id;

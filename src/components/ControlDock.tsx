@@ -1,6 +1,7 @@
 // E05.07: the control dock. One component for Comms and for the inspector of the Office, so that a
 // session is read and controlled the same way in both. It offers only what the server can do; the
 // reason a control cannot be used is written next to it.
+import { useId } from 'react';
 import { BellRing, Info, ListX, Loader2, RefreshCw, Square, Wrench } from 'lucide-react';
 import type { AgentSession, AttentionRequest } from '../types/agentHq';
 import type { ControlState } from '../lib/controls';
@@ -22,6 +23,8 @@ interface Props extends DockHandlers {
   session: AgentSession;
   attentionRequests: AttentionRequest[];
   onDetails: () => void;
+  /** A dock for a small panel (E05.06). */
+  dense?: boolean;
 }
 
 const BUTTON = 'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
@@ -29,7 +32,9 @@ const PLAIN = `${BUTTON} bg-[#122232] hover:bg-hq-steel border-hq-gunmetal/70 te
 const RED = `${BUTTON} bg-[#261216] hover:bg-[#341a1f] border-hq-red/55 text-[#FF8A7A]`;
 const AMBER = `${BUTTON} bg-[#2A2212] hover:bg-[#3a2f17] border-amber-500/60 text-amber-300`;
 
-export function ControlDock({ session, attentionRequests, busy, onStop, onCheck, onReply, onAttention, onDetails }: Props) {
+export function ControlDock({ session, attentionRequests, busy, onStop, onCheck, onReply, onAttention, onDetails, dense = false }: Props) {
+  // One dock per panel: the reason of one is not read out for the button of another.
+  const whyId = useId();
   const runtime = session.runtime;
   if (!runtime) return null;
   const c = runtime.control;
@@ -54,14 +59,18 @@ export function ControlDock({ session, attentionRequests, busy, onStop, onCheck,
       data-state={c.kind}
       role="region"
       aria-label="Kontrol sesi"
-      className="shrink-0 max-h-[46%] overflow-y-auto border-t border-hq-gunmetal/55 bg-[#0B1622]"
+      className={`shrink-0 overflow-y-auto border-t border-hq-gunmetal/55 bg-[#0B1622] ${dense ? 'max-h-[75%]' : 'max-h-[46%]'}`}
     >
-      <div className="max-w-3xl mx-auto px-3.5 py-2 space-y-2">
+      <div className={`max-w-3xl mx-auto space-y-2 ${dense ? 'px-2 py-1.5' : 'px-3.5 py-2'}`}>
         <RuntimePermissionCards
+          key={session.id}
           permissions={runtime.pendingPermissions}
-          busy={busy?.startsWith('reply') ?? false}
+          // Any command of this session under way: a decision pressed now would be dropped.
+          busy={busy !== null && busy !== 'send' && busy !== 'other'}
           deciding={c.deciding ?? (busy?.startsWith('reply:') ? busy.slice(6) : null)}
           approveBlock={c.approveBlock}
+          dense={dense}
+          asker={`${session.agentName} · ${session.project}`}
           onReply={(requestId, decision) => onReply(session.id, requestId, decision)}
         />
 
@@ -98,7 +107,7 @@ export function ControlDock({ session, attentionRequests, busy, onStop, onCheck,
         })}
 
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <dl data-dock-facts className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono min-w-0">
+          <dl data-dock-facts hidden={dense} className="flex [&[hidden]]:hidden flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono min-w-0">
             {facts.map(([name, value, warn]) => (
               <div key={name} className="flex items-center gap-1">
                 <dt className="text-hq-muted">{name}:</dt>
@@ -113,7 +122,7 @@ export function ControlDock({ session, attentionRequests, busy, onStop, onCheck,
                 type="button"
                 className={RED}
                 disabled={busy !== null || c.stop.disabled !== null}
-                aria-describedby={c.stop.disabled ? 'dock-why' : undefined}
+                aria-describedby={c.stop.disabled ? whyId : undefined}
                 onClick={() => onStop(session.id, c.attemptId, false, c.again)}
               >
                 {stopping ? <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" /> : <Square aria-hidden="true" className="w-3.5 h-3.5" />}
@@ -149,7 +158,7 @@ export function ControlDock({ session, attentionRequests, busy, onStop, onCheck,
         </div>
 
         {(why || c.note) && (
-          <p id="dock-why" data-dock-note className="text-[11.5px] leading-snug text-hq-platinum/80">
+          <p id={whyId} data-dock-note className="text-[11.5px] leading-snug text-hq-platinum/80">
             {[why, c.note].filter(Boolean).join(' ')}
           </p>
         )}

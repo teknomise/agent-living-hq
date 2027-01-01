@@ -11,10 +11,8 @@ import {
   applyResolveBlockedRequest,
   applyUserInputReply,
   applyWorkReviewDecision,
-  buildInitialPanels,
   canApproveWorkItem,
   cloneDataset,
-  getVisiblePanelLimit,
   markMessageDelivered,
   markRequestProcessing,
 } from '../src/lib/workspace';
@@ -41,21 +39,6 @@ test('cloneDataset produces a deep copy', () => {
   copy.sessions[0].timeline.pop();
   copy.attentionRequests[0].status = 'rejected';
   assert.notDeepEqual(copy, original);
-});
-
-test('buildInitialPanels picks active sessions up to maxCount and falls back to first sessions', () => {
-  const panels = buildInitialPanels(seed(), 4);
-  assert.equal(panels.length, 4);
-  assert.ok(panels[0].panelId.includes(DEMO_WORKSPACE_SEED.sessions[0].id.slice(0, 8)));
-  const ids = panels.map((p) => p.panelId);
-  assert.equal(new Set(ids).size, ids.length);
-});
-
-test('getVisiblePanelLimit maps layouts', () => {
-  assert.equal(getVisiblePanelLimit('focus'), 1);
-  assert.equal(getVisiblePanelLimit('dual'), 2);
-  assert.equal(getVisiblePanelLimit('quad'), 4);
-  assert.equal(getVisiblePanelLimit('six'), 6);
 });
 
 /* ---------- permission ---------- */
@@ -333,7 +316,7 @@ test('getCurrentViewSummary covers workspace modes', () => {
     splitView: true,
     inspectorOpen: true,
     commNavigatorOpen: true,
-    multiAgentLayout: 'quad' as const,
+    multiAgentMode: 'grid' as const,
   };
   assert.equal(getCurrentViewSummary(base), 'Split');
   assert.equal(getCurrentViewSummary({ ...base, inspectorOpen: false, splitView: false }), 'Full');
@@ -346,10 +329,10 @@ test('getCurrentViewSummary covers workspace modes', () => {
     getCurrentViewSummary({ ...base, workspaceTab: 'communication', commNavigatorOpen: true, inspectorOpen: false }),
     'Split'
   );
-  assert.equal(getCurrentViewSummary({ ...base, workspaceTab: 'multi-agent' }), 'Quad');
-  assert.equal(getCurrentViewSummary({ ...base, workspaceTab: 'multi-agent', multiAgentLayout: 'six' }), 'Six');
-  assert.equal(getCurrentViewSummary({ ...base, workspaceTab: 'multi-agent', multiAgentLayout: 'dual' }), 'Dual');
-  assert.equal(getCurrentViewSummary({ ...base, workspaceTab: 'multi-agent', multiAgentLayout: 'focus' }), 'Focus');
+  assert.equal(getCurrentViewSummary({ ...base, workspaceTab: 'multi-agent' }), 'Grid');
+  assert.equal(getCurrentViewSummary({ ...base, workspaceTab: 'multi-agent', multiAgentMode: 'grid' }), 'Grid');
+  assert.equal(getCurrentViewSummary({ ...base, workspaceTab: 'multi-agent', multiAgentMode: 'split' }), 'Split');
+  assert.equal(getCurrentViewSummary({ ...base, workspaceTab: 'multi-agent', multiAgentMode: 'focus' }), 'Focus');
   assert.equal(getCurrentViewSummary({ ...base, topSection: 'organization' }), 'Overview');
   assert.equal(getCurrentViewSummary({ ...base, topSection: 'organization', orgTab: 'people' }), 'People');
   assert.equal(getCurrentViewSummary({ ...base, topSection: 'organization', orgTab: 'agents' }), 'Agents');

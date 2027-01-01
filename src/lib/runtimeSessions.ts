@@ -8,7 +8,7 @@ import type {
   ToolActivity,
   TurnNotice,
 } from '../types/agentHq';
-import type { ServerAttempt, ServerSession } from './api';
+import type { ServerAttempt, ServerPermission, ServerSession } from './api';
 import type { LiveStreamState } from './liveStream';
 import { parseOpenCodeOutput } from './opencodeEvents';
 import { controlState, quotaControl, staleControl } from './controls';
@@ -198,11 +198,32 @@ export function runtimeIdentity(session: ServerSession): RuntimeIdentity {
           id: p.id,
           action: p.action,
           resources: p.resources ?? [],
-          patch: p.metadata?.files?.find((f) => typeof f.patch === 'string')?.patch ?? null,
+          patch: patchOf(p),
+          extra: extraOf(p),
           message: p.message ?? null,
         }))
       : [],
   };
+}
+
+/** Every file of the request with its change; a file without one is named as such. */
+function patchOf(p: ServerPermission): string | null {
+  const files = p.metadata?.files ?? [];
+  const given = files.filter((f) => typeof f.patch === 'string' && f.patch);
+  if (given.length === 0) return null;
+  if (files.length === 1) return given[0].patch!;
+  return files
+    .map((f) => `── ${f.file ?? '(berkas tanpa nama)'}\n${typeof f.patch === 'string' && f.patch ? f.patch : '(isi perubahan tidak disertakan)'}`)
+    .join('\n');
+}
+
+/** What the card would otherwise leave out. A value that only repeats the request is not shown twice. */
+function extraOf(p: ServerPermission): string | null {
+  const said = [...(p.resources ?? []), p.message];
+  const rest = Object.entries(p.metadata ?? {}).filter(
+    ([name, value]) => !(name === 'files' && patchOf(p)) && !(typeof value === 'string' && said.includes(value)),
+  );
+  return rest.length === 0 ? null : JSON.stringify(Object.fromEntries(rest), null, 2);
 }
 
 function terminalNote(attempt: ServerAttempt): string | null {

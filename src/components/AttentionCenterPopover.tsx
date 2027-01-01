@@ -1,3 +1,4 @@
+import { oneClick, useUnsteady } from './steady';
 import { useState, type ReactNode } from 'react';
 import { Shield, X, ChevronRight, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { AttentionRequest } from '../types/agentHq';
@@ -23,8 +24,9 @@ interface AttentionCenterPopoverProps {
 
 export type AttentionAction = 'approve_once' | 'reject' | 'acknowledge' | 'dismiss' | 'retry_now';
 
-const ACTION_LABEL: Record<Exclude<AttentionAction, 'acknowledge'>, string> = {
-  approve_once: 'Izinkan sekali',
+// Allowing is not offered here: this list does not hold what would be changed. The request is opened
+// and decided where it can be read.
+const ACTION_LABEL: Record<Exclude<AttentionAction, 'acknowledge' | 'approve_once'>, string> = {
   reject: 'Tolak',
   retry_now: 'Coba lagi',
   dismiss: 'Tandai sudah ditangani',
@@ -118,7 +120,7 @@ function AttentionRequestItem({
               type="button"
               disabled={busy}
               className={button}
-              onClick={() => onAction(request.id, action)}
+              onClick={oneClick(() => onAction(request.id, action))}
             >
               {ACTION_LABEL[action]}
             </button>
@@ -128,7 +130,7 @@ function AttentionRequestItem({
               type="button"
               disabled={busy}
               className={button}
-              onClick={() => onAction(request.id, 'acknowledge')}
+              onClick={oneClick(() => onAction(request.id, 'acknowledge'))}
             >
               Sudah saya lihat
             </button>
@@ -152,6 +154,8 @@ function AttentionRequestList({
   selectedRequestId: string | null;
   onSelectRequest: (req: AttentionRequest) => void;
 }) {
+  // An answered request leaves and the next one slides up.
+  const unsteady = useUnsteady(items.map((i) => i.id).join(' '));
   if (items.length === 0) {
     return (
       <div className="py-8 px-4 text-center space-y-2">
@@ -173,7 +177,7 @@ function AttentionRequestList({
           isSelected={selectedRequestId === req.id}
           onSelect={() => onSelectRequest(req)}
           onAction={onAction}
-          busy={busy}
+          busy={busy || unsteady}
         />
       ))}
     </div>

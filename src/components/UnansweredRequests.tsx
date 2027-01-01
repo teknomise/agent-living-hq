@@ -5,10 +5,12 @@ interface Props {
   busy: boolean;
   onRetry: (request: Unanswered) => void;
   onDiscard: (request: Unanswered) => void;
+  /** The agent of a session, so that it is said which one an instruction was for. */
+  nameOf?: (sessionId: string) => string | undefined;
 }
 
 /** What was sent and not answered, also before a reload (E0403-R2). Sending it again is the same request. */
-export function UnansweredRequests({ requests, busy, onRetry, onDiscard }: Props) {
+export function UnansweredRequests({ requests, busy, onRetry, onDiscard, nameOf }: Props) {
   if (requests.length === 0) return null;
   const button =
     'rounded-md border border-amber-500/60 px-2.5 py-1 text-[12px] font-medium text-amber-300 hover:bg-amber-500/10 disabled:opacity-50';
@@ -17,7 +19,7 @@ export function UnansweredRequests({ requests, busy, onRetry, onDiscard }: Props
       {requests.map((r) => (
         <div key={r.id} data-client-request-id={r.id} className="flex flex-wrap items-center gap-2 text-[12px] text-slate-100">
           <span className="min-w-0 flex-1 truncate">
-            ⚠️ Belum diketahui hasilnya: {r.parts[0] === 'create' ? 'sesi baru' : 'instruksi lanjutan'} “{String(r.parts[2])}”
+            ⚠️ Belum diketahui hasilnya: {r.parts[0] === 'create' ? 'sesi baru' : `instruksi untuk ${nameOf?.(String(r.parts[1])) ?? 'sesi yang belum dimuat'}`} “{String(r.parts[2])}”
           </span>
           <button type="button" disabled={busy} className={button} onClick={() => onRetry(r)}>
             Kirim ulang (permintaan yang sama)

@@ -62,6 +62,8 @@ interface CommunicationWorkspaceProps extends RequestDecisionActions {
   sendError?: string | null;
   /** E05.07: the commands of the control dock of a runtime session. */
   dock?: DockHandlers;
+  /** An instruction to the open session is under way. */
+  sending?: boolean;
   /** The session that was open is still being read: nothing else is shown in its place. */
   loading?: boolean;
   /** E03: when present, replaces the conversation area with the new-session form. */
@@ -89,6 +91,7 @@ export function CommunicationWorkspace({
   onSendMessage,
   sendError,
   dock,
+  sending = false,
   newSession,
   loading = false,
   onPermissionDecision,
@@ -262,6 +265,7 @@ export function CommunicationWorkspace({
           draft={draft}
           onDraftChange={onDraftChange}
           onSendMessage={onSendMessage}
+          sending={sending}
         />
       </section>
 
@@ -430,7 +434,7 @@ export function SessionContextInspector({
               </div>
             </div>
 
-            {session.runtime && <ContinuityPanel sessionId={session.id} />}
+            {session.runtime && <ContinuityPanel sessionId={session.id} old={session.runtime?.control.data === 'Lama'} />}
 
             {/* Unresolved Attention Items for This Session */}
             <div className="space-y-2">

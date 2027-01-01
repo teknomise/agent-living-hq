@@ -612,6 +612,8 @@ interface MessageComposerProps {
   onDraftChange?: (sessionId: string, next: SessionDraftState) => void;
   /** A promise = the answer of the server is awaited, and the caller keeps the draft until then. */
   onSendMessage: (sessionId: string, text: string) => void | Promise<unknown>;
+  /** An instruction to this session is under way, also one sent before this box was shown. */
+  sending?: boolean;
 }
 
 export function MessageComposer({
@@ -621,6 +623,7 @@ export function MessageComposer({
   draft,
   onDraftChange,
   onSendMessage,
+  sending: underWay = false,
 }: MessageComposerProps) {
   const [localDraft, setLocalDraft] = useState<SessionDraftState>({
     text: '',
@@ -642,12 +645,12 @@ export function MessageComposer({
   // One press, one instruction: nothing more leaves for this session until the answer is here.
   const inFlight = useRef(new Set<string>());
   const [, setSentCount] = useState(0);
-  const sending = inFlight.current.has(session.id);
+  const sending = underWay || inFlight.current.has(session.id);
   const canSend = !sending && Boolean(activeDraft.text.trim());
 
   const handleSubmit = () => {
     const sessionId = session.id;
-    if (isReadOnly || !canSend || inFlight.current.has(sessionId)) return;
+    if (isReadOnly || !canSend || underWay || inFlight.current.has(sessionId)) return;
     inFlight.current.add(sessionId);
     setSentCount((n) => n + 1);
     const answer = onSendMessage(sessionId, activeDraft.text.trim());

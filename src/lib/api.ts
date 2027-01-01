@@ -241,6 +241,8 @@ export interface ServerSession {
   lifecycle?: ServerLifecycle | null;
   /** E04.06: the latest command of this session, from the command ledger. */
   command?: { type: string; state: string; attempt_id: string | null; target: string | null } | null;
+  /** Summaries only: where the latest attempt's resource reservation stands. */
+  reservation?: string | null;
   resources?: ServerAttemptResources | null;
   queue?: ServerQueue | null;
   workspace_reservation?: ServerWorkspaceReservation | null;

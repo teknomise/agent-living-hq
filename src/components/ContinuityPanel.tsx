@@ -9,7 +9,7 @@ const button =
   'rounded-md border border-hq-gunmetal/70 px-3 py-1.5 text-[12px] font-medium text-hq-platinum hover:bg-hq-steel disabled:opacity-50';
 
 /** Where the work stands, what was last written down, and what can be done now (E04.08, E04.09). */
-export function ContinuityPanel({ sessionId }: { sessionId: string }) {
+export function ContinuityPanel({ sessionId, old = false }: { sessionId: string; old?: boolean }) {
   const [view, setView] = useState<ServerContinuity | null>(null);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
@@ -108,8 +108,9 @@ export function ContinuityPanel({ sessionId }: { sessionId: string }) {
       ))}
       {view && !problem && panelButtons(view).length > 0 && (
         <div className="flex flex-wrap gap-2">
+          {/* On old data: looking again and stopping what is left, both checked by the server. */}
           {panelButtons(view).map((b) => (
-            <button key={b.action} type="button" disabled={busy} className={button} onClick={() => void act(b.action)}>
+            <button key={b.action} type="button" disabled={busy || (old && b.action !== 'check_again' && b.action !== 'stop_leftovers')} className={button} onClick={() => void act(b.action)}>
               {b.label}
             </button>
           ))}

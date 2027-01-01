@@ -6,7 +6,7 @@ import type { ServerAttempt, ServerLifecycle, ServerSession } from '../src/lib/a
 import { parseOpenCodeOutput } from '../src/lib/opencodeEvents';
 import { initialLiveState } from '../src/lib/liveStream';
 import { asStale, toAgentSession } from '../src/lib/runtimeSessions';
-import { controlState } from '../src/lib/controls';
+import { controlState, commandUnderWay } from '../src/lib/controls';
 import { ApiError } from '../src/lib/api';
 import { RequestIds, answerLost, outcomeUnknown, provenNothingRan } from '../src/lib/requestIds';
 import { forgetSend, loadSends, rememberSend } from '../src/lib/conversation';
@@ -308,4 +308,19 @@ test('a code that says nothing ran is told apart from an unknown outcome', () =>
   assert.equal(provenNothingRan(new ApiError(502, 'NOT_SPAWNED', 'x')), true);
   assert.equal(provenNothingRan(new ApiError(502, 'UPSTREAM', 'x')), false);
   assert.equal(provenNothingRan(new ApiError(0, 'NETWORK_ERROR', 'x')), false);
+});
+
+test('old data: the queue cannot be left, since the instruction may run by now', () => {
+  const s = asStale(running('', { status: 'queued', lifecycle: life('queued') }));
+  assert.equal(s.runtime!.control.kind, 'queued');
+  assert.match(s.runtime!.control.cancelQueue!.disabled!, /mungkin sudah berjalan/);
+});
+
+test('a stop or a decision without a result is looked at again; a queued instruction is not', () => {
+  const with_ = (type: string, state: string) => ({ command: { type, state, attempt_id: 'a', target: null } }) as never;
+  assert.deepEqual(['ACCEPTED', 'DISPATCHED', 'ACKNOWLEDGED', 'COMPLETED', 'REJECTED', 'UNCERTAIN'].map((s) => commandUnderWay(with_('session.stop', s))), [true, true, true, false, false, false]);
+  assert.equal(commandUnderWay(with_('session.permission', 'DISPATCHED')), true);
+  assert.equal(commandUnderWay(with_('session.send', 'ACCEPTED')), false);
+  assert.equal(commandUnderWay(with_('session.create', 'ACCEPTED')), false);
+  assert.equal(commandUnderWay(undefined), false);
 });
