@@ -13,6 +13,7 @@ use agent_hq_backend::framing::{read_frame, write_frame};
 use agent_hq_backend::journal::Journal;
 use agent_hq_backend::ledger::payload_hash;
 use agent_hq_backend::liveness::{retry_pause_ms, ExecutorSeen, Link};
+use agent_hq_backend::logout_hold::LogoutHold;
 use agent_hq_backend::procfs;
 use agent_hq_backend::revocation::Decision;
 use argon2::password_hash::SaltString;
@@ -76,7 +77,12 @@ struct AppState {
     owners: Arc<Mutex<HashMap<String, String>>>,   // session_id -> principal
     grants: Arc<Mutex<HashMap<String, HashSet<String>>>>, // session_id -> reader principals
     revisions: Arc<Mutex<HashMap<String, i64>>>,   // session_id -> permission_revision
-    revoked: Arc<Mutex<HashSet<String>>>,          // principals
+    /// E05.5.1: logins whose end the database has not taken. They are refused, also after a
+    /// restart, and offered to the database until it has them.
+    ended_logins: Arc<LogoutHold>,
+    /// Moves when a login ends, so that open streams look again at once.
+    auth_epoch: Arc<AtomicU64>,
+    revoked: Arc<Mutex<HashSet<String>>>, // principals
     tokens: Arc<HashMap<String, (String, Option<u64>)>>, // principal -> (token, expiry_ms)
     journal: Option<Arc<Journal>>,
     queue_cap: usize,
@@ -277,6 +283,16 @@ async fn authenticate_request(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<(String, bool), (StatusCode, Value)> {
+    authenticate_login(state, headers)
+        .await
+        .map(|(principal, via_cookie, _)| (principal, via_cookie))
+}
+
+/// The same, with the time at which a login of the session table runs out.
+async fn authenticate_login(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(String, bool, Option<u64>), (StatusCode, Value)> {
     if let Some(token) = cookie_token(headers) {
         let Some(journal) = &state.journal else {
             return Err((
@@ -285,12 +301,23 @@ async fn authenticate_request(
             ));
         };
         let token_hash = sha256_hex(&token);
+        if state.ended_logins.refuses(&token_hash, None, now_ms()) {
+            return Err(logout_not_confirmed());
+        }
         match journal.get_session(&token_hash).await {
             Ok(Some(session)) if is_revoked(state, &session.principal) => {
                 return Err(revoked_answer())
             }
             Ok(Some(session)) if !session.revoked && (session.expires_ms as u64) > now_ms() => {
-                return Ok((session.principal, true));
+                let expires = Some(session.expires_ms as u64);
+                if state.ended_logins.refuses(&token_hash, expires, now_ms()) {
+                    return Err(logout_not_confirmed());
+                }
+                state
+                    .ended_logins
+                    .seen(&token_hash, session.expires_ms as u64, now_ms());
+                same_account_as_shown(headers, &session.principal)?;
+                return Ok((session.principal, true, Some(session.expires_ms as u64)));
             }
             Ok(_) => {
                 return Err((
@@ -314,8 +341,190 @@ async fn authenticate_request(
     }
     match by_token {
         Ok(principal) if is_revoked(state, &principal) => Err(revoked_answer()),
-        Ok(principal) => Ok((principal, false)),
+        Ok(principal) => {
+            same_account_as_shown(headers, &principal)?;
+            Ok((principal, false, None))
+        }
         Err(err) => Err(err),
+    }
+}
+
+/// The account a page shows, as it names it itself (percent-encoded).
+const SHOWN_ACCOUNT: &str = "x-ahq-principal";
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let pair = (bytes[i] == b'%')
+            .then(|| text.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match pair {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A page that says whose data it shows is only served while the login is that account's: the
+/// cookie is shared by all tabs, and another tab may have signed in as somebody else.
+fn same_account_as_shown(headers: &HeaderMap, principal: &str) -> Result<(), (StatusCode, Value)> {
+    let shown = headers
+        .get(SHOWN_ACCOUNT)
+        .map(|v| percent_decode(v.to_str().unwrap_or("")));
+    match shown {
+        Some(shown) if shown != principal => Err((
+            StatusCode::CONFLICT,
+            json!({"error": "this browser is signed in as another account", "error_code": "IDENTITY_CHANGED"}),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// How often what the database has not taken is offered to it again.
+const STORE_LOGOUTS_AGAIN: Duration = Duration::from_secs(2);
+
+/// Where logouts wait that the database has not taken: `AHQ_STATE_DIR`, else the user's state
+/// folder. It is this Control Plane's alone.
+fn state_folder() -> Option<std::path::PathBuf> {
+    let set = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    set("AHQ_STATE_DIR")
+        .map(Into::into)
+        .or_else(|| set("XDG_STATE_HOME").map(|dir| std::path::PathBuf::from(dir).join("agent-hq")))
+        .or_else(|| {
+            set("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state/agent-hq"))
+        })
+}
+
+fn open_logout_hold() -> LogoutHold {
+    // One record per database: two Control Planes of one user do not share.
+    let part = |names: [&str; 2]| -> String {
+        let value = names.iter().find_map(|n| std::env::var(n).ok());
+        let value = value.unwrap_or_default();
+        value
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect()
+    };
+    let name = format!(
+        "logouts-{}-{}.json",
+        part(["AHQ_SURREAL_NS", "POC07_SURREAL_NS"]),
+        part(["AHQ_SURREAL_DB", "POC07_SURREAL_DB"])
+    );
+    let folder = state_folder();
+    match LogoutHold::open(folder.as_deref(), &name, SESSION_TTL_MS as u64, now_ms()) {
+        Ok(hold) => hold,
+        Err(e) => {
+            eprintln!(
+                "[agent-hq-server] FATAL: the record of unstored logouts cannot be read: {e}"
+            );
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Tell the database what it has not taken yet, until it has.
+fn spawn_logout_store(state: AppState) {
+    let Some(journal) = state.journal.clone() else {
+        return;
+    };
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(STORE_LOGOUTS_AGAIN).await;
+            let (hashes, up_to) = state.ended_logins.waiting(now_ms());
+            if let Some(up_to) = up_to {
+                if journal
+                    .revoke_sessions_expiring_by(up_to as i64)
+                    .await
+                    .is_ok()
+                {
+                    state.ended_logins.cutoff_stored(up_to);
+                }
+            }
+            for hash in hashes {
+                if journal.revoke_session_by_hash(&hash).await.is_err() {
+                    break;
+                }
+                state.ended_logins.release(&hash);
+            }
+        }
+    });
+}
+
+fn logout_not_confirmed() -> (StatusCode, Value) {
+    (
+        StatusCode::UNAUTHORIZED,
+        json!({"error": "logout not yet confirmed", "error_code": "LOGOUT_UNCONFIRMED"}),
+    )
+}
+
+fn logins_changed(state: &AppState) {
+    state.auth_epoch.fetch_add(1, Ordering::SeqCst);
+}
+
+/// How long a stream may go on the last look at its login. Endings made by this process are seen
+/// at once and an expiry at its time; this is for a row changed beside it.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+
+/// Whether the login a stream was opened with still stands, asked before every frame without
+/// reading the database for every frame.
+struct LoginWatch {
+    headers: HeaderMap,
+    principal: String,
+    epoch: u64,
+    /// The execution the stream reads: its workspace is looked at with the login.
+    execution: Option<String>,
+    looked: Option<Instant>,
+    expires_ms: Option<u64>,
+}
+
+impl LoginWatch {
+    fn new(headers: HeaderMap, principal: String) -> Self {
+        Self {
+            headers,
+            principal,
+            epoch: 0,
+            execution: None,
+            looked: None,
+            expires_ms: None,
+        }
+    }
+
+    async fn stands(&mut self, state: &AppState) -> bool {
+        // Read first: an ending that happens during the look is looked at again.
+        let epoch = state.auth_epoch.load(Ordering::SeqCst);
+        if is_revoked(state, &self.principal) {
+            return false;
+        }
+        let fresh = self.epoch == epoch
+            && self.looked.is_some_and(|at| at.elapsed() < LOOK_AGAIN)
+            && self.expires_ms.is_none_or(|at| at > now_ms());
+        if fresh {
+            return true;
+        }
+        match authenticate_login(state, &self.headers).await {
+            Ok((who, _, expires_ms)) if who == self.principal => {
+                if let Some(execution) = &self.execution {
+                    if execution_withdrawn(state, execution).await {
+                        return false;
+                    }
+                }
+                self.epoch = epoch;
+                self.looked = Some(Instant::now());
+                self.expires_ms = expires_ms;
+                true
+            }
+            _ => false,
+        }
     }
 }
 
@@ -1056,6 +1265,9 @@ async fn authorize_session(
     }
     check_permission_header(state, headers, session_id)?;
     let owner = resolve_owner(state, session_id).await;
+    if owner.is_some() && execution_withdrawn(state, session_id).await {
+        return Err(workspace_withdrawn_answer());
+    }
     match owner {
         Some(owner) if owner == principal => Ok(principal),
         Some(_) => {
@@ -1166,6 +1378,15 @@ async fn query_by_command(
             StatusCode::FORBIDDEN,
             Json(json!({"error": "command owned by another principal", "error_code": "FORBIDDEN"})),
         );
+    }
+    if !intent.workspace_id.is_empty()
+        && journal
+            .workspace_taken(&principal, &intent.workspace_id)
+            .await
+            .unwrap_or(true)
+    {
+        let (status, body) = workspace_withdrawn_answer();
+        return (status, Json(body));
     }
     if intent.session_id.is_empty() {
         // Intent durable, dispatch outcome not yet evidenced: honest UNKNOWN.
@@ -1440,8 +1661,23 @@ async fn login_handler(
         return (status, Json(body)).into_response();
     }
     let principal = req.principal.clone();
-    // Rotation: revoke any previous sessions for this principal.
-    let _ = journal.revoke_user_sessions(&principal).await;
+    // Rotation: revoke any previous sessions for this principal, and the login whose cookie the
+    // browser is about to replace, whoever it belongs to. Not ended means not signed in.
+    let mut ended = journal.revoke_user_sessions(&principal).await;
+    if let Some(old) = cookie_token(&headers) {
+        ended = ended.and(journal.revoke_session_by_hash(&sha256_hex(&old)).await);
+    }
+    logins_changed(&state);
+    if let Err(err) = ended {
+        eprintln!("[agent-hq-server] earlier logins not ended: {err}");
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(
+                json!({"error": "session store unavailable", "error_code": "JOURNAL_UNAVAILABLE"}),
+            ),
+        )
+            .into_response();
+    }
     let token = random_hex(32);
     let expires_ms = now_ms() as i64 + SESSION_TTL_MS;
     if let Err(err) = journal
@@ -1463,18 +1699,93 @@ async fn login_handler(
     response
 }
 
+/// A logout is answered as done only when the stored login is known to have ended. A failed one
+/// keeps the cookie, so that the same request can finish it, and this process refuses the login
+/// meanwhile. It ends a login only: executions, queue and reservations go on.
 async fn logout_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let (_principal, via_cookie) = match authenticate_request(&state, &headers).await {
-        Ok(pair) => pair,
-        Err(e) => return (e.0, Json(e.1)).into_response(),
+    // Finished also when the browser goes away: a logout asked for is not left half done.
+    tokio::spawn(logout_now(state, headers))
+        .await
+        .unwrap_or_else(|e| {
+            eprintln!("[agent-hq-server] logout task ended abnormally: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        })
+}
+
+async fn logout_now(state: AppState, headers: HeaderMap) -> Response {
+    let Some(token) = cookie_token(&headers) else {
+        // No browser login to end (a static token is not a session).
+        return match authenticate_request(&state, &headers).await {
+            Ok(_) => Json(json!({"logged_out": true})).into_response(),
+            Err(e) => (e.0, Json(e.1)).into_response(),
+        };
     };
-    if via_cookie {
-        if let Some(token) = cookie_token(&headers) {
-            if let Some(journal) = &state.journal {
-                let _ = journal.revoke_session_by_hash(&sha256_hex(&token)).await;
+    if let Err(e) = require_csrf(&headers, true) {
+        return (e.0, Json(e.1)).into_response();
+    }
+    let token_hash = sha256_hex(&token);
+    let hold = &state.ended_logins;
+    // Written down before the database is asked: a crash from here on does not lose it.
+    let held = hold.record(&token_hash, now_ms());
+    // Refused from now on, whatever becomes of the write.
+    let refuse = || {
+        let kept = hold.enforce(&token_hash, now_ms());
+        logins_changed(&state);
+        kept
+    };
+    let unconfirmed = |held: bool| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(
+                json!({"error": "logout not confirmed", "error_code": "LOGOUT_UNCONFIRMED", "held": held}),
+            ),
+        )
+            .into_response()
+    };
+    let Some(journal) = &state.journal else {
+        return unconfirmed(refuse());
+    };
+    match journal.get_session(&token_hash).await {
+        // A page that shows another account must not sign out the one that is here now.
+        Ok(Some(session)) if !session.revoked => {
+            // A real login: its logout is kept among those of real logins.
+            hold.seen(&token_hash, session.expires_ms as u64, now_ms());
+            if let Err(e) = same_account_as_shown(&headers, &session.principal) {
+                hold.withdraw(&token_hash);
+                return (e.0, Json(e.1)).into_response();
             }
         }
+        // Nothing to end. The cookie is not cleared: this answer may arrive after the browser was
+        // given a newer one, and a cookie nobody accepts does no harm.
+        Ok(_) => {
+            // Ended by now, also if an earlier write was never confirmed to this process.
+            hold.release(&token_hash);
+            return Json(json!({"logged_out": true})).into_response();
+        }
+        Err(err) => {
+            eprintln!("[agent-hq-server] logout not stored: {err}");
+            let kept = refuse();
+            // No room and nothing to ask: the login is not refused, so that is not claimed.
+            if !hold.refuses(&token_hash, None, now_ms()) {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(
+                        json!({"error": "session store unavailable", "error_code": "JOURNAL_UNAVAILABLE"}),
+                    ),
+                )
+                    .into_response();
+            }
+            return unconfirmed(kept);
+        }
     }
+    let held = refuse() || held;
+    if let Err(err) = journal.revoke_session_by_hash(&token_hash).await {
+        eprintln!("[agent-hq-server] logout not stored: {err}");
+        return unconfirmed(held);
+    }
+    // The database has it: nothing to remember here.
+    hold.release(&token_hash);
+    logins_changed(&state);
     let mut response = Json(json!({"logged_out": true})).into_response();
     if let Ok(value) = HeaderValue::from_str(&session_cookie("", 0)) {
         response.headers_mut().insert("set-cookie", value);
@@ -1788,6 +2099,7 @@ fn refuse_from_now(state: &AppState, principal: &str) -> usize {
         .lock()
         .expect("revoked mutex poisoned")
         .insert(principal.to_string());
+    logins_changed(state);
     let mut bumped = 0;
     let mut revisions = state.revisions.lock().expect("revisions mutex poisoned");
     let owners = state.owners.lock().expect("owners mutex poisoned");
@@ -1940,6 +2252,29 @@ fn forbidden(message: &str) -> (StatusCode, Json<Value>) {
     )
 }
 
+/// E05.5.1.1: whether the workspace the execution runs in was taken from the account that made
+/// it. Then nobody reads or commands it, a grant included. Not known is taken as taken.
+async fn execution_withdrawn(state: &AppState, execution: &str) -> bool {
+    let Some(journal) = &state.journal else {
+        return false;
+    };
+    match journal.command_of_execution(execution).await {
+        Ok(Some(c)) if !c.workspace_id.is_empty() => journal
+            .workspace_taken(&c.principal, &c.workspace_id)
+            .await
+            .unwrap_or(true),
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn workspace_withdrawn_answer() -> (StatusCode, Value) {
+    (
+        StatusCode::FORBIDDEN,
+        json!({"error": "the workspace of this execution is no longer yours", "error_code": "FORBIDDEN"}),
+    )
+}
+
 /// Let somebody read an execution: only its owner can.
 async fn admin_grant(
     State(state): State<AppState>,
@@ -2000,12 +2335,25 @@ async fn tell_changes(request: axum::extract::Request, next: axum::middleware::N
     response
 }
 
+/// A browser cannot add a header to a WebSocket: the account it shows comes in the address.
+fn name_shown_account(headers: &mut HeaderMap, params: &HashMap<String, String>) {
+    if let Some(shown) = params.get("principal") {
+        // Encoded again so that any name fits into a header.
+        let encoded: String = shown.bytes().map(|b| format!("%{b:02x}")).collect();
+        if let Ok(v) = HeaderValue::from_str(&encoded) {
+            headers.insert(SHOWN_ACCOUNT, v);
+        }
+    }
+}
+
 /// Everything the caller has, pushed as it changes. Same login and origin rules as `/ws`.
 async fn workspace_ws_handler(
     ws: WebSocketUpgrade,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
     State(state): State<AppState>,
 ) -> Response {
+    name_shown_account(&mut headers, &params);
     let (principal, via_cookie) = match authenticate_request(&state, &headers).await {
         Ok(pair) => pair,
         Err(e) => return (e.0, Json(e.1)).into_response(),
@@ -2039,6 +2387,7 @@ async fn ws_handler(
             }
         }
     }
+    name_shown_account(&mut effective_headers, &params);
     let (principal, via_cookie) = match authenticate_request(&state, &effective_headers).await {
         Ok(pair) => pair,
         Err(e) => return (e.0, Json(e.1)).into_response(),
@@ -2092,6 +2441,10 @@ async fn ws_handler(
         )
             .into_response();
     }
+    if execution_withdrawn(&state, &session_id).await {
+        let (status, body) = workspace_withdrawn_answer();
+        return (status, Json(body)).into_response();
+    }
     let after_seq: u64 = params
         .get("after_seq")
         .and_then(|v| v.parse().ok())
@@ -2100,19 +2453,37 @@ async fn ws_handler(
         .get("generation")
         .and_then(|v| v.parse().ok())
         .unwrap_or(1);
+    let mut watch = LoginWatch::new(effective_headers, principal.clone());
+    watch.execution = Some(session_id.clone());
     ws.on_upgrade(move |socket| {
-        handle_subscriber(socket, state, principal, session_id, after_seq, generation)
+        handle_subscriber(
+            socket, state, watch, principal, session_id, after_seq, generation,
+        )
     })
+}
+
+/// Still signed in, still allowed to read this execution, under the same permission revision.
+async fn may_still_read(
+    state: &AppState,
+    watch: &mut LoginWatch,
+    session_id: &str,
+    revision: i64,
+) -> bool {
+    can_read(state, &watch.principal, session_id)
+        && current_revision(state, session_id) == revision
+        && watch.stands(state).await
 }
 
 async fn handle_subscriber(
     mut socket: WebSocket,
     state: AppState,
+    mut watch: LoginWatch,
     principal: String,
     session_id: String,
     after_seq: u64,
     generation: u64,
 ) {
+    let revision = current_revision(&state, &session_id);
     state.subscribers.fetch_add(1, Ordering::SeqCst);
     // --- R1 consistent snapshot: the Executor's QueryState returns
     // (phase, output_tail, head_seq) captured under one entry lock,
@@ -2156,6 +2527,7 @@ async fn handle_subscriber(
         json!({
             "kind": "resync_required",
             "session_id": session_id,
+            "principal": principal,
             "generation": generation,
             "cursor": {"stream_seq": snapshot_head},
             "snapshot": {"phase": phase, "output_tail": output_tail, "opencode_session_id": opencode_session_id},
@@ -2164,6 +2536,7 @@ async fn handle_subscriber(
         json!({
             "kind": "snapshot",
             "session_id": session_id,
+            "principal": principal,
             "generation": 1,
             "cursor": {"stream_seq": snapshot_head},
             "phase": phase,
@@ -2171,10 +2544,12 @@ async fn handle_subscriber(
             "opencode_session_id": opencode_session_id,
         })
     };
-    if socket
-        .send(Message::Text(snapshot_msg.to_string().into()))
-        .await
-        .is_err()
+    // The queries above take time: the login may have ended during them.
+    if !may_still_read(&state, &mut watch, &session_id, revision).await
+        || socket
+            .send(Message::Text(snapshot_msg.to_string().into()))
+            .await
+            .is_err()
     {
         state.subscribers.fetch_sub(1, Ordering::SeqCst);
         return;
@@ -2340,7 +2715,26 @@ async fn handle_subscriber(
         }
     });
 
-    while let Some(text) = rx.recv().await {
+    loop {
+        let text = tokio::select! {
+            text = rx.recv() => match text {
+                Some(text) => text,
+                None => break,
+            },
+            // The browser says nothing; only its going away is of interest.
+            heard = socket.recv() => match heard {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => continue,
+            },
+        };
+        // Asked before each frame, so nothing that happened after an ending is sent.
+        if !may_still_read(&state, &mut watch, &session_id, revision).await {
+            if is_revoked(&state, &principal) {
+                let said = json!({"kind": "revoked"}).to_string();
+                let _ = socket.send(Message::Text(said.into())).await;
+            }
+            break;
+        }
         if socket.send(Message::Text(text.into())).await.is_err() {
             break;
         }
@@ -2587,6 +2981,8 @@ async fn main() {
         owners: Arc::new(Mutex::new(HashMap::new())),
         grants: Arc::new(Mutex::new(HashMap::new())),
         revisions: Arc::new(Mutex::new(HashMap::new())),
+        ended_logins: Arc::new(open_logout_hold()),
+        auth_epoch: Arc::new(AtomicU64::new(1)),
         revoked: Arc::new(Mutex::new(revoked)),
         tokens,
         journal,
@@ -2601,6 +2997,7 @@ async fn main() {
         login_attempts: Arc::new(Mutex::new(HashMap::new())),
     };
     spawn_heartbeat(state.clone());
+    spawn_logout_store(state.clone());
     // First of all: what was let go and never sent goes back to its place.
     app_stream::spawn_publisher(state.clone());
     queue_api::spawn_scheduler(state.clone()).await;

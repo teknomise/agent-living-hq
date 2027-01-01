@@ -149,6 +149,15 @@ impl Journal {
         self.attention_where("principal=$v", principal).await
     }
 
+    /// The same without what belongs to a session in a workspace the owner lost to another
+    /// (E05.5.1.1).
+    pub async fn attention_held_by(&self, principal: &str) -> Result<Vec<Attention>, DbError> {
+        let cond = "principal=$v AND hq_session_id NOT IN \
+             (SELECT VALUE sid FROM agent_session WHERE owner_principal=$v AND workspace_id IN \
+              (SELECT VALUE meta::id(id) FROM workspace WHERE owner_principal!=$v))";
+        self.attention_where(cond, principal).await
+    }
+
     pub async fn session_attention(&self, sid: &str) -> Result<Vec<Attention>, DbError> {
         self.attention_where("hq_session_id=$v", sid).await
     }

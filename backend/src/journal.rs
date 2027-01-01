@@ -345,6 +345,28 @@ impl Journal {
         Ok(())
     }
 
+    /// E05.5.1.1: every login that runs out by `expires_ms`.
+    pub async fn revoke_sessions_expiring_by(&self, expires_ms: i64) -> Result<(), String> {
+        self.client
+            .query("UPDATE auth_session SET revoked=true WHERE expires_ms <= $at RETURN NONE;")
+            .bind(("at", expires_ms))
+            .run()
+            .await?;
+        Ok(())
+    }
+
+    /// E05.5.1.1: whether the workspace was taken from the account, that is, it is another's now.
+    /// A workspace has one account, its owner. One that is gone altogether was taken from nobody:
+    /// what happened in it stays its account's to read (E04.06 N3).
+    pub async fn workspace_taken(
+        &self,
+        principal: &str,
+        workspace_id: &str,
+    ) -> Result<bool, DbError> {
+        let found = self.get_workspace(workspace_id).await?;
+        Ok(found.is_some_and(|w| w.owner_principal != principal))
+    }
+
     pub async fn revoke_user_sessions(&self, principal: &str) -> Result<(), String> {
         self
             .client

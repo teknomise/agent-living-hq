@@ -13,7 +13,7 @@ use super::queue_api::{own_position, queue_view, writer_view};
 use super::sessions_api::{
     activity_of, attempt_resources, journal_of, lifecycle_of, session_summary, ApiResult,
 };
-use super::{authenticate_request, is_revoked, AppState};
+use super::{is_revoked, AppState, LoginWatch};
 use agent_hq_backend::attention::{is_active, Attention};
 use agent_hq_backend::session_store::{AgentSessionOut, AttemptOut};
 use axum::{
@@ -93,6 +93,8 @@ pub(super) struct Projection {
     pub sessions: Vec<Value>,
     pub counts: Value,
     pub attention: Value,
+    /// Every session the account may see, listed here or not.
+    pub held: HashSet<String>,
     /// Where the next page starts; null = there is nothing older.
     pub next: Value,
 }
@@ -106,10 +108,10 @@ pub(super) async fn project(
     let journal = journal_of(state)?;
     let failed = super::sessions_api::journal_failure;
     let all = journal
-        .list_agent_sessions(principal)
+        .list_held_sessions(principal)
         .await
         .map_err(failed)?;
-    let items = journal.attention_of(principal).await.map_err(failed)?;
+    let items = journal.attention_held_by(principal).await.map_err(failed)?;
     let active: Vec<&Attention> = items.iter().filter(|i| is_active(&i.state)).collect();
 
     let mut next = Value::Null;
@@ -252,6 +254,7 @@ pub(super) async fn project(
         sessions,
         counts: counts(&all, &active),
         attention: attention_api::listing(&items),
+        held: all.iter().map(|s| s.sid.clone()).collect(),
         next,
     })
 }
@@ -272,6 +275,7 @@ struct Told {
     browsers: Vec<Browser>,
     sessions: HashMap<String, String>,
     ids: HashSet<String>,
+    held: HashSet<String>,
     counts: Value,
     attention: Value,
     executor: Value,
@@ -355,6 +359,36 @@ async fn publish(state: &AppState, principal: &str, told: &mut Told, newcomers: 
     };
     let executor = json!(super::executor_seen(state).link.as_str());
 
+    // A change tells what is new or different, never what is gone. A session the account may not
+    // see any more (E05.5.1.1) is taken from its browsers by saying the whole again.
+    // Looked at over all of them: a browser may have read further back than the stream tells.
+    if !told.held.is_subset(&view.held) {
+        told.browsers.retain_mut(|b| {
+            b.seq += 1;
+            let snapshot = json!({
+                "kind": "snapshot",
+                "principal": principal,
+                "seq": b.seq,
+                "sessions": view.sessions,
+                "next": view.next,
+                "counts": view.counts,
+                "attention": view.attention,
+                "executor": executor,
+            });
+            b.frames.try_send(snapshot.to_string()).is_ok()
+        });
+        told.sessions.clear();
+        told.ids.clear();
+        for v in &view.sessions {
+            let id = v["id"].as_str().unwrap_or("").to_string();
+            told.sessions.insert(id.clone(), fingerprint(v));
+            told.ids.insert(id);
+        }
+        told.counts = view.counts.clone();
+        told.attention = view.attention.clone();
+        told.executor = executor.clone();
+    }
+
     let mut delta = serde_json::Map::new();
     let changed: Vec<&Value> = view
         .sessions
@@ -392,6 +426,7 @@ async fn publish(state: &AppState, principal: &str, told: &mut Told, newcomers: 
         told.sessions.insert(id.clone(), fingerprint(v));
         told.ids.insert(id);
     }
+    told.held = view.held.clone();
     told.counts = view.counts.clone();
     told.attention = view.attention.clone();
     told.executor = executor.clone();
@@ -437,6 +472,7 @@ pub(super) async fn serve(
     {
         return;
     }
+    let mut watch = LoginWatch::new(headers, principal);
     let mut ping = tokio::time::interval(PING);
     ping.tick().await;
     loop {
@@ -453,11 +489,9 @@ pub(super) async fn serve(
             },
         };
         // Asked before each frame, so nothing that happened after a logout is sent.
-        match authenticate_request(&state, &headers).await {
-            Ok((who, _)) if who == principal => {}
-            // A revocation is said first: the browser ends the login on it.
-            _ if !out.contains(r#""kind":"revoked""#) => break,
-            _ => {}
+        // A revocation is said first: the browser ends the login on it.
+        if !watch.stands(&state).await && !out.contains(r#""kind":"revoked""#) {
+            break;
         }
         let sent = tokio::time::timeout(PING, socket.send(Message::Text(out.into()))).await;
         if !matches!(sent, Ok(Ok(()))) {

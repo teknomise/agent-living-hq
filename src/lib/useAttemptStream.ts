@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import { shownIdentity } from './api';
 import { initialLiveState, reduceLive, type LiveStreamState } from './liveStream';
 
 /** What each running attempt has sent this page, so that leaving a session loses nothing. */
 const received = new Map<string, LiveStreamState>();
+
+let era = 0;
+
+/** What the attempts of an account said goes with its view. */
+export function forgetLiveStreams(): void {
+  era += 1;
+  received.clear();
+}
 
 /**
  * Subscribes to the Control Plane stream of ONE running attempt (Executor session id).
@@ -23,8 +32,11 @@ export function useAttemptStream(
       return;
     }
     let closed = false;
+    const mine = era;
     let socket: WebSocket | null = null;
     let timer: number | undefined;
+    // Closed without a word (a login or a right that ended): asked again less and less often.
+    let failures = 0;
     let current = received.get(executorSessionId) ?? initialLiveState(executorSessionId);
     let headSeq = current.headSeq;
     setState(current);
@@ -45,13 +57,20 @@ export function useAttemptStream(
     const connect = () => {
       if (closed) return;
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      const principal = shownIdentity();
       const url =
         `${proto}://${window.location.host}/api/ws?session_id=${encodeURIComponent(executorSessionId)}` +
-        `&after_seq=${headSeq}&generation=1`;
+        `&after_seq=${headSeq}&generation=1` +
+        (principal === null ? '' : `&principal=${encodeURIComponent(principal)}`);
       socket = new WebSocket(url);
       socket.onmessage = (e) => {
+        // A frame still on its way when the view was let go of is nobody's.
+        if (closed || mine !== era) return;
         try {
-          apply(JSON.parse(String(e.data)));
+          const frame = JSON.parse(String(e.data)) as { principal?: string };
+          if (frame.principal && frame.principal !== shownIdentity()) return;
+          failures = 0;
+          apply(frame);
         } catch {
           /* ignore malformed frame */
         }
@@ -61,7 +80,8 @@ export function useAttemptStream(
         if (closed) return;
         current = { ...current, connected: false };
         setState(current);
-        if (!closed && !current.terminalEvent) timer = window.setTimeout(connect, 1000);
+        failures += 1;
+        if (!current.terminalEvent) timer = window.setTimeout(connect, Math.min(5000, 1000 * failures));
       };
       socket.onerror = () => socket?.close();
     };

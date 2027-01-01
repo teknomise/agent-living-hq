@@ -10,7 +10,9 @@ import {
   type ServerSession,
   type WorkspaceInfo,
 } from './lib/api';
-import { UI_STATE_KEY, forgetUnanswered, forgetView } from './lib/forgetAccount';
+import { endIdentity, onIdentityLost, showIdentity, shownIdentity } from './lib/api';
+import { attemptLogout, authChannel, clearLogoutPending, endsMark, forgetHeldMark, markLogoutPending, pendingLogout, type LogoutOutcome } from './lib/authSession';
+import { UI_STATE_KEY, forgetUnanswered, forgetUnansweredOf, forgetView, tabAccount } from './lib/forgetAccount';
 import { dropSentDraft, loadDrafts, saveDrafts, forgetSend, loadSends, rememberSend } from './lib/conversation';
 import { RequestIds, answerLost, outcomeUnknown, provenNothingRan, browserStore, commandErrorText, type Unanswered } from './lib/requestIds';
 import type { ControlState } from './lib/controls';
@@ -25,7 +27,7 @@ import { useWorkspaceStream } from './lib/useWorkspaceStream';
 import { sessionBadge } from './lib/sessionBadge';
 import { useAttentionNotifications } from './lib/useAttentionNotifications';
 import { NotificationSettings } from './components/NotificationSettings';
-import { useAttemptStream } from './lib/useAttemptStream';
+import { forgetLiveStreams, useAttemptStream } from './lib/useAttemptStream';
 import { NewSessionPanel } from './components/NewSessionPanel';
 import { QuotaReleaseDialog } from './components/QuotaReleaseDialog';
 import {
@@ -79,11 +81,31 @@ function readUiState(): UiState {
   }
 }
 
+/** What is known about a logout of this browser. */
+type LogoutState = 'idle' | 'sending' | 'unconfirmed' | Exclude<LogoutOutcome, 'confirmed' | 'superseded'>;
+
+/** What the login page says about a logout that is not over. */
+const LOGOUT_NOTICE: Record<Exclude<LogoutState, 'idle'>, string> = {
+  sending: 'Sedang mengakhiri login di server…',
+  unconfirmed:
+    'Keluar belum terkonfirmasi server. Data sudah dihapus dari layar ini, tetapi login di server mungkin masih berlaku.',
+  unreached:
+    'Keluar belum terkonfirmasi: permintaan mungkin belum sampai ke server, jadi login di server mungkin masih berlaku. Data sudah dihapus dari layar ini.',
+  held:
+    'Keluar belum terkonfirmasi: server sudah menerima permintaan dan menolak login ini, tetapi belum tersimpan di database. Data sudah dihapus dari layar ini.',
+  volatile:
+    'Keluar belum terkonfirmasi: server menerima permintaan tetapi tidak bisa menyimpannya, jadi login ini bisa berlaku lagi bila server dinyalakan ulang. Data sudah dihapus dari layar ini.',
+};
+
 function LoginGate({
   initialError,
+  logout,
+  onRetryLogout,
   onSuccess,
 }: {
   initialError: string | null;
+  logout: LogoutState;
+  onRetryLogout: () => void;
   onSuccess: () => Promise<void>;
 }) {
   const [principal, setPrincipal] = useState('owner');
@@ -96,7 +118,7 @@ function LoginGate({
     setSubmitting(true);
     setError(null);
     try {
-      await api.login(principal.trim(), password);
+      await api.login(principal.trim(), password, () => clearLogoutPending(window.localStorage));
       await onSuccess();
     } catch (err) {
       setError(
@@ -121,6 +143,24 @@ function LoginGate({
           <h1 className="font-semibold">Agent HQ</h1>
           <p className="text-xs text-hq-platinum/70">Living Workspace — login</p>
         </div>
+        {logout !== 'idle' && (
+          <div
+            role="alert"
+            data-testid="logout-unconfirmed"
+            className="space-y-2 border border-amber-400/60 rounded px-3 py-2 text-xs text-amber-200"
+          >
+            <p>{LOGOUT_NOTICE[logout]}</p>
+            {logout !== 'sending' && (
+              <button
+                type="button"
+                onClick={onRetryLogout}
+                className="px-2 py-1 rounded border border-amber-400/60 font-semibold"
+              >
+                Coba keluar lagi
+              </button>
+            )}
+          </div>
+        )}
         <label className="block text-xs text-hq-platinum/80">
           Principal
           <input
@@ -153,9 +193,117 @@ function LoginGate({
   );
 }
 
-const requestIds = new RequestIds();
+/**
+ * One login, one App. A logout or another account mounts a new one, so nothing of the earlier one
+ * (state, timers, sockets, answers still on their way) is left to be shown or acted on.
+ */
+export default function Root() {
+  const [login, setLogin] = useState(0);
+  const [logout, setLogout] = useState<LogoutState>(() =>
+    pendingLogout(window.localStorage) ? 'unconfirmed' : 'idle',
+  );
+  const tabs = useRef<ReturnType<typeof authChannel> | null>(null);
+  /** The mounted App asks the server who is signed in. */
+  const check = useRef<() => void>(() => {});
 
-export default function App() {
+  const endView = useCallback(() => {
+    endIdentity();
+    forgetView(window.sessionStorage, window.localStorage);
+    forgetLiveStreams();
+    setLogin((n) => n + 1);
+  }, []);
+
+  const sendLogout = useCallback(async () => {
+    setLogout('sending');
+    const outcome = await attemptLogout(window.localStorage, (principal) =>
+      // Asked again when its turn comes: a sign-in may have replaced the login meanwhile.
+      api.logout(principal, () => pendingLogout(window.localStorage) !== null),
+    );
+    // Somebody may have signed in while the answer was on its way: then there is nothing to say.
+    const over = endsMark(outcome) || !pendingLogout(window.localStorage);
+    setLogout(over ? 'idle' : (outcome as LogoutState));
+    if (over) tabs.current?.post('logged-out');
+    // The browser holds another login than the one that was to end: ask whose.
+    if (outcome === 'superseded') check.current();
+  }, []);
+
+  const signOut = useCallback(
+    (principal: string | null) => {
+      markLogoutPending(window.localStorage, principal);
+      // Logging out, unlike running out, also drops the instructions that were never answered.
+      forgetUnansweredOf(window.localStorage, principal);
+      tabs.current?.post('logout');
+      endView();
+      void sendLogout();
+    },
+    [endView, sendLogout],
+  );
+
+  const signedIn = useCallback(() => {
+    // The login replaced the cookie, and the server ended the one before it.
+    clearLogoutPending(window.localStorage);
+    setLogout('idle');
+    tabs.current?.post('login');
+  }, []);
+
+  useEffect(() => {
+    tabs.current = authChannel((signal) => {
+      if (signal === 'logout') {
+        const mark = pendingLogout(window.localStorage);
+        const mine = shownIdentity();
+        // A tab that still showed another account signed out: not this one's concern.
+        if (mark?.principal && mine && mark.principal !== mine) return;
+        // Already settled: the server says who is signed in.
+        if (!mark) return check.current();
+        // The tab that signed out sends the request; this one only stops showing the account.
+        setLogout('unconfirmed');
+        endView();
+        return;
+      }
+      // Somebody signed in, or the logout is confirmed. The tab that knows has removed the stored
+      // mark itself; only what this page holds on its own goes here.
+      forgetHeldMark();
+      // A late signal must not take down the notice about a newer logout.
+      setLogout(pendingLogout(window.localStorage) ? 'unconfirmed' : 'idle');
+      check.current();
+    });
+    // A logout that an earlier page could not finish: tried once on the way in.
+    if (pendingLogout(window.localStorage)) void sendLogout();
+    return () => {
+      tabs.current?.close();
+      tabs.current = null;
+    };
+  }, [endView, sendLogout]);
+
+  return (
+    <App
+      key={login}
+      logout={logout}
+      check={check}
+      onRetryLogout={() => void sendLogout()}
+      onSignOut={signOut}
+      onSignedIn={signedIn}
+      onEnded={endView}
+    />
+  );
+}
+
+function App({
+  logout,
+  check,
+  onRetryLogout,
+  onSignOut,
+  onSignedIn,
+  onEnded,
+}: {
+  logout: LogoutState;
+  check: { current: () => void };
+  onRetryLogout: () => void;
+  onSignOut: (principal: string | null) => void;
+  onSignedIn: () => void;
+  onEnded: () => void;
+}) {
+  const [requestIds] = useState(() => new RequestIds());
   // AHQ-E02.1-R1: normal operation starts from an EMPTY dataset. Identity comes
   // from the authenticated principal; sessions/requests/work items stay empty
   // until native runtime state exists (E03). Seed data is test-only.
@@ -233,6 +381,9 @@ export default function App() {
   /** The state of a session each detail was last asked for. */
   const fetched = useRef(new Map<string, string>());
   const [detailRetry, setDetailRetry] = useState(0);
+  /** Kept sessions to ask about again since the stream said the whole anew, and what is on screen. */
+  const recheck = useRef(new Set<string>());
+  const shownNow = useRef<string[]>([]);
   /** Details that did not answer. Asked again by one timer, never by a chain per failure. */
   const failing = useRef(new Set<string>());
   const retryTimer = useRef<number | null>(null);
@@ -251,6 +402,9 @@ export default function App() {
       });
     } catch (err) {
       if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+        // An answer to an earlier question must not bring it back.
+        detailOrder.take(id, turn);
+        failing.current.delete(id);
         // It is not there (any more) or not the caller's: nothing to wait for.
         setActiveSessionId((open) => (open === id ? '' : open));
         // Its panel is emptied and nothing that was read before stays on the screen.
@@ -264,6 +418,12 @@ export default function App() {
       retryTimer.current ??= window.setTimeout(() => {
         retryTimer.current = null;
         setDetailRetry((n) => n + 1);
+        // One that is on no panel and was to be looked at again: whether it may still be read is
+        // not known yet. Those on a panel are asked by the screen itself.
+        for (const again of [...recheck.current]) {
+          if (!failing.current.has(again)) recheck.current.delete(again);
+          else if (!shownNow.current.includes(again)) void refreshDetail(again);
+        }
       }, 3_000);
     }
   }, []);
@@ -388,11 +548,23 @@ export default function App() {
   // One state for every mode (E05.02): sessions, what asks for a human and the counts, pushed by
   // the server. It is never seeded and never made up here.
   const refreshSessionRef = useRef<() => void>(() => {});
+  const saidAnew = useRef<(listed: Set<string>) => void>(() => {});
   const { workspace, loadMore } = useWorkspaceStream(
     authStatus === 'authed' ? (me?.principal ?? null) : null,
     () =>
       refreshSessionRef.current(),
+    (listed) => saidAnew.current(listed),
   );
+  // E05.5.1.1: told anew, possibly because access to something ended. What is kept from before and
+  // not listed now is asked again (a refusal takes it off the screen), and so are the workspaces.
+  saidAnew.current = (listed) => {
+    for (const id of Object.keys(sessionDetails)) {
+      if (listed.has(id)) continue;
+      recheck.current.add(id);
+      void refreshDetail(id);
+    }
+    void api.workspaces().then((ws) => setWorkspaces(ws.workspaces), () => {});
+  };
   const attention = workspace.attention;
   const summaries = orderedSessions(workspace);
   const sessionList = [
@@ -434,45 +606,141 @@ export default function App() {
   }, [sessionDetails, sessionErrors, tellSession]);
 
   const signedInAs = useRef<string | null>(null);
+  const checking = useRef(false);
+  const askedAgain = useRef(false);
+  /** This view has been let go of: it asks nothing more. */
+  const left = useRef(false);
+  const checkedAt = useRef(0);
+  const loadedAccount = useRef(false);
   const refreshSession = async () => {
+    // While a logout is not confirmed, the cookie must not sign this browser in again.
+    if (left.current) return;
+    const leave = () => {
+      left.current = true;
+      onEnded();
+    };
+    // The browser holds another account's login now. Which view was open says nothing about an
+    // account: it stays. What was in it does not.
+    const leaveForAnother = () => {
+      const { tab } = readUiState();
+      leave();
+      try {
+        if (tab) window.sessionStorage.setItem(UI_STATE_KEY, JSON.stringify({ tab } satisfies UiState));
+      } catch {
+        /* the default view is opened */
+      }
+    };
+    const pending = pendingLogout(window.localStorage);
+    // A mark of another account than the one this tab shows is not about this login.
+    if (pending && !(signedInAs.current && pending.principal && pending.principal !== signedInAs.current)) {
+      if (signedInAs.current) leave();
+      else setAuthStatus('anon');
+      return;
+    }
+    if (checking.current) {
+      // Not dropped: what it was asked for may have happened after the one under way asked.
+      askedAgain.current = true;
+      return;
+    }
+    checking.current = true;
     try {
       const meInfo = await api.me();
-      // Another account: start the page over, so that nothing of the earlier one stays.
-      if (signedInAs.current && signedInAs.current !== meInfo.principal) {
-        forgetView(window.sessionStorage, window.localStorage);
-        forgetUnanswered(window.localStorage, meInfo.principal);
-        window.location.reload();
+      // Another account than this tab showed, also before a reload or a login that ran out:
+      // start over, so that nothing of the earlier one stays.
+      const { tab } = readUiState();
+      const kept = tabAccount(window.sessionStorage, window.localStorage, meInfo.principal);
+      const before = signedInAs.current ?? kept;
+      if (before !== null && before !== meInfo.principal) {
+        // `tab` was read before: a full storage empties the view while it says whose it was.
+        leaveForAnother();
+        try {
+          if (tab) window.sessionStorage.setItem(UI_STATE_KEY, JSON.stringify({ tab } satisfies UiState));
+        } catch {
+          /* the default view is opened */
+        }
         return;
       }
       signedInAs.current = meInfo.principal;
+      showIdentity(meInfo.principal);
+      checkedAt.current = Date.now();
       forgetUnanswered(window.localStorage, meInfo.principal);
       setMe(meInfo);
       setDataset((prev) => ({ ...prev, account: accountFromPrincipal(meInfo.principal) }));
       setAuthStatus('authed');
       setAuthError(null);
-      const [ws, prof] = await Promise.all([
-        api.workspaces().catch(() => ({ workspaces: [] as WorkspaceInfo[] })),
-        api.agentProfile().catch(() => null),
-      ]);
-      setWorkspaces(ws.workspaces);
-      setAgentProfile(prof);
+      void loadAccount();
     } catch (err) {
       const status = err instanceof ApiError ? err.status : null;
       const code = err instanceof ApiError ? err.code : undefined;
-      const over = authAfterFailedCheck('loading', status, code) === 'anon';
-      // The login ended: what it showed must not be there for whoever signs in next.
-      if (over) forgetView(window.sessionStorage, window.localStorage);
-      if (over && signedInAs.current) {
-        window.location.reload();
+      if (code === 'STALE_IDENTITY') return;
+      if (code === 'IDENTITY_CHANGED') return leaveForAnother();
+      // The server saw a logout that this browser has no mark of: finish it.
+      if (code === 'LOGOUT_UNCONFIRMED') {
+        // The answer may be late, about a login that a newer one has replaced: asked once more,
+        // and no sign-in comes between that answer and what is done about it.
+        const ended = await api.ifStillEnded(() => {
+          left.current = true;
+          onSignOut(signedInAs.current);
+        });
+        if (!ended) askedAgain.current = true;
         return;
       }
-      if (over) setMe(null);
+      const over = authAfterFailedCheck('loading', status, code) === 'anon';
+      // The login ended: what it showed must not be there for whoever signs in next.
+      if (over && signedInAs.current) return leave();
+      if (over) {
+        forgetView(window.sessionStorage, window.localStorage);
+        setMe(null);
+      }
       setAuthStatus((previous) => authAfterFailedCheck(previous, status, code));
       setAuthError(
         over ? null : err instanceof Error ? err.message : 'Backend tidak terjangkau.',
       );
+    } finally {
+      checking.current = false;
+      if (askedAgain.current) {
+        askedAgain.current = false;
+        check.current();
+      }
     }
   };
+
+  /** Read once: a look at who is signed in costs one request. */
+  const loadAccount = async () => {
+    if (loadedAccount.current) return;
+    loadedAccount.current = true;
+    const [ws, prof] = await Promise.all([
+      api.workspaces().catch(() => null),
+      api.agentProfile().catch(() => null),
+    ]);
+    setWorkspaces(ws?.workspaces ?? []);
+    setAgentProfile(prof);
+    loadedAccount.current = Boolean(ws && prof);
+  };
+
+  const signInAgain = async () => {
+    onSignedIn();
+    // A signal may have let go of this view during the sign-in: then the new one asks.
+    if (left.current) check.current();
+    else await refreshSession();
+  };
+  check.current = () => void refreshSession();
+
+  // Any request that finds the login gone, and a tab that is looked at again, ask who is there.
+  useEffect(() => {
+    onIdentityLost(() => check.current());
+    const back = () => {
+      if (document.hidden || !signedInAs.current) return;
+      if (Date.now() - checkedAt.current > 5_000) check.current();
+    };
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('focus', back);
+    return () => {
+      onIdentityLost(null);
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('focus', back);
+    };
+  }, [check]);
 
   refreshSessionRef.current = () => void refreshSession();
 
@@ -524,6 +792,7 @@ export default function App() {
     activeSessionId,
     ...(workspaceTab === 'multi-agent' ? shownSlots(layout).map((i) => layout.slots[i] ?? '') : []),
   ].filter((id, i, all) => id && all.indexOf(id) === i);
+  shownNow.current = onScreen;
   const wanted = onScreen
     .map((id) => `${id}=${workspace.sessions[id] ? detailSignature(workspace.sessions[id]) : ''}`)
     .join('\n');
@@ -745,28 +1014,6 @@ export default function App() {
         err instanceof Error ? err.message : 'Gagal memilih workspace.',
       );
     }
-  };
-
-  const handleLogout = async () => {
-    try {
-      await api.logout();
-      forgetView(window.sessionStorage, window.localStorage);
-      forgetUnanswered(window.localStorage);
-      window.location.reload();
-      return;
-    } catch {
-      // Local state is cleared either way; the server session is
-      // revoked by the logout call when reachable.
-    }
-    setMe(null);
-    setWorkspaces([]);
-    setAgentProfile(null);
-    setDataset(createEmptyDataset(accountFromPrincipal('')));
-    setSessionDetails({});
-    setActiveSessionId('');
-    setComposingNew(false);
-    setAttentionOpen(false);
-    setAuthStatus('anon');
   };
 
   const retryUnanswered = async (r: Unanswered) => {
@@ -1101,7 +1348,14 @@ export default function App() {
     );
   }
   if (authStatus !== 'authed') {
-    return <LoginGate initialError={authError} onSuccess={refreshSession} />;
+    return (
+      <LoginGate
+        initialError={authError}
+        logout={logout}
+        onRetryLogout={onRetryLogout}
+        onSuccess={signInAgain}
+      />
+    );
   }
 
   const shortBar = workspaceTab === 'multi-agent' && topSection !== 'organization' && !accountOpen;
@@ -1254,7 +1508,7 @@ export default function App() {
             type="button"
             className={`ml-auto px-2 py-1 rounded border border-hq-gunmetal/70 hover:bg-hq-gold-primary/20 ${secondary}`}
             onClick={() => {
-              void handleLogout();
+              onSignOut(me?.principal ?? null);
             }}
           >
             Logout

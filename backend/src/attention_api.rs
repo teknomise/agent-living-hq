@@ -613,7 +613,7 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> ApiResul
         Ok(j) => j,
         Err(e) => return e,
     };
-    match j.attention_of(&principal).await {
+    match j.attention_held_by(&principal).await {
         Ok(all) => (StatusCode::OK, Json(listing(&all))),
         Err(e) => registry_failure(&e.into()),
     }
@@ -640,7 +640,23 @@ pub(super) fn listing(all: &[Attention]) -> Value {
 /// The item, if it is the caller's.
 async fn mine(j: &Journal, principal: &str, id: &str) -> Result<Attention, ApiResult> {
     match j.attention(id).await {
-        Ok(Some(i)) if i.principal == principal => Ok(i),
+        Ok(Some(i)) if i.principal == principal => {
+            // E05.5.1.1: nothing of a session in a workspace that was taken away.
+            let session = j
+                .get_agent_session(&i.hq_session_id)
+                .await
+                .map_err(|e| registry_failure(&e.into()))?;
+            if let Some(s) = session {
+                let taken = j
+                    .workspace_taken(principal, &s.workspace_id)
+                    .await
+                    .map_err(|e| registry_failure(&e.into()))?;
+                if taken {
+                    return Err(super::sessions_api::workspace_withdrawn());
+                }
+            }
+            Ok(i)
+        }
         Ok(Some(_)) => Err(err(
             StatusCode::FORBIDDEN,
             "FORBIDDEN",

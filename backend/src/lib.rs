@@ -22,6 +22,7 @@ pub mod io;
 pub mod journal;
 pub mod ledger;
 pub mod liveness;
+pub mod logout_hold;
 pub mod oc_api;
 pub mod pidfd;
 pub mod procfs;

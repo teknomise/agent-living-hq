@@ -1982,7 +1982,7 @@ pub async fn get_resources(State(state): State<AppState>, headers: HeaderMap) ->
         Ok(open) => open,
         Err(m) => return journal_failure(m),
     };
-    let mine: HashSet<String> = match journal.list_agent_sessions(&principal).await {
+    let mine: HashSet<String> = match journal.list_held_sessions(&principal).await {
         Ok(all) => all.into_iter().map(|s| s.sid).collect(),
         Err(m) => return journal_failure(m),
     };
@@ -2099,6 +2099,14 @@ async fn settle_refusal(
         .await
 }
 
+pub(super) fn workspace_withdrawn() -> ApiResult {
+    err(
+        StatusCode::FORBIDDEN,
+        "FORBIDDEN",
+        "the workspace of this session is no longer yours",
+    )
+}
+
 pub(super) async fn load_owned_session(
     state: &AppState,
     principal: &str,
@@ -2106,7 +2114,13 @@ pub(super) async fn load_owned_session(
 ) -> Result<AgentSessionOut, ApiResult> {
     let journal = journal_of(state)?;
     match journal.get_agent_session(sid).await {
-        Ok(Some(s)) if s.owner_principal == principal => Ok(s),
+        Ok(Some(s)) if s.owner_principal == principal => {
+            match journal.workspace_taken(principal, &s.workspace_id).await {
+                Ok(false) => Ok(s),
+                Ok(true) => Err(workspace_withdrawn()),
+                Err(m) => Err(journal_failure(m)),
+            }
+        }
         Ok(Some(_)) => Err(err(
             StatusCode::FORBIDDEN,
             "FORBIDDEN",
@@ -2248,7 +2262,18 @@ async fn replayed_view(state: &AppState, sid: &str) -> ApiResult {
 
 /// Answer to a registration whose `client_request_id` this principal already used (R2C F6). Only
 /// the very same request gets the session; the refusals never dispatch anything.
-async fn earlier_answer(state: &AppState, earlier: RegisterOutcome) -> ApiResult {
+async fn earlier_answer(state: &AppState, principal: &str, earlier: RegisterOutcome) -> ApiResult {
+    // E05.5.1.1: repeating the request tells nothing the session itself would not be told.
+    let sid = match &earlier {
+        RegisterOutcome::Replayed(session) => Some(&session.sid),
+        RegisterOutcome::NotComparable { sid, .. } => Some(sid),
+        _ => None,
+    };
+    if let Some(sid) = sid {
+        if let Err(refused) = load_owned_session(state, principal, sid).await {
+            return refused;
+        }
+    }
     match earlier {
         RegisterOutcome::Replayed(session) => replayed_view(state, &session.sid).await,
         RegisterOutcome::NotComparable { sid, why } => (
@@ -2363,7 +2388,7 @@ pub(super) async fn create_session_now(
                     look_again(&state, &first).await;
                 }
             }
-            return earlier_answer(&state, earlier).await;
+            return earlier_answer(&state, &principal, earlier).await;
         }
         Err(m) => return journal_failure(m),
     }
@@ -2429,7 +2454,7 @@ pub(super) async fn create_session_now(
     {
         Ok(RegisterOutcome::Created) => answer_queued(&state, &sid, &attempt_id).await,
         // A concurrent request with this id won: answer from it, dispatch nothing here.
-        Ok(earlier) => earlier_answer(&state, earlier).await,
+        Ok(earlier) => earlier_answer(&state, &principal, earlier).await,
         Err(m) => registry_failure(&m),
     }
 }
@@ -2735,7 +2760,7 @@ pub async fn get_session(
             // E05 batch 2.1: the number the list gives it, so that a session read on its own keeps
             // its name. Without it the browser shows a tag instead, so a failure here is not one.
             if let Ok(journal) = journal_of(&state) {
-                if let Ok(all) = journal.list_agent_sessions(&principal).await {
+                if let Ok(all) = journal.list_held_sessions(&principal).await {
                     if let Some(i) = all.iter().position(|s| s.sid == sid) {
                         v["ordinal"] = json!(all.len() - i);
                     }
@@ -2787,6 +2812,14 @@ pub async fn find_request(
     match journal.requests_of(&principal, &id).await {
         Ok(all) => {
             let c = all.first();
+            // E05.5.1.1: what was asked in a workspace that was taken away is not told.
+            if let Some(c) = c.filter(|c| !c.workspace_id.is_empty()) {
+                match journal.workspace_taken(&principal, &c.workspace_id).await {
+                    Ok(false) => {}
+                    Ok(true) => return workspace_withdrawn(),
+                    Err(m) => return journal_failure(m),
+                }
+            }
             (
                 StatusCode::OK,
                 Json(json!({

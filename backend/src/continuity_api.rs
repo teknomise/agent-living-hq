@@ -915,7 +915,7 @@ async fn start_from(
         c.hq_session_id.trim_start_matches("ses-")
     );
     let made = sessions_api::journal_of(state)?
-        .list_agent_sessions(principal)
+        .list_held_sessions(principal)
         .await
         .map_err(sessions_api::journal_failure)?;
     if let Some(s) = made.into_iter().find(|s| s.client_request_id == request_id) {

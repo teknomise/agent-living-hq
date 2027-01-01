@@ -77,7 +77,11 @@ export function useAttentionNotifications(
   useEffect(() => {
     const leave = () => notifier.current?.closeAll();
     window.addEventListener('pagehide', leave);
-    return () => window.removeEventListener('pagehide', leave);
+    return () => {
+      window.removeEventListener('pagehide', leave);
+      // The account's view is gone (logout, another login): so are its desktop notices.
+      leave();
+    };
   }, []);
 
   useEffect(() => {

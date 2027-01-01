@@ -992,6 +992,23 @@ impl Journal {
         Ok(rows)
     }
 
+    /// The sessions the account may see now: its own, but not those in a workspace that is
+    /// another account's now (E05.5.1.1).
+    pub async fn list_held_sessions(&self, owner: &str) -> Result<Vec<AgentSessionOut>, DbError> {
+        let mut resp = self
+            .client
+            .query(format!(
+                "SELECT {SESSION_COLS} FROM agent_session WHERE owner_principal=$owner \
+                 AND workspace_id NOT IN \
+                 (SELECT VALUE meta::id(id) FROM workspace WHERE owner_principal!=$owner) \
+                 ORDER BY created_ms DESC, sid DESC;"
+            ))
+            .bind(("owner", owner.to_string()))
+            .run()
+            .await?;
+        Ok(resp.take(0)?)
+    }
+
     pub async fn list_attempts(&self, sid: &str) -> Result<Vec<AttemptOut>, DbError> {
         let mut resp = self
             .client

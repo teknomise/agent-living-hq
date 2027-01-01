@@ -127,6 +127,15 @@ async fn provider_holds<'a>(
         .collect())
 }
 
+/// E05.5.1.1: an instruction in a workspace that was taken away is nobody's to be asked about:
+/// the question about the quota goes with one its account may still see.
+async fn taken(journal: &Journal, e: &QueueOut) -> Result<bool, String> {
+    journal
+        .workspace_taken(&e.principal, &e.workspace_id)
+        .await
+        .map_err(|e| format!("{e:?}"))
+}
+
 /// The caller's waiting instructions that `model` keeps back, in the order of the queue.
 async fn held_of(
     state: &AppState,
@@ -153,7 +162,7 @@ async fn held_of(
         if !routes.get(&e.workspace_id).is_some_and(Option::is_some) {
             holds.retain(|l| l.concerns(principal));
         }
-        if !holds.is_empty() {
+        if !holds.is_empty() && !taken(journal, &e).await? {
             let holds = holds.into_iter().cloned().collect();
             held.push((e, holds));
         }
@@ -373,7 +382,9 @@ async fn round(
         // told as this one's: it waits for the Executor instead.
         let key_known = routes.get(&e.workspace_id).is_some_and(Option::is_some);
         if let Some(l) = limit.filter(|l| key_known || l.concerns(&e.principal)) {
-            held.push((e.clone(), l.clone()));
+            if !taken(journal, e).await? {
+                held.push((e.clone(), l.clone()));
+            }
         }
         let place = match limit {
             Some(l) if !key_known && !l.concerns(&e.principal) => {

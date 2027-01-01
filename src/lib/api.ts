@@ -282,8 +282,11 @@ export class ApiError extends Error {
   readonly code: string;
   /** Why there was no room, when that is what the answer is about. */
   readonly reason: string | null;
-  constructor(status: number, code: string, message: string, reason: string | null = null) {
+  /** A logout not yet stored: whether the server keeps it through a restart; null = not said. */
+  readonly held: boolean | null;
+  constructor(status: number, code: string, message: string, reason: string | null = null, held: boolean | null = null) {
     super(message);
+    this.held = held;
     this.status = status;
     this.code = code;
     this.reason = reason;
@@ -314,10 +317,57 @@ export function errorCodeOf(body: unknown): string {
   return 'UNKNOWN';
 }
 
+/** The account whose data the page shows, and how many times that has been let go of. */
+let shown: string | null = null;
+let generation = 0;
+let identityLost: (() => void) | null = null;
+
+export function showIdentity(principal: string): void {
+  shown = principal;
+}
+
+export function shownIdentity(): string | null {
+  return shown;
+}
+
+/** From here on, no answer to an earlier request is applied. */
+export function endIdentity(): void {
+  shown = null;
+  generation += 1;
+}
+
+/** Told when the server says that the account on the screen is not signed in here any more. */
+export function onIdentityLost(listener: (() => void) | null): void {
+  identityLost = listener;
+}
+
+/** A request about the login that gets no answer is given up, so that it can be repeated. */
+const LOGIN_TIMEOUT_MS = 15_000;
+
+let turn: Promise<unknown> = Promise.resolve();
+
+/**
+ * Signing in and out change the one cookie of the browser, so they go one after another: the answer
+ * of a logout must not arrive after a newer login. Across tabs where the browser has locks.
+ */
+function oneAtATime<T>(change: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    return navigator.locks.request('ahq.auth', change) as Promise<T>;
+  }
+  const next = turn.then(change, change);
+  turn = next.catch(() => {});
+  return next;
+}
+
+/** These ask about the login itself; their callers read the answer. */
+const ABOUT_THE_LOGIN = ['/me', '/auth/login', '/auth/logout'];
+
 async function request<T>(
   method: string,
   path: string,
   body?: unknown,
+  /** The account the request is for, when the page has already let go of it. */
+  principal: string | null = shown,
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -325,12 +375,18 @@ async function request<T>(
   if (method !== 'GET') {
     headers['x-ahq-csrf'] = '1';
   }
+  // The cookie is shared by all tabs: the server refuses it if it is another account's by now.
+  if (principal !== null) headers['x-ahq-principal'] = encodeURIComponent(principal);
+  const asked = generation;
+  // What they say about the login holds whatever the page showed when it asked.
+  const aboutTheCookie = path === '/auth/login' || path === '/auth/logout';
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method,
       credentials: 'include',
       headers,
+      ...(ABOUT_THE_LOGIN.includes(path) ? { signal: AbortSignal.timeout(LOGIN_TIMEOUT_MS) } : {}),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (err) {
@@ -341,6 +397,9 @@ async function request<T>(
     );
   }
   const text = await response.text();
+  if (asked !== generation && !aboutTheCookie) {
+    throw new ApiError(0, 'STALE_IDENTITY', 'answer for an earlier login');
+  }
   let parsed: unknown = null;
   try {
     parsed = text ? JSON.parse(text) : null;
@@ -354,7 +413,16 @@ async function request<T>(
         ? String((parsed as { error: unknown }).error)
         : `HTTP ${response.status}`;
     const reason = (parsed as { reason?: unknown } | null)?.reason;
-    throw new ApiError(response.status, code, message, typeof reason === 'string' ? reason : null);
+    const gone = response.status === 401 || code === 'IDENTITY_CHANGED' || code === 'REVOKED';
+    if (gone && shown !== null && !ABOUT_THE_LOGIN.includes(path)) identityLost?.();
+    const held = (parsed as { held?: unknown } | null)?.held;
+    throw new ApiError(
+      response.status,
+      code,
+      message,
+      typeof reason === 'string' ? reason : null,
+      typeof held === 'boolean' ? held : null,
+    );
   }
   return parsed as T;
 }
@@ -372,11 +440,33 @@ export const api = {
   me(): Promise<MeInfo> {
     return request<MeInfo>('GET', '/me');
   },
-  login(principal: string, password: string): Promise<{ principal: string; expires_ms: number }> {
-    return request('POST', '/auth/login', { principal, password });
+  /** `done` runs before anything that waits for its turn, so that nothing ends the new login. */
+  login(principal: string, password: string, done?: () => void): Promise<{ principal: string; expires_ms: number }> {
+    return oneAtATime(async () => {
+      const answer = await request<{ principal: string; expires_ms: number }>('POST', '/auth/login', { principal, password });
+      done?.();
+      return answer;
+    });
   },
-  logout(): Promise<{ logged_out: boolean }> {
-    return request('POST', '/auth/logout');
+  /** `wanted` is asked when its turn comes; null = it was not sent. */
+  logout(principal: string | null = shown, wanted?: () => boolean): Promise<{ logged_out: boolean } | null> {
+    return oneAtATime(async () =>
+      wanted && !wanted() ? null : request<{ logged_out: boolean }>('POST', '/auth/logout', undefined, principal),
+    );
+  },
+  /**
+   * Whether the server still says that this login's logout is not confirmed, and if so `act`. No
+   * sign-in comes in between: what is acted on is not a newer login.
+   */
+  ifStillEnded(act: () => void): Promise<boolean> {
+    return oneAtATime(async () => {
+      const ended = await request('GET', '/me').then(
+        () => false,
+        (err) => err instanceof ApiError && err.code === 'LOGOUT_UNCONFIRMED',
+      );
+      if (ended) act();
+      return ended;
+    });
   },
   workspaces(): Promise<{ workspaces: WorkspaceInfo[] }> {
     return request('GET', '/workspaces');

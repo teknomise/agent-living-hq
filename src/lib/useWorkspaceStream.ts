@@ -11,12 +11,15 @@ const PAGE = 50;
 /**
  * The one stream of the signed-in user. Reconnects with growing pauses; a missing frame number
  * reconnects at once. `onLost` is called when the server ends the login or cannot be reached.
+ * `onAnew` is called when the server says the whole again: what was read before may be gone.
  */
-export function useWorkspaceStream(principal: string | null, onLost: () => void) {
+export function useWorkspaceStream(principal: string | null, onLost: () => void, onAnew?: (listed: Set<string>) => void) {
   const [state, setState] = useState<WorkspaceState>(emptyWorkspace);
   const current = useRef(state);
   const lost = useRef(onLost);
   lost.current = onLost;
+  const anew = useRef(onAnew);
+  anew.current = onAnew;
 
   const set = useCallback((next: WorkspaceState) => {
     if (next === current.current) return;
@@ -33,6 +36,7 @@ export function useWorkspaceStream(principal: string | null, onLost: () => void)
     let retry: number | undefined;
     let silence: number | undefined;
     let failures = 0;
+    let told = false;
 
     const stale = () => {
       if (current.current.link === 'live') set({ ...current.current, link: 'stale' });
@@ -41,7 +45,9 @@ export function useWorkspaceStream(principal: string | null, onLost: () => void)
     const connect = () => {
       if (closed) return;
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(`${proto}://${window.location.host}/api/ws/workspace`);
+      const ws = new WebSocket(
+        `${proto}://${window.location.host}/api/ws/workspace?principal=${encodeURIComponent(principal)}`,
+      );
       socket = ws;
       const listening = () => {
         window.clearTimeout(silence);
@@ -64,7 +70,11 @@ export function useWorkspaceStream(principal: string | null, onLost: () => void)
         }
         const applied = applyFrame(current.current, frame);
         set(applied.state);
-        if (frame.kind === 'snapshot') failures = 0;
+        if (frame.kind === 'snapshot') {
+          failures = 0;
+          if (told) anew.current?.(new Set(Object.keys(applied.state.sessions)));
+          told = true;
+        }
         if (applied.resync) ws.close();
       };
       ws.onclose = () => {
