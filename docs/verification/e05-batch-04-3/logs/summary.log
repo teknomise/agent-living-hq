@@ -1,0 +1,116 @@
+SOURCES d37bf4d51aebbb59
+== BACKEND
+backend=0
+== FRONTEND
+lint=0
+test=0
+build=0
+diffcheck=0
+== COMMS
+exit=0 pass=70
+70 of 70 checks passed (fixtures)
+== OFFICE HUD AKUN AKSESIBILITAS
+office exit=0 pass=57
+NOT-OK 0
+edges exit=0 pass=8
+NOT-OK 0
+hud exit=1 pass=0
+account exit=1 pass=0
+NOT-OK  script - Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3922/
+NOT-OK 1
+a11y exit=0 pass=6
+NOT-OK 0
+labels exit=0 pass=25
+NOT-OK 0
+== DOCK
+dock=0
+== INTEGRATE
+integrate=0
+== MULTI
+multi=0
+== T01-T20
+control=0
+== GUARD
+guard=0
+== FINAL WALK (fixture)
+walk=0
+== LOOP
+loop=0
+== PERF
+batch 42 exit=0
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":2.03,"cpuStreamingPercent":29.6,"heapMB":8.6,"statusUpdateMs":91}
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":2.03,"cpuStreamingPercent":29.6,"heapMB":8.6,"statusUpdateMs":91,"permissionShownMs":188}
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":2.03,"cpuStreamingPercent":29.6,"heapMB":8.6,"statusUpdateMs":91,"permissionShownMs":188,"layoutSwitchMs":49.3}
+PERF {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":2.03,"cpuStreamingPercent":29.6,"heapMB":8.6,"statusUpdateMs":91,"permissionShownMs":188,"layoutSwitchMs":49.3,"heapGrowth20MB":1.11,"heapGrowth40MB":1.21,"socketsAfter":2,"errors":0}
+batch 42 exit=0
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":1.96,"cpuStreamingPercent":30.44,"heapMB":8.6,"statusUpdateMs":93}
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":1.96,"cpuStreamingPercent":30.44,"heapMB":8.6,"statusUpdateMs":93,"permissionShownMs":182}
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":1.96,"cpuStreamingPercent":30.44,"heapMB":8.6,"statusUpdateMs":93,"permissionShownMs":182,"layoutSwitchMs":49.7}
+PERF {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":1.96,"cpuStreamingPercent":30.44,"heapMB":8.6,"statusUpdateMs":93,"permissionShownMs":182,"layoutSwitchMs":49.7,"heapGrowth20MB":1.13,"heapGrowth40MB":1.24,"socketsAfter":2,"errors":0}
+SOURCES d37bf4d51aebbb59
+TOTAL passed=298 failed=1
+TOTAL passed=111 failed=0
+TOTAL passed=15 failed=0
+70 of 70 checks passed (fixtures)
+TOTAL 58 checks, 0 not ok
+20 of 20 checks passed (fixture runtime)
+# pass 288
+# fail 0
+TOTAL 20 checks, 0 not ok
+TOTAL 28 checks, 0 not ok
+TOTAL 52 checks, 0 not ok
+NOT-OK 0
+NOT-OK 0
+NOT-OK  script - Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3922/
+NOT-OK 1
+NOT-OK 0
+NOT-OK 0
+NOT-OK 0
+LOOP-RESULT over the bound: 0
+backend-regression.log pass=0 notok=0
+comms-fixture.log pass=70 notok=0
+dock-fixture.log pass=58 notok=0
+final-walk-fixture.log pass=20 notok=0
+frontend-build.log pass=0 notok=0
+frontend-lint.log pass=0 notok=0
+frontend-test.log pass=0 notok=0
+guard.log pass=20 notok=0
+integrate-fixture.log pass=28 notok=0
+multi-control-t01-t20.log pass=52 notok=0
+multi-fixture.log pass=125 notok=1
+office-a11y.log pass=6 notok=1
+office-account.log pass=0 notok=2
+office-edges.log pass=8 notok=1
+office-hud.log pass=0 notok=0
+office-labels.log pass=25 notok=1
+office-office.log pass=57 notok=1
+perf-43-run1.log pass=0 notok=0
+perf-43-run2.log pass=0 notok=0
+request-loop.log pass=0 notok=0
+=== FMT CHECK + CLIPPY + BUILD
+info: downloading 2 components
+fmt=0
+clippy=0
+clippy_hist=0
+build=0
+=== MAIN SUITE (1/2)
+test a_failure_waits_for_somebody ... FAILED
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.53s
+error: test failed, to rerun pass `--test attention`
+TOTAL passed=298 failed=1
+thread 'a_failure_waits_for_somebody' (15) panicked at tests/attention.rs:411:5:
+assertion failed: s >= 400
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+=== MAIN SUITE (2/2)
+   --> tests/streaming.rs:427:5
+    --> tests/streaming.rs:1127:23
+TOTAL passed=111 failed=0
+=== HISTORICAL REGRESSION (r3_http)
+TOTAL passed=15 failed=0
+=== RELEASE
+exit=0
+bins-ok
+== DONE

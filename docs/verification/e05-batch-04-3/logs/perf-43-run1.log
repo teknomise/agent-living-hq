@@ -1,0 +1,7 @@
+PERF-STEP {}
+PERF-STEP {"sockets":2,"requestsPerMinute":10}
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":2.03,"cpuStreamingPercent":29.6,"heapMB":8.6}
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":2.03,"cpuStreamingPercent":29.6,"heapMB":8.6,"statusUpdateMs":91}
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":2.03,"cpuStreamingPercent":29.6,"heapMB":8.6,"statusUpdateMs":91,"permissionShownMs":188}
+PERF-STEP {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":2.03,"cpuStreamingPercent":29.6,"heapMB":8.6,"statusUpdateMs":91,"permissionShownMs":188,"layoutSwitchMs":49.3}
+PERF {"sockets":2,"requestsPerMinute":10,"cpuIdlePercent":2.03,"cpuStreamingPercent":29.6,"heapMB":8.6,"statusUpdateMs":91,"permissionShownMs":188,"layoutSwitchMs":49.3,"heapGrowth20MB":1.11,"heapGrowth40MB":1.21,"socketsAfter":2,"errors":0}

@@ -1,0 +1,26 @@
+=== FMT CHECK + CLIPPY + BUILD
+info: downloading 2 components
+fmt=0
+clippy=0
+clippy_hist=0
+build=0
+=== MAIN SUITE (1/2)
+test a_failure_waits_for_somebody ... FAILED
+test result: FAILED. 13 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.53s
+error: test failed, to rerun pass `--test attention`
+TOTAL passed=298 failed=1
+thread 'a_failure_waits_for_somebody' (15) panicked at tests/attention.rs:411:5:
+assertion failed: s >= 400
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+=== MAIN SUITE (2/2)
+   --> tests/streaming.rs:427:5
+    --> tests/streaming.rs:1127:23
+TOTAL passed=111 failed=0
+=== HISTORICAL REGRESSION (r3_http)
+TOTAL passed=15 failed=0
+=== RELEASE
+exit=0
+bins-ok

@@ -1,0 +1,16 @@
+node:internal/process/promises:394
+    triggerUncaughtException(err, true /* fromPromise */);
+    ^
+
+page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3921/
+Call log:
+[2m  - navigating to "http://127.0.0.1:3921/", waiting until "load"[22m
+
+    at /usr/local/share/ai-projects/agent-living-hq/docs/verification/e05-batch-02-1/tests/hud.cjs:38:18 {
+  log: [
+    '  - navigating to "http://127.0.0.1:3921/", waiting until "load"'
+  ],
+  name: 'Error'
+}
+
+Node.js v22.23.3

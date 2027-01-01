@@ -1,0 +1,7 @@
+LOOP Comms running: 1 requests in 10 s, 0 cards
+LOOP Multi running: 1 requests in 10 s, 0 cards
+LOOP Comms one permission: 1 requests in 10 s, 1 cards
+LOOP Multi one permission: 1 requests in 10 s, 1 cards
+LOOP Comms two permissions: 1 requests in 10 s, 2 cards
+LOOP Multi two permissions: 1 requests in 10 s, 2 cards
+LOOP-RESULT over the bound: 0

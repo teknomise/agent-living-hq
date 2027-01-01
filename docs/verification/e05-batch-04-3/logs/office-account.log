@@ -1,0 +1,5 @@
+NOT-OK  script - Error: page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1:3922/
+Call log:
+[2m  - navigating to "http://127.0.0.1:3922/", waiting until "load"[22m
+
+NOT-OK 1

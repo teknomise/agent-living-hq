@@ -1,0 +1,13 @@
+lint=0 build=0
+# tests 275
+# pass 275
+# fail 0
+comms 70/70
+dock 58/58
+integrate 28/28
+office exit=0 pass=57
+edges exit=0 pass=8
+hud exit=0 pass=40
+account exit=0 pass=5
+a11y exit=0 pass=6
+labels exit=0 pass=25

@@ -1,0 +1,30 @@
+PASS  two sessions side by side - ["ses-f16753aaabbb56092858","ses-7d5c91a534d3a93357e1"]
+PASS  the first waits for permission
+PASS  the second waits in the real queue and says its place - OpenCode 02
+ANTRE
+e07-ws
+·
+Mengantre
+Tersambung
+
+Posisi dalam antrean Anda: 1. Anda: Do not use any tool. Reply with the single word DUA.
+
+Instruksi 1 · 16.45
+owner
+Antre
+Do not use any tool. Reply wi
+PASS  nothing says LIVE while it only waits or queues
+PASS  the two change places
+PASS  three sessions in the grid
+PASS  Escape brings the grid back
+PASS  allowed in the panel: the tool ran - completed
+PASS  the two queued sessions ran after it - completed completed limited=false
+PASS  one native execution per instruction, never two at once - 3
+PASS  Comms opens the session of that panel
+PASS  back in Multi the arrangement is as before
+PASS  after a reload: mode, order and active panel - {"mode":"focus","slots":["ses-7d5c91a534d3a93357e1","ses-f16753aaabbb56092858","ses-88cdb8dbc015109033e6",null],"active":1,"ratio":0.5}
+PASS  server gone: the panels say disconnected and keep their history
+PASS  after it is back nothing was run again - 3
+PASS  the Office shows the agent of that panel
+PASS  no page errors
+17 of 17 checks passed (real OpenCode)

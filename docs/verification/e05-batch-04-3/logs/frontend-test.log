@@ -1,0 +1,1742 @@
+
+> react-example@0.0.0 test
+> tsx --test tests/*.test.ts
+
+TAP version 13
+# Subtest: at least six looks that differ by more than a colour
+ok 1 - at least six looks that differ by more than a colour
+  ---
+  duration_ms: 2.409772
+  type: 'test'
+  ...
+# Subtest: the look comes from the session id alone and every look is used
+ok 2 - the look comes from the session id alone and every look is used
+  ---
+  duration_ms: 5.441415
+  type: 'test'
+  ...
+# Subtest: a name that reads: the number of the session, or the chosen alias
+ok 3 - a name that reads: the number of the session, or the chosen alias
+  ---
+  duration_ms: 0.413525
+  type: 'test'
+  ...
+# Subtest: mergeEvents dedupes by event_id and orders by stream_seq
+ok 4 - mergeEvents dedupes by event_id and orders by stream_seq
+  ---
+  duration_ms: 2.623155
+  type: 'test'
+  ...
+# Subtest: mergeEvents is idempotent for replayed batches
+ok 5 - mergeEvents is idempotent for replayed batches
+  ---
+  duration_ms: 0.322443
+  type: 'test'
+  ...
+# Subtest: error mapping helpers classify auth failures
+ok 6 - error mapping helpers classify auth failures
+  ---
+  duration_ms: 0.334498
+  type: 'test'
+  ...
+# Subtest: unresolved statuses cover pending/processing/failed/unknown
+ok 7 - unresolved statuses cover pending/processing/failed/unknown
+  ---
+  duration_ms: 2.64258
+  type: 'test'
+  ...
+# Subtest: getUnresolvedRequests filters to unresolved
+ok 8 - getUnresolvedRequests filters to unresolved
+  ---
+  duration_ms: 0.490501
+  type: 'test'
+  ...
+# Subtest: session scoping filters by sessionId
+ok 9 - session scoping filters by sessionId
+  ---
+  duration_ms: 0.408533
+  type: 'test'
+  ...
+# Subtest: getPrimaryAttention returns highest-priority type with total count
+ok 10 - getPrimaryAttention returns highest-priority type with total count
+  ---
+  duration_ms: 0.470956
+  type: 'test'
+  ...
+# Subtest: getPrimaryAttention empty session
+ok 11 - getPrimaryAttention empty session
+  ---
+  duration_ms: 0.560122
+  type: 'test'
+  ...
+# Subtest: getPrimaryAttention respects custom status set (office semantics)
+ok 12 - getPrimaryAttention respects custom status set (office semantics)
+  ---
+  duration_ms: 0.287417
+  type: 'test'
+  ...
+# Subtest: work review helpers split pending vs history
+ok 13 - work review helpers split pending vs history
+  ---
+  duration_ms: 0.578289
+  type: 'test'
+  ...
+# Subtest: one failure reported by two events is said once
+ok 14 - one failure reported by two events is said once
+  ---
+  duration_ms: 43.957284
+  type: 'test'
+  ...
+# Subtest: a tool that failed is not reported as done
+ok 15 - a tool that failed is not reported as done
+  ---
+  duration_ms: 0.759079
+  type: 'test'
+  ...
+# Subtest: a tool without a result is not "in progress" once the attempt ended
+ok 16 - a tool without a result is not "in progress" once the attempt ended
+  ---
+  duration_ms: 8.189501
+  type: 'test'
+  ...
+# Subtest: a tool waits for permission, not "running" and not done
+ok 17 - a tool waits for permission, not "running" and not done
+  ---
+  duration_ms: 2.784008
+  type: 'test'
+  ...
+# Subtest: an unknown state is never called running
+ok 18 - an unknown state is never called running
+  ---
+  duration_ms: 1.504651
+  type: 'test'
+  ...
+# Subtest: a running attempt streams; the reason to wait says so
+ok 19 - a running attempt streams; the reason to wait says so
+  ---
+  duration_ms: 1.387043
+  type: 'test'
+  ...
+# Subtest: a finished session with a native id can be written to
+ok 20 - a finished session with a native id can be written to
+  ---
+  duration_ms: 1.500564
+  type: 'test'
+  ...
+# Subtest: each instruction is a turn with its number and its end
+ok 21 - each instruction is a turn with its number and its end
+  ---
+  duration_ms: 2.925036
+  type: 'test'
+  ...
+# Subtest: a session that is not opened shows its latest instruction
+ok 22 - a session that is not opened shows its latest instruction
+  ---
+  duration_ms: 0.956139
+  type: 'test'
+  ...
+# Subtest: a reconnection keeps what was already received, without doubling it
+ok 23 - a reconnection keeps what was already received, without doubling it
+  ---
+  duration_ms: 1.014919
+  type: 'test'
+  ...
+# Subtest: a reconnection with a hole says so instead of gluing the ends
+ok 24 - a reconnection with a hole says so instead of gluing the ends
+  ---
+  duration_ms: 0.330026
+  type: 'test'
+  ...
+# Subtest: a cut first line of a long tail is not shown as text
+ok 25 - a cut first line of a long tail is not shown as text
+  ---
+  duration_ms: 0.32416
+  type: 'test'
+  ...
+# Subtest: the list is searched by name, workspace and words, and filtered by state
+ok 26 - the list is searched by name, workspace and words, and filtered by state
+  ---
+  duration_ms: 5.469161
+  type: 'test'
+  ...
+# Subtest: following the conversation only at its end
+ok 27 - following the conversation only at its end
+  ---
+  duration_ms: 0.213717
+  type: 'test'
+  ...
+# Subtest: drafts are kept per session across a reload and leave with the account
+ok 28 - drafts are kept per session across a reload and leave with the account
+  ---
+  duration_ms: 0.513421
+  type: 'test'
+  ...
+# Subtest: Enter sends; Shift+Enter and composing do not
+ok 29 - Enter sends; Shift+Enter and composing do not
+  ---
+  duration_ms: 0.212561
+  type: 'test'
+  ...
+# Subtest: an empty snapshot keeps what was received and says it is not all
+ok 30 - an empty snapshot keeps what was received and says it is not all
+  ---
+  duration_ms: 0.26119
+  type: 'test'
+  ...
+# Subtest: a long tail of whole lines is known to be only the end
+ok 31 - a long tail of whole lines is known to be only the end
+  ---
+  duration_ms: 0.275068
+  type: 'test'
+  ...
+# Subtest: a draft whose instruction the server has after all is dropped, a newer one is kept
+ok 32 - a draft whose instruction the server has after all is dropped, a newer one is kept
+  ---
+  duration_ms: 0.172984
+  type: 'test'
+  ...
+# Subtest: no tool keeps spinning when its end could not be seen
+ok 33 - no tool keeps spinning when its end could not be seen
+  ---
+  duration_ms: 3.229921
+  type: 'test'
+  ...
+# Subtest: the quota sentence belongs to a failed instruction only
+ok 34 - the quota sentence belongs to a failed instruction only
+  ---
+  duration_ms: 1.539258
+  type: 'test'
+  ...
+# Subtest: only actions this panel can carry out become buttons
+ok 35 - only actions this panel can carry out become buttons
+  ---
+  duration_ms: 3.004754
+  type: 'test'
+  ...
+# Subtest: nothing is offered that the server did not offer
+ok 36 - nothing is offered that the server did not offer
+  ---
+  duration_ms: 0.294569
+  type: 'test'
+  ...
+# Subtest: an unknown workspace state is never called unchanged
+ok 37 - an unknown workspace state is never called unchanged
+  ---
+  duration_ms: 0.633322
+  type: 'test'
+  ...
+# Subtest: a reason this build does not know is shown as it is
+ok 38 - a reason this build does not know is shown as it is
+  ---
+  duration_ms: 0.295161
+  type: 'test'
+  ...
+# Subtest: what is known about the provider is said, and nothing more
+ok 39 - what is known about the provider is said, and nothing more
+  ---
+  duration_ms: 185.696793
+  type: 'test'
+  ...
+# Subtest: a provider hold is not said to run by itself when it needs somebody
+ok 40 - a provider hold is not said to run by itself when it needs somebody
+  ---
+  duration_ms: 0.613897
+  type: 'test'
+  ...
+# Subtest: a quota item offers to try again
+ok 41 - a quota item offers to try again
+  ---
+  duration_ms: 1.600925
+  type: 'test'
+  ...
+# Subtest: a wait that is over is not said to be unknown
+ok 42 - a wait that is over is not said to be unknown
+  ---
+  duration_ms: 0.547586
+  type: 'test'
+  ...
+# Subtest: a held entry says where the button is
+ok 43 - a held entry says where the button is
+  ---
+  duration_ms: 0.676014
+  type: 'test'
+  ...
+# Subtest: an unverified runtime version is said to be that
+ok 44 - an unverified runtime version is said to be that
+  ---
+  duration_ms: 0.752623
+  type: 'test'
+  ...
+# Subtest: running: stop is offered, for the attempt that is shown
+ok 45 - running: stop is offered, for the attempt that is shown
+  ---
+  duration_ms: 3.163906
+  type: 'test'
+  ...
+# Subtest: nothing that does not exist is offered
+ok 46 - nothing that does not exist is offered
+  ---
+  duration_ms: 0.735765
+  type: 'test'
+  ...
+# Subtest: queued: only the queue can be left; blocked by a resource says so
+ok 47 - queued: only the queue can be left; blocked by a resource says so
+  ---
+  duration_ms: 0.547279
+  type: 'test'
+  ...
+# Subtest: waiting for permission is attention, not a connection or an execution problem
+ok 48 - waiting for permission is attention, not a connection or an execution problem
+  ---
+  duration_ms: 0.378645
+  type: 'test'
+  ...
+# Subtest: starting and stopping say why stop cannot be pressed
+ok 49 - starting and stopping say why stop cannot be pressed
+  ---
+  duration_ms: 0.534798
+  type: 'test'
+  ...
+# Subtest: a stop that was sent and is not finished survives a reload
+ok 50 - a stop that was sent and is not finished survives a reload
+  ---
+  duration_ms: 0.600629
+  type: 'test'
+  ...
+# Subtest: a decision that is on its way cannot be given again
+ok 51 - a decision that is on its way cannot be given again
+  ---
+  duration_ms: 0.358804
+  type: 'test'
+  ...
+# Subtest: an unverified stop can be repeated and checked
+ok 52 - an unverified stop can be repeated and checked
+  ---
+  duration_ms: 0.411199
+  type: 'test'
+  ...
+# Subtest: a lost executor does not mean the process stopped
+ok 53 - a lost executor does not mean the process stopped
+  ---
+  duration_ms: 0.685177
+  type: 'test'
+  ...
+# Subtest: an unknown outcome is not called stopped or done
+ok 54 - an unknown outcome is not called stopped or done
+  ---
+  duration_ms: 0.863769
+  type: 'test'
+  ...
+# Subtest: ended states offer no stop
+ok 55 - ended states offer no stop
+  ---
+  duration_ms: 0.469654
+  type: 'test'
+  ...
+# Subtest: quota is named when the server says the failure is one
+ok 56 - quota is named when the server says the failure is one
+  ---
+  duration_ms: 0.265995
+  type: 'test'
+  ...
+# Subtest: old data: nothing is claimed as current, stopping stays possible, approving does not
+ok 57 - old data: nothing is claimed as current, stopping stays possible, approving does not
+  ---
+  duration_ms: 153.597663
+  type: 'test'
+  ...
+# Subtest: a refused permission is called refused, not a failure of the tool
+ok 58 - a refused permission is called refused, not a failure of the tool
+  ---
+  duration_ms: 4.970631
+  type: 'test'
+  ...
+# Subtest: without a refusal by the user nothing is called refused
+ok 59 - without a refusal by the user nothing is called refused
+  ---
+  duration_ms: 0.685689
+  type: 'test'
+  ...
+# Subtest: the refused tool is the one that asked, also when another is open
+ok 60 - the refused tool is the one that asked, also when another is open
+  ---
+  duration_ms: 0.44982
+  type: 'test'
+  ...
+# Subtest: a limit of the provider is known by the type of the error, whatever its words are
+ok 61 - a limit of the provider is known by the type of the error, whatever its words are
+  ---
+  duration_ms: 1.712318
+  type: 'test'
+  ...
+# Subtest: an instruction held back by the provider is blocked, not merely queued
+ok 62 - an instruction held back by the provider is blocked, not merely queued
+  ---
+  duration_ms: 0.258653
+  type: 'test'
+  ...
+# Subtest: a lost connection is a lost answer; a refusal is an answer
+ok 63 - a lost connection is a lost answer; a refusal is an answer
+  ---
+  duration_ms: 0.420645
+  type: 'test'
+  ...
+# Subtest: after a refusal nothing is called stopped before the attempt has ended
+ok 64 - after a refusal nothing is called stopped before the attempt has ended
+  ---
+  duration_ms: 2.998312
+  type: 'test'
+  ...
+# Subtest: an instruction keeps the attempt it was written after, also when it is sent again
+ok 65 - an instruction keeps the attempt it was written after, also when it is sent again
+  ---
+  duration_ms: 1.565416
+  type: 'test'
+  ...
+# Subtest: what this tab sent and has no answer for is kept with the tab
+ok 66 - what this tab sent and has no answer for is kept with the tab
+  ---
+  duration_ms: 0.600228
+  type: 'test'
+  ...
+# Subtest: a server error that says what happened is not called an unknown outcome
+ok 67 - a server error that says what happened is not called an unknown outcome
+  ---
+  duration_ms: 0.397039
+  type: 'test'
+  ...
+# Subtest: forgetting a request forgets it in the page too, also when another tab cleared the list
+ok 68 - forgetting a request forgets it in the page too, also when another tab cleared the list
+  ---
+  duration_ms: 0.719337
+  type: 'test'
+  ...
+# Subtest: an id the tab kept is used again for the same words, after a reload as well
+ok 69 - an id the tab kept is used again for the same words, after a reload as well
+  ---
+  duration_ms: 0.270412
+  type: 'test'
+  ...
+# Subtest: stop waits while the conversation is behind the latest instruction
+ok 70 - stop waits while the conversation is behind the latest instruction
+  ---
+  duration_ms: 0.240995
+  type: 'test'
+  ...
+# Subtest: a stop that was not proven is repeated as a new command
+ok 71 - a stop that was not proven is repeated as a new command
+  ---
+  duration_ms: 3.230759
+  type: 'test'
+  ...
+# Subtest: why a new instruction is blocked is said once, at the composer
+ok 72 - why a new instruction is blocked is said once, at the composer
+  ---
+  duration_ms: 1.908984
+  type: 'test'
+  ...
+# Subtest: a code that says nothing ran is told apart from an unknown outcome
+ok 73 - a code that says nothing ran is told apart from an unknown outcome
+  ---
+  duration_ms: 0.291752
+  type: 'test'
+  ...
+# Subtest: old data: the queue cannot be left, since the instruction may run by now
+ok 74 - old data: the queue cannot be left, since the instruction may run by now
+  ---
+  duration_ms: 1.614652
+  type: 'test'
+  ...
+# Subtest: a stop or a decision without a result is looked at again; a queued instruction is not
+ok 75 - a stop or a decision without a result is looked at again; a queued instruction is not
+  ---
+  duration_ms: 0.411316
+  type: 'test'
+  ...
+# Subtest: on old data a stop goes only for the attempt the server still runs
+ok 76 - on old data a stop goes only for the attempt the server still runs
+  ---
+  duration_ms: 2.212897
+  type: 'test'
+  ...
+# Subtest: on old data a refusal goes only for a request the server still holds
+ok 77 - on old data a refusal goes only for a request the server still holds
+  ---
+  duration_ms: 0.512639
+  type: 'test'
+  ...
+# Subtest: an answered request keeps its place, so no other card moves under the pointer
+ok 78 - an answered request keeps its place, so no other card moves under the pointer
+  ---
+  duration_ms: 1.798595
+  type: 'test'
+  ...
+# Subtest: proxy forwards the browser Host unchanged so Origin == Host reaches the Control Plane
+ok 79 - proxy forwards the browser Host unchanged so Origin == Host reaches the Control Plane
+  ---
+  duration_ms: 753.165365
+  type: 'test'
+  ...
+# Subtest: a foreign Origin stays foreign through the proxy (CSRF protection not weakened)
+ok 80 - a foreign Origin stays foreign through the proxy (CSRF protection not weakened)
+  ---
+  duration_ms: 45.393689
+  type: 'test'
+  ...
+# Subtest: vite.config.ts keeps the safe proxy settings
+ok 81 - vite.config.ts keeps the safe proxy settings
+  ---
+  duration_ms: 0.636614
+  type: 'test'
+  ...
+# Subtest: resolveDockTier maps breakpoints
+ok 82 - resolveDockTier maps breakpoints
+  ---
+  duration_ms: 1.588484
+  type: 'test'
+  ...
+# Subtest: formatRoomLabel title-cases words, preserves &
+ok 83 - formatRoomLabel title-cases words, preserves &
+  ---
+  duration_ms: 0.38095
+  type: 'test'
+  ...
+# Subtest: parser turns the real runtime event stream into text + tool activity, nothing invented
+ok 84 - parser turns the real runtime event stream into text + tool activity, nothing invented
+  ---
+  duration_ms: 2.800854
+  type: 'test'
+  ...
+# Subtest: parser keeps non-JSON output verbatim and waits for an unfinished last line while streaming
+ok 85 - parser keeps non-JSON output verbatim and waits for an unfinished last line while streaming
+  ---
+  duration_ms: 0.550175
+  type: 'test'
+  ...
+# Subtest: stream reducer: snapshot baseline, strictly-after events, duplicates ignored, gaps reported
+ok 86 - stream reducer: snapshot baseline, strictly-after events, duplicates ignored, gaps reported
+  ---
+  duration_ms: 0.594932
+  type: 'test'
+  ...
+# Subtest: reload mid-run: a second connection starts from the snapshot, never duplicating text
+ok 87 - reload mid-run: a second connection starts from the snapshot, never duplicating text
+  ---
+  duration_ms: 0.359205
+  type: 'test'
+  ...
+# Subtest: session mapping: LIVE only on Executor-proven running; unknown is read-only; model UNVERIFIED
+ok 88 - session mapping: LIVE only on Executor-proven running; unknown is read-only; model UNVERIFIED
+  ---
+  duration_ms: 37.406369
+  type: 'test'
+  ...
+# Subtest: live attempt text comes from the stream of THAT attempt only
+ok 89 - live attempt text comes from the stream of THAT attempt only
+  ---
+  duration_ms: 2.140769
+  type: 'test'
+  ...
+# Subtest: Communication: LIVE badge, Stop and composer reflect evidence; identity chain is shown
+ok 90 - Communication: LIVE badge, Stop and composer reflect evidence; identity chain is shown
+  ---
+  duration_ms: 50.654009
+  type: 'test'
+  ...
+# Subtest: Communication: no session => the new-session form, never a fabricated session
+ok 91 - Communication: no session => the new-session form, never a fabricated session
+  ---
+  duration_ms: 0.696644
+  type: 'test'
+  ...
+# Subtest: browser->server contract: only workspace id, prompt and request id leave the browser
+ok 92 - browser->server contract: only workspace id, prompt and request id leave the browser
+  ---
+  duration_ms: 26.943674
+  type: 'test'
+  ...
+# Subtest: parser reads official server API events: text deltas merge, tool name from input.started, no unknowns
+ok 93 - parser reads official server API events: text deltas merge, tool name from input.started, no unknowns
+  ---
+  duration_ms: 1.031767
+  type: 'test'
+  ...
+# Subtest: live stream keeps official API events as JSON lines after the snapshot head, in order, without duplicates
+ok 94 - live stream keeps official API events as JSON lines after the snapshot head, in order, without duplicates
+  ---
+  duration_ms: 0.452313
+  type: 'test'
+  ...
+# Subtest: permission card appears only for a real runtime request and offers once/reject only
+ok 95 - permission card appears only for a real runtime request and offers once/reject only
+  ---
+  duration_ms: 21.372131
+  type: 'test'
+  ...
+# Subtest: permission reply contract: only the decision leaves the browser
+ok 96 - permission reply contract: only the decision leaves the browser
+  ---
+  duration_ms: 0.750579
+  type: 'test'
+  ...
+# Subtest: work context + evidence come from the server; completion is never acceptance
+ok 97 - work context + evidence come from the server; completion is never acceptance
+  ---
+  duration_ms: 2.545388
+  type: 'test'
+  ...
+# Subtest: a login that ends leaves no view state or notification history
+ok 98 - a login that ends leaves no view state or notification history
+  ---
+  duration_ms: 2.543061
+  type: 'test'
+  ...
+# Subtest: another account signing in removes what the earlier one had not had answered
+ok 99 - another account signing in removes what the earlier one had not had answered
+  ---
+  duration_ms: 0.568694
+  type: 'test'
+  ...
+# Subtest: a lost Executor is never shown as an end of the work
+ok 100 - a lost Executor is never shown as an end of the work
+  ---
+  duration_ms: 194.949992
+  type: 'test'
+  ...
+# Subtest: a stop under way, an unproven stop and a proven one read differently
+ok 101 - a stop under way, an unproven stop and a proven one read differently
+  ---
+  duration_ms: 1.720562
+  type: 'test'
+  ...
+# Subtest: containment is shown as the server states it, never better
+ok 102 - containment is shown as the server states it, never better
+  ---
+  duration_ms: 0.350862
+  type: 'test'
+  ...
+# Subtest: a crash names its cause; a server without lifecycle still works
+ok 103 - a crash names its cause; a server without lifecycle still works
+  ---
+  duration_ms: 2.969291
+  type: 'test'
+  ...
+# Subtest: a lifecycle frame changes the known Executor state and not the transcript
+ok 104 - a lifecycle frame changes the known Executor state and not the transcript
+  ---
+  duration_ms: 1.872835
+  type: 'test'
+  ...
+# Subtest: HTML written by an agent is text, never markup
+ok 105 - HTML written by an agent is text, never markup
+  ---
+  duration_ms: 23.537084
+  type: 'test'
+  ...
+# Subtest: a link that would run something leads nowhere
+ok 106 - a link that would run something leads nowhere
+  ---
+  duration_ms: 16.348317
+  type: 'test'
+  ...
+# Subtest: a picture is a link; nothing it names is fetched
+ok 107 - a picture is a link; nothing it names is fetched
+  ---
+  duration_ms: 3.375391
+  type: 'test'
+  ...
+# Subtest: links open apart from the page, without saying where they came from
+ok 108 - links open apart from the page, without saying where they came from
+  ---
+  duration_ms: 2.827048
+  type: 'test'
+  ...
+# Subtest: two concurrent sends in one session retain stable unique identities; no message dropped
+ok 109 - two concurrent sends in one session retain stable unique identities; no message dropped
+  ---
+  duration_ms: 2.790598
+  type: 'test'
+  ...
+# Subtest: duplicate message identity in same session is ignored; identical ids across sessions are independent
+ok 110 - duplicate message identity in same session is ignored; identical ids across sessions are independent
+  ---
+  duration_ms: 0.803728
+  type: 'test'
+  ...
+# Subtest: independent sends across multiple sessions never modify other sessions
+ok 111 - independent sends across multiple sessions never modify other sessions
+  ---
+  duration_ms: 1.193401
+  type: 'test'
+  ...
+# Subtest: out-of-order delivery updates target only the correct message + session; duplicates are no-ops
+ok 112 - out-of-order delivery updates target only the correct message + session; duplicates are no-ops
+  ---
+  duration_ms: 0.895646
+  type: 'test'
+  ...
+# Subtest: cannot regress delivery status on sending-only transition
+ok 113 - cannot regress delivery status on sending-only transition
+  ---
+  duration_ms: 0.848981
+  type: 'test'
+  ...
+# Subtest: stale events append transcript but cannot regress lastActivity or summary
+ok 114 - stale events append transcript but cannot regress lastActivity or summary
+  ---
+  duration_ms: 158.353874
+  type: 'test'
+  ...
+# Subtest: delayed agent messages are uniquely retained; session activity only updates for matching session
+ok 115 - delayed agent messages are uniquely retained; session activity only updates for matching session
+  ---
+  duration_ms: 1.075491
+  type: 'test'
+  ...
+# Subtest: agent message timestamps are emitted; user message timestamps preserved
+ok 116 - agent message timestamps are emitted; user message timestamps preserved
+  ---
+  duration_ms: 1.545939
+  type: 'test'
+  ...
+# Subtest: permission-related updates interleaved with conversation activity stay session-scoped + monotonic
+ok 117 - permission-related updates interleaved with conversation activity stay session-scoped + monotonic
+  ---
+  duration_ms: 1.567712
+  type: 'test'
+  ...
+# Subtest: unknown message id returns prev; unknown session id returns prev
+ok 118 - unknown message id returns prev; unknown session id returns prev
+  ---
+  duration_ms: 1.171188
+  type: 'test'
+  ...
+# Subtest: a session is added to the first empty panel and never twice
+ok 119 - a session is added to the first empty panel and never twice
+  ---
+  duration_ms: 3.258487
+  type: 'test'
+  ...
+# Subtest: with every shown panel taken, the active one is given over; hidden panels keep theirs
+ok 120 - with every shown panel taken, the active one is given over; hidden panels keep theirs
+  ---
+  duration_ms: 0.374868
+  type: 'test'
+  ...
+# Subtest: a session that is elsewhere changes places instead of appearing twice
+ok 121 - a session that is elsewhere changes places instead of appearing twice
+  ---
+  duration_ms: 0.512588
+  type: 'test'
+  ...
+# Subtest: a session in a hidden panel is brought to the panel asked for
+ok 122 - a session in a hidden panel is brought to the panel asked for
+  ---
+  duration_ms: 0.274193
+  type: 'test'
+  ...
+# Subtest: swap and remove leave the other panels where they are
+ok 123 - swap and remove leave the other panels where they are
+  ---
+  duration_ms: 0.425494
+  type: 'test'
+  ...
+# Subtest: the active panel is one that is shown
+ok 124 - the active panel is one that is shown
+  ---
+  duration_ms: 0.439731
+  type: 'test'
+  ...
+# Subtest: the divider stays within what can be read
+ok 125 - the divider stays within what can be read
+  ---
+  duration_ms: 0.281801
+  type: 'test'
+  ...
+# Subtest: what is kept is ids and view settings, per account
+ok 126 - what is kept is ids and view settings, per account
+  ---
+  duration_ms: 0.637607
+  type: 'test'
+  ...
+# Subtest: what was kept is not trusted
+ok 127 - what was kept is not trusted
+  ---
+  duration_ms: 0.717197
+  type: 'test'
+  ...
+# Subtest: a session that can no longer be read leaves an empty panel
+ok 128 - a session that can no longer be read leaves an empty panel
+  ---
+  duration_ms: 0.789959
+  type: 'test'
+  ...
+# Subtest: one live stream: the active panel if it runs, else the first shown one that does
+ok 129 - one live stream: the active panel if it runs, else the first shown one that does
+  ---
+  duration_ms: 0.676819
+  type: 'test'
+  ...
+# Subtest: a name is at least 10 px on the screen and never taller than the floor under the feet
+ok 130 - a name is at least 10 px on the screen and never taller than the floor under the feet
+  ---
+  duration_ms: 1.953528
+  type: 'test'
+  ...
+# Subtest: alone, the whole name is written
+ok 131 - alone, the whole name is written
+  ---
+  duration_ms: 0.35626
+  type: 'test'
+  ...
+# Subtest: where neighbours are close the number is written, and no two plates touch
+ok 132 - where neighbours are close the number is written, and no two plates touch
+  ---
+  duration_ms: 2.188384
+  type: 'test'
+  ...
+# Subtest: an alias that does not fit is cut short, not squeezed
+ok 133 - an alias that does not fit is cut short, not squeezed
+  ---
+  duration_ms: 0.364046
+  type: 'test'
+  ...
+# Subtest: characters on different floors do not crowd each other
+ok 134 - characters on different floors do not crowd each other
+  ---
+  duration_ms: 0.297922
+  type: 'test'
+  ...
+# Subtest: T19 one request is notified once, also across a reload
+ok 135 - T19 one request is notified once, also across a reload
+  ---
+  duration_ms: 2.638519
+  type: 'test'
+  ...
+# Subtest: two requests are two notifications
+ok 136 - two requests are two notifications
+  ---
+  duration_ms: 0.368291
+  type: 'test'
+  ...
+# Subtest: the text names the workspace and the kind, never the command or the reason
+ok 137 - the text names the workspace and the kind, never the command or the reason
+  ---
+  duration_ms: 0.911944
+  type: 'test'
+  ...
+# Subtest: nothing is shown while the tab is in front, or without permission
+ok 138 - nothing is shown while the tab is in front, or without permission
+  ---
+  duration_ms: 0.463928
+  type: 'test'
+  ...
+# Subtest: T20 clicking opens the session that asks
+ok 139 - T20 clicking opens the session that asks
+  ---
+  duration_ms: 1.468138
+  type: 'test'
+  ...
+# Subtest: T21 mute silences, unmute sounds again
+ok 140 - T21 mute silences, unmute sounds again
+  ---
+  duration_ms: 0.392187
+  type: 'test'
+  ...
+# Subtest: what is over closes its notification and is not said again
+ok 141 - what is over closes its notification and is not said again
+  ---
+  duration_ms: 0.510923
+  type: 'test'
+  ...
+# Subtest: what cannot be answered now is not notified until it can
+ok 142 - what cannot be answered now is not notified until it can
+  ---
+  duration_ms: 0.320408
+  type: 'test'
+  ...
+# Subtest: an item that is opened again is announced again
+ok 143 - an item that is opened again is announced again
+  ---
+  duration_ms: 0.781749
+  type: 'test'
+  ...
+# Subtest: a check that cannot be made keeps the notification and does not repeat it
+ok 144 - a check that cannot be made keeps the notification and does not repeat it
+  ---
+  duration_ms: 0.827598
+  type: 'test'
+  ...
+# Subtest: what another tab announced is not announced again
+ok 145 - what another tab announced is not announced again
+  ---
+  duration_ms: 0.523634
+  type: 'test'
+  ...
+# Subtest: leaving the page takes its notifications with it
+ok 146 - leaving the page takes its notifications with it
+  ---
+  duration_ms: 0.329836
+  type: 'test'
+  ...
+# Subtest: T01 T02 T03 every native session is one character, also in one workspace
+ok 147 - T01 T02 T03 every native session is one character, also in one workspace
+  ---
+  duration_ms: 29.323378
+  type: 'test'
+  ...
+# Subtest: T04 T05 identity comes from the session id, not from order, attempt or repetition
+ok 148 - T04 T05 identity comes from the session id, not from order, attempt or repetition
+  ---
+  duration_ms: 1.735084
+  type: 'test'
+  ...
+# Subtest: T06 the work status follows the state of the server
+ok 149 - T06 the work status follows the state of the server
+  ---
+  duration_ms: 0.867419
+  type: 'test'
+  ...
+# Subtest: T07 a tool is named only on evidence of the runtime
+ok 150 - T07 a tool is named only on evidence of the runtime
+  ---
+  duration_ms: 1.182105
+  type: 'test'
+  ...
+# Subtest: T08 queued and blocked work waits in the waiting area
+ok 151 - T08 queued and blocked work waits in the waiting area
+  ---
+  duration_ms: 0.808493
+  type: 'test'
+  ...
+# Subtest: T09 disconnected and unknown are apart from the queue and do not move
+ok 152 - T09 disconnected and unknown are apart from the queue and do not move
+  ---
+  duration_ms: 0.386006
+  type: 'test'
+  ...
+# Subtest: T10 T11 attention is on the session that asks, and only while it asks
+ok 153 - T10 T11 attention is on the session that asks, and only while it asks
+  ---
+  duration_ms: 0.509045
+  type: 'test'
+  ...
+# Subtest: T15 history is not drawn as active; an end rests for a while
+ok 154 - T15 history is not drawn as active; an end rests for a while
+  ---
+  duration_ms: 0.542766
+  type: 'test'
+  ...
+# Subtest: T16 T18 old data is not shown as live and nothing works without a live stream
+ok 155 - T16 T18 old data is not shown as live and nothing works without a live stream
+  ---
+  duration_ms: 0.717599
+  type: 'test'
+  ...
+# Subtest: a runtime that is still coming up is starting, not working
+ok 156 - a runtime that is still coming up is starting, not working
+  ---
+  duration_ms: 5.11866
+  type: 'test'
+  ...
+# Subtest: an Executor that has not answered claims no work
+ok 157 - an Executor that has not answered claims no work
+  ---
+  duration_ms: 0.405367
+  type: 'test'
+  ...
+# Subtest: the pose shows only what is known
+ok 158 - the pose shows only what is known
+  ---
+  duration_ms: 0.481424
+  type: 'test'
+  ...
+# Subtest: the status of the process is told in Indonesian, apart from what it does
+ok 159 - the status of the process is told in Indonesian, apart from what it does
+  ---
+  duration_ms: 0.25314
+  type: 'test'
+  ...
+# Subtest: the name is that of the numbered session
+ok 160 - the name is that of the numbered session
+  ---
+  duration_ms: 0.24356
+  type: 'test'
+  ...
+# Subtest: each used room holds what its furniture allows, inside its walls
+ok 161 - each used room holds what its furniture allows, inside its walls
+  ---
+  duration_ms: 2.378825
+  type: 'test'
+  ...
+# Subtest: T17 T22 up to 50 characters: every one has a spot of its own or is counted
+ok 162 - T17 T22 up to 50 characters: every one has a spot of its own or is counted
+  ---
+  duration_ms: 2.470304
+  type: 'test'
+  ...
+# Subtest: who is there keeps the spot when another comes or goes
+ok 163 - who is there keeps the spot when another comes or goes
+  ---
+  duration_ms: 0.428565
+  type: 'test'
+  ...
+# Subtest: who is picked or asks gets a spot, and only one other gives way for each
+ok 164 - who is picked or asks gets a spot, and only one other gives way for each
+  ---
+  duration_ms: 0.466888
+  type: 'test'
+  ...
+# Subtest: a permission comes before any other attention
+ok 165 - a permission comes before any other attention
+  ---
+  duration_ms: 0.269413
+  type: 'test'
+  ...
+# Subtest: the way goes by the floor, the doors and the stairs, never through a wall or a ceiling
+ok 166 - the way goes by the floor, the doors and the stairs, never through a wall or a ceiling
+  ---
+  duration_ms: 5.404331
+  type: 'test'
+  ...
+# Subtest: a way can be taken up again from the middle of it
+ok 167 - a way can be taken up again from the middle of it
+  ---
+  duration_ms: 0.648548
+  type: 'test'
+  ...
+# Subtest: a short change of work does not send anyone to another room
+ok 168 - a short change of work does not send anyone to another room
+  ---
+  duration_ms: 0.510118
+  type: 'test'
+  ...
+# Subtest: a newcomer from another room does not take the spot of who is there
+ok 169 - a newcomer from another room does not take the spot of who is there
+  ---
+  duration_ms: 0.560546
+  type: 'test'
+  ...
+# Subtest: stopping does not move an agent away from where it was working
+ok 170 - stopping does not move an agent away from where it was working
+  ---
+  duration_ms: 0.704459
+  type: 'test'
+  ...
+# Subtest: old data moves nobody
+ok 171 - old data moves nobody
+  ---
+  duration_ms: 0.45744
+  type: 'test'
+  ...
+# Subtest: plain takes the Markdown signs off and keeps the words
+ok 172 - plain takes the Markdown signs off and keeps the words
+  ---
+  duration_ms: 2.25283
+  type: 'test'
+  ...
+# Subtest: a short command is read whole on the card; a change of a file is not
+ok 173 - a short command is read whole on the card; a change of a file is not
+  ---
+  duration_ms: 2.530729
+  type: 'test'
+  ...
+# Subtest: the summary says what was asked and what happened last
+ok 174 - the summary says what was asked and what happened last
+  ---
+  duration_ms: 0.819099
+  type: 'test'
+  ...
+# Subtest: a change of several files shows every one of them
+ok 175 - a change of several files shows every one of them
+  ---
+  duration_ms: 35.891962
+  type: 'test'
+  ...
+# Subtest: a change whose content is not given is not one that was read on the card
+ok 176 - a change whose content is not given is not one that was read on the card
+  ---
+  duration_ms: 2.104538
+  type: 'test'
+  ...
+# Subtest: the pill names what the work waits for, as the server said it
+ok 177 - the pill names what the work waits for, as the server said it
+  ---
+  duration_ms: 1.81602
+  type: 'test'
+  ...
+# Subtest: queued, working and waiting for a human are three different things
+ok 178 - queued, working and waiting for a human are three different things
+  ---
+  duration_ms: 47.968123
+  type: 'test'
+  ...
+# Subtest: the other states keep their own names
+ok 179 - the other states keep their own names
+  ---
+  duration_ms: 0.61275
+  type: 'test'
+  ...
+# Subtest: from the list alone, without attempts, waiting work is not taken for running work
+ok 180 - from the list alone, without attempts, waiting work is not taken for running work
+  ---
+  duration_ms: 0.907363
+  type: 'test'
+  ...
+# Subtest: work cancelled in the queue is not said to have been stopped
+ok 181 - work cancelled in the queue is not said to have been stopped
+  ---
+  duration_ms: 2.792751
+  type: 'test'
+  ...
+# Subtest: the position is said to be the one in your own line, and another account is named only as other work
+ok 182 - the position is said to be the one in your own line, and another account is named only as other work
+  ---
+  duration_ms: 0.587274
+  type: 'test'
+  ...
+# Subtest: a position that is not known is not invented, and the workspace row names its token
+ok 183 - a position that is not known is not invented, and the workspace row names its token
+  ---
+  duration_ms: 0.514981
+  type: 'test'
+  ...
+# Subtest: an instruction that waits is not shown as delivered
+ok 184 - an instruction that waits is not shown as delivered
+  ---
+  duration_ms: 2.190544
+  type: 'test'
+  ...
+# Subtest: a lost answer keeps its id across a reload
+ok 185 - a lost answer keeps its id across a reload
+  ---
+  duration_ms: 4.53016
+  type: 'test'
+  ...
+# Subtest: the id is stored before the request leaves
+ok 186 - the id is stored before the request leaves
+  ---
+  duration_ms: 0.444899
+  type: 'test'
+  ...
+# Subtest: after an answer the same words are a new instruction
+ok 187 - after an answer the same words are a new instruction
+  ---
+  duration_ms: 0.568717
+  type: 'test'
+  ...
+# Subtest: giving up an unanswered request makes the next one new
+ok 188 - giving up an unanswered request makes the next one new
+  ---
+  duration_ms: 0.766475
+  type: 'test'
+  ...
+# Subtest: the same words for another target are another request
+ok 189 - the same words for another target are another request
+  ---
+  duration_ms: 0.465396
+  type: 'test'
+  ...
+# Subtest: another account does not see or reuse them
+ok 190 - another account does not see or reuse them
+  ---
+  duration_ms: 0.395721
+  type: 'test'
+  ...
+# Subtest: a server error keeps the id, a definite refusal drops it
+ok 191 - a server error keeps the id, a definite refusal drops it
+  ---
+  duration_ms: 0.906365
+  type: 'test'
+  ...
+# Subtest: a browser without storage still sends
+ok 192 - a browser without storage still sends
+  ---
+  duration_ms: 0.526209
+  type: 'test'
+  ...
+# Subtest: a command whose answer was lost keeps its id until there is a definite answer
+ok 193 - a command whose answer was lost keeps its id until there is a definite answer
+  ---
+  duration_ms: 2.599274
+  type: 'test'
+  ...
+# Subtest: an answer that is not about the command does not end it
+ok 194 - an answer that is not about the command does not end it
+  ---
+  duration_ms: 0.918073
+  type: 'test'
+  ...
+# Subtest: two simultaneous clicks are one command
+ok 195 - two simultaneous clicks are one command
+  ---
+  duration_ms: 1.459605
+  type: 'test'
+  ...
+# Subtest: a stop can be repeated after any answer, and keeps its id after a lost one
+ok 196 - a stop can be repeated after any answer, and keeps its id after a lost one
+  ---
+  duration_ms: 0.504416
+  type: 'test'
+  ...
+# Subtest: an uncertain command is never described as failed or done
+ok 197 - an uncertain command is never described as failed or done
+  ---
+  duration_ms: 0.621577
+  type: 'test'
+  ...
+# Subtest: stop and permission reply name the command and the attempt they are for
+ok 198 - stop and permission reply name the command and the attempt they are for
+  ---
+  duration_ms: 44.221642
+  type: 'test'
+  ...
+# Subtest: runtime permission requests: pending/failed → processing → approved/rejected; terminal replays no-op
+ok 199 - runtime permission requests: pending/failed → processing → approved/rejected; terminal replays no-op
+  ---
+  duration_ms: 4.337121
+  type: 'test'
+  ...
+# Subtest: runtime permission requests reject mismatched type + invalid status + unknown id
+ok 200 - runtime permission requests reject mismatched type + invalid status + unknown id
+  ---
+  duration_ms: 0.864021
+  type: 'test'
+  ...
+# Subtest: runtime permission invalid starting statuses cannot be processed or resolved
+ok 201 - runtime permission invalid starting statuses cannot be processed or resolved
+  ---
+  duration_ms: 4.375171
+  type: 'test'
+  ...
+# Subtest: user input requests: unresolved → resolved once; closed statuses cannot reprocess
+ok 202 - user input requests: unresolved → resolved once; closed statuses cannot reprocess
+  ---
+  duration_ms: 3.908278
+  type: 'test'
+  ...
+# Subtest: formal work reviews: pending → approved/rejected/changes_requested once; no runtime permission leakage
+ok 203 - formal work reviews: pending → approved/rejected/changes_requested once; no runtime permission leakage
+  ---
+  duration_ms: 2.034875
+  type: 'test'
+  ...
+# Subtest: formal work review invalid state + type checks
+ok 204 - formal work review invalid state + type checks
+  ---
+  duration_ms: 0.967628
+  type: 'test'
+  ...
+# Subtest: blocked execution requests: pending/failed → resolved retry/dismiss once; type + terminal checks
+ok 205 - blocked execution requests: pending/failed → resolved retry/dismiss once; type + terminal checks
+  ---
+  duration_ms: 6.321154
+  type: 'test'
+  ...
+# Subtest: attention counters + session status synchronized for every resolution type
+ok 206 - attention counters + session status synchronized for every resolution type
+  ---
+  duration_ms: 1.166568
+  type: 'test'
+  ...
+# Subtest: formal work reviews remain distinct from runtime permission requests in rendering data + transformations
+ok 207 - formal work reviews remain distinct from runtime permission requests in rendering data + transformations
+  ---
+  duration_ms: 1.208326
+  type: 'test'
+  ...
+# Subtest: usage and reservation are separate rows with their own numbers
+ok 208 - usage and reservation are separate rows with their own numbers
+  ---
+  duration_ms: 41.141208
+  type: 'test'
+  ...
+# Subtest: what was not measured is called unknown and never zero
+ok 209 - what was not measured is called unknown and never zero
+  ---
+  duration_ms: 0.759733
+  type: 'test'
+  ...
+# Subtest: the capacity line shows the effective limit, and why nothing can start
+ok 210 - the capacity line shows the effective limit, and why nothing can start
+  ---
+  duration_ms: 0.510156
+  type: 'test'
+  ...
+# Subtest: a refusal says why, and the next try is a new command
+ok 211 - a refusal says why, and the next try is a new command
+  ---
+  duration_ms: 1.533056
+  type: 'test'
+  ...
+# Subtest: the session carries the rows; a server without them still works
+ok 212 - the session carries the rows; a server without them still works
+  ---
+  duration_ms: 3.933902
+  type: 'test'
+  ...
+# Subtest: an end by the memory limit is named, with the limit
+ok 213 - an end by the memory limit is named, with the limit
+  ---
+  duration_ms: 0.3769
+  type: 'test'
+  ...
+# Subtest: open, acknowledged and unverified items are counted; closed ones are history
+ok 214 - open, acknowledged and unverified items are counted; closed ones are history
+  ---
+  duration_ms: 43.49404
+  type: 'test'
+  ...
+# Subtest: an approval reads as approved, and the kind says what is wanted
+ok 215 - an approval reads as approved, and the kind says what is wanted
+  ---
+  duration_ms: 1.745893
+  type: 'test'
+  ...
+# Subtest: a card whose request cannot be confirmed offers no decision
+ok 216 - a card whose request cannot be confirmed offers no decision
+  ---
+  duration_ms: 0.564287
+  type: 'test'
+  ...
+# Subtest: T16 LIVE is only for a running process seen over a live stream
+ok 217 - T16 LIVE is only for a running process seen over a live stream
+  ---
+  duration_ms: 1.777151
+  type: 'test'
+  ...
+# Subtest: an ended, waiting or unknown session says so
+ok 218 - an ended, waiting or unknown session says so
+  ---
+  duration_ms: 0.431502
+  type: 'test'
+  ...
+# Subtest: no LIVE before the runtime is up or before the Executor answered
+ok 219 - no LIVE before the runtime is up or before the Executor answered
+  ---
+  duration_ms: 0.383502
+  type: 'test'
+  ...
+# Subtest: a running session that asks says it waits for permission
+ok 220 - a running session that asks says it waits for permission
+  ---
+  duration_ms: 0.321486
+  type: 'test'
+  ...
+# Subtest: accountFromPrincipal uses only the authenticated principal
+ok 221 - accountFromPrincipal uses only the authenticated principal
+  ---
+  duration_ms: 1.474259
+  type: 'test'
+  ...
+# Subtest: createEmptyDataset has no sessions, requests, work items, evidence or tasks
+ok 222 - createEmptyDataset has no sessions, requests, work items, evidence or tasks
+  ---
+  duration_ms: 0.807028
+  type: 'test'
+  ...
+# Subtest: countConnectedSessions ignores historical and disconnected sessions
+ok 223 - countConnectedSessions ignores historical and disconnected sessions
+  ---
+  duration_ms: 0.492198
+  type: 'test'
+  ...
+# Subtest: backendStatusFrom distinguishes ok / degraded / unreachable
+ok 224 - backendStatusFrom distinguishes ok / degraded / unreachable
+  ---
+  duration_ms: 0.298314
+  type: 'test'
+  ...
+# Subtest: HUD shows NO LIVE badge when there is no actual session (backend ok)
+ok 225 - HUD shows NO LIVE badge when there is no actual session (backend ok)
+  ---
+  duration_ms: 21.074579
+  type: 'test'
+  ...
+# Subtest: HUD backend indicator never claims LIVE or an agent, in every backend state
+ok 226 - HUD backend indicator never claims LIVE or an agent, in every backend state
+  ---
+  duration_ms: 21.893693
+  type: 'test'
+  ...
+# Subtest: HUD shows LIVE only when a session is actually connected
+ok 227 - HUD shows LIVE only when a session is actually connected
+  ---
+  duration_ms: 15.146702
+  type: 'test'
+  ...
+# Subtest: Attention Center popover is not rendered by default and opens by interaction state
+ok 228 - Attention Center popover is not rendered by default and opens by interaction state
+  ---
+  duration_ms: 17.503207
+  type: 'test'
+  ...
+# Subtest: App starts with the Attention Center closed and no seeded selection (source guard)
+ok 229 - App starts with the Attention Center closed and no seeded selection (source guard)
+  ---
+  duration_ms: 1.045391
+  type: 'test'
+  ...
+# Subtest: Office with no sessions renders the standby artwork and no seeded identity
+ok 230 - Office with no sessions renders the standby artwork and no seeded identity
+  ---
+  duration_ms: 15.264001
+  type: 'test'
+  ...
+# Subtest: Office characters are data-driven: a real waiting session produces its own label
+ok 231 - Office characters are data-driven: a real waiting session produces its own label
+  ---
+  duration_ms: 16.401373
+  type: 'test'
+  ...
+# Subtest: HUD with the authenticated account renders no seeded identity
+ok 232 - HUD with the authenticated account renders no seeded identity
+  ---
+  duration_ms: 8.086871
+  type: 'test'
+  ...
+# Subtest: Organization view shows the authenticated user and no invented departments
+ok 233 - Organization view shows the authenticated user and no invented departments
+  ---
+  duration_ms: 2.992319
+  type: 'test'
+  ...
+# Subtest: no source file outside the demo fixture contains seeded identity text
+ok 234 - no source file outside the demo fixture contains seeded identity text
+  ---
+  duration_ms: 4.825872
+  type: 'test'
+  ...
+# Subtest: standby artwork is a separate derived asset; the approved original is untouched
+ok 235 - standby artwork is a separate derived asset; the approved original is untouched
+  ---
+  duration_ms: 24.471823
+  type: 'test'
+  ...
+# Subtest: standby artwork carries no baked-in selection frame around Waiting Area
+ok 236 - standby artwork carries no baked-in selection frame around Waiting Area
+  ---
+  duration_ms: 108.372762
+  type: 'test'
+  ...
+# Subtest: standby artwork has no human figures in the Development Room desk row
+ok 237 - standby artwork has no human figures in the Development Room desk row
+  ---
+  duration_ms: 69.198049
+  type: 'test'
+  ...
+# Subtest: Office renders exactly one dynamic selection frame, on the room that is selected
+ok 238 - Office renders exactly one dynamic selection frame, on the room that is selected
+  ---
+  duration_ms: 56.24102
+  type: 'test'
+  ...
+# Subtest: cloneDataset produces a deep copy
+ok 239 - cloneDataset produces a deep copy
+  ---
+  duration_ms: 4.340728
+  type: 'test'
+  ...
+# Subtest: markRequestProcessing sets processing and clears error
+ok 240 - markRequestProcessing sets processing and clears error
+  ---
+  duration_ms: 0.588145
+  type: 'test'
+  ...
+# Subtest: applyPermissionDecision approved resolves request, keeps other sessions, marks session live when nothing pending
+ok 241 - applyPermissionDecision approved resolves request, keeps other sessions, marks session live when nothing pending
+  ---
+  duration_ms: 0.923458
+  type: 'test'
+  ...
+# Subtest: applyPermissionDecision rejected uses rejection wording
+ok 242 - applyPermissionDecision rejected uses rejection wording
+  ---
+  duration_ms: 0.433112
+  type: 'test'
+  ...
+# Subtest: applyPermissionDecision unknown request returns prev
+ok 243 - applyPermissionDecision unknown request returns prev
+  ---
+  duration_ms: 0.405927
+  type: 'test'
+  ...
+# Subtest: session remains needs-you when another pending request exists
+ok 244 - session remains needs-you when another pending request exists
+  ---
+  duration_ms: 0.495127
+  type: 'test'
+  ...
+# Subtest: applyUserInputReply resolves request and updates session status/summary
+ok 245 - applyUserInputReply resolves request and updates session status/summary
+  ---
+  duration_ms: 1.118158
+  type: 'test'
+  ...
+# Subtest: applyUserInputReply returns prev when already resolved
+ok 246 - applyUserInputReply returns prev when already resolved
+  ---
+  duration_ms: 0.47122
+  type: 'test'
+  ...
+# Subtest: applyResolveBlockedRequest retry resolves, marks session, appends records
+ok 247 - applyResolveBlockedRequest retry resolves, marks session, appends records
+  ---
+  duration_ms: 1.302107
+  type: 'test'
+  ...
+# Subtest: applyResolveBlockedRequest dismiss clears working label
+ok 248 - applyResolveBlockedRequest dismiss clears working label
+  ---
+  duration_ms: 1.087305
+  type: 'test'
+  ...
+# Subtest: applyResolveBlockedRequest rejects unknown or already-resolved requests
+ok 249 - applyResolveBlockedRequest rejects unknown or already-resolved requests
+  ---
+  duration_ms: 0.513246
+  type: 'test'
+  ...
+# Subtest: canApproveWorkItem enforces safeguards
+ok 250 - canApproveWorkItem enforces safeguards
+  ---
+  duration_ms: 0.44449
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision rejects when not pending
+ok 251 - applyWorkReviewDecision rejects when not pending
+  ---
+  duration_ms: 0.432689
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision blocks approval when safeguards fail
+ok 252 - applyWorkReviewDecision blocks approval when safeguards fail
+  ---
+  duration_ms: 0.304144
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision approved happy path
+ok 253 - applyWorkReviewDecision approved happy path
+  ---
+  duration_ms: 0.501373
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision changes_requested always allowed on pending, session follows pending requests
+ok 254 - applyWorkReviewDecision changes_requested always allowed on pending, session follows pending requests
+  ---
+  duration_ms: 0.375025
+  type: 'test'
+  ...
+# Subtest: addUserMessage appends sending user message without touching permission requests
+ok 255 - addUserMessage appends sending user message without touching permission requests
+  ---
+  duration_ms: 0.487808
+  type: 'test'
+  ...
+# Subtest: markMessageDelivered flips only matching message
+ok 256 - markMessageDelivered flips only matching message
+  ---
+  duration_ms: 0.50895
+  type: 'test'
+  ...
+# Subtest: addAgentReply appends agent message quoting user text
+ok 257 - addAgentReply appends agent message quoting user text
+  ---
+  duration_ms: 29.268718
+  type: 'test'
+  ...
+# Subtest: findRoomForTask maps room labels to ids with waiting fallback
+ok 258 - findRoomForTask maps room labels to ids with waiting fallback
+  ---
+  duration_ms: 0.455295
+  type: 'test'
+  ...
+# Subtest: findRoomForTask maps every canonical room id, label, and shortLabel
+ok 259 - findRoomForTask maps every canonical room id, label, and shortLabel
+  ---
+  duration_ms: 0.539745
+  type: 'test'
+  ...
+# Subtest: getCurrentViewSummary covers workspace modes
+ok 260 - getCurrentViewSummary covers workspace modes
+  ---
+  duration_ms: 0.369117
+  type: 'test'
+  ...
+# Subtest: buildSessionTranscript names file and serializes session
+ok 261 - buildSessionTranscript names file and serializes session
+  ---
+  duration_ms: 0.6999
+  type: 'test'
+  ...
+# Subtest: request transformations reject mismatched request kinds
+ok 262 - request transformations reject mismatched request kinds
+  ---
+  duration_ms: 0.647957
+  type: 'test'
+  ...
+# Subtest: applyUserInputReply rejects closed statuses instead of reopening them
+ok 263 - applyUserInputReply rejects closed statuses instead of reopening them
+  ---
+  duration_ms: 1.501756
+  type: 'test'
+  ...
+# Subtest: applyWorkReviewDecision rewrites only matching pending work_ready_for_review requests
+ok 264 - applyWorkReviewDecision rewrites only matching pending work_ready_for_review requests
+  ---
+  duration_ms: 0.741735
+  type: 'test'
+  ...
+# Subtest: concurrent same-session requests keep session needs-you until all are resolved
+ok 265 - concurrent same-session requests keep session needs-you until all are resolved
+  ---
+  duration_ms: 0.704632
+  type: 'test'
+  ...
+# Subtest: timeline ids include request identity for concurrent work in one session
+ok 266 - timeline ids include request identity for concurrent work in one session
+  ---
+  duration_ms: 0.624685
+  type: 'test'
+  ...
+# Subtest: a snapshot replaces everything and marks the state live
+ok 267 - a snapshot replaces everything and marks the state live
+  ---
+  duration_ms: 2.330169
+  type: 'test'
+  ...
+# Subtest: T06 a repeated frame changes nothing
+ok 268 - T06 a repeated frame changes nothing
+  ---
+  duration_ms: 0.276294
+  type: 'test'
+  ...
+# Subtest: T07 an older revision of a session never replaces a newer one
+ok 269 - T07 an older revision of a session never replaces a newer one
+  ---
+  duration_ms: 0.211709
+  type: 'test'
+  ...
+# Subtest: T09 a missing number asks for a new snapshot and applies nothing
+ok 270 - T09 a missing number asks for a new snapshot and applies nothing
+  ---
+  duration_ms: 0.289956
+  type: 'test'
+  ...
+# Subtest: T08 the snapshot after a reconnect starts a new numbering
+ok 271 - T08 the snapshot after a reconnect starts a new numbering
+  ---
+  duration_ms: 0.251536
+  type: 'test'
+  ...
+# Subtest: pings and unknown frames do not change the state
+ok 272 - pings and unknown frames do not change the state
+  ---
+  duration_ms: 0.184487
+  type: 'test'
+  ...
+# Subtest: a page adds older sessions and does not overwrite what the stream told
+ok 273 - a page adds older sessions and does not overwrite what the stream told
+  ---
+  duration_ms: 0.417586
+  type: 'test'
+  ...
+# Subtest: the summary says where the session stands, the detail keeps the transcript
+ok 274 - the summary says where the session stands, the detail keeps the transcript
+  ---
+  duration_ms: 0.327135
+  type: 'test'
+  ...
+# Subtest: a detail newer than the summary wins
+ok 275 - a detail newer than the summary wins
+  ---
+  duration_ms: 0.393263
+  type: 'test'
+  ...
+# Subtest: a detail is fetched again only when something it shows has changed
+ok 276 - a detail is fetched again only when something it shows has changed
+  ---
+  duration_ms: 0.64348
+  type: 'test'
+  ...
+# Subtest: reading a running session does not by itself ask for it again
+ok 277 - reading a running session does not by itself ask for it again
+  ---
+  duration_ms: 0.500893
+  type: 'test'
+  ...
+# Subtest: a session that has ended is read again when its record changes
+ok 278 - a session that has ended is read again when its record changes
+  ---
+  duration_ms: 0.158987
+  type: 'test'
+  ...
+# Subtest: a late answer is dropped, and newer requests do not starve the ones before them
+ok 279 - a late answer is dropped, and newer requests do not starve the ones before them
+  ---
+  duration_ms: 0.199245
+  type: 'test'
+  ...
+# Subtest: T02 a session nobody opened shows that it asks, from the summary alone
+ok 280 - T02 a session nobody opened shows that it asks, from the summary alone
+  ---
+  duration_ms: 23.403633
+  type: 'test'
+  ...
+# Subtest: a summary of an ended attempt is not shown as running
+ok 281 - a summary of an ended attempt is not shown as running
+  ---
+  duration_ms: 0.569432
+  type: 'test'
+  ...
+# Subtest: T08 a server that cannot be reached does not sign a signed-in user out
+ok 282 - T08 a server that cannot be reached does not sign a signed-in user out
+  ---
+  duration_ms: 0.184928
+  type: 'test'
+  ...
+# Subtest: a revoked account is signed out; other refusals are not
+ok 283 - a revoked account is signed out; other refusals are not
+  ---
+  duration_ms: 0.110011
+  type: 'test'
+  ...
+# Subtest: a detail that answers late never replaces a newer one
+ok 284 - a detail that answers late never replaces a newer one
+  ---
+  duration_ms: 0.253094
+  type: 'test'
+  ...
+# Subtest: a page asked for before a new snapshot is dropped
+ok 285 - a page asked for before a new snapshot is dropped
+  ---
+  duration_ms: 0.135086
+  type: 'test'
+  ...
+# Subtest: the newest executor heartbeat is shown
+ok 286 - the newest executor heartbeat is shown
+  ---
+  duration_ms: 0.152303
+  type: 'test'
+  ...
+# Subtest: a newer detail keeps the number the list gave the session
+ok 287 - a newer detail keeps the number the list gave the session
+  ---
+  duration_ms: 0.135593
+  type: 'test'
+  ...
+# Subtest: an answer without a number does not take away the number already known
+ok 288 - an answer without a number does not take away the number already known
+  ---
+  duration_ms: 0.099728
+  type: 'test'
+  ...
+1..288
+# tests 288
+# suites 0
+# pass 288
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 2062.430063

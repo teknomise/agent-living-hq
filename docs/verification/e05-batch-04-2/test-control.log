@@ -1,0 +1,72 @@
+--- T01 four panels, four sessions
+PASS  T01 four panels, each with its own words only
+--- T02 four drafts
+PASS  T02 each draft stays with its session through layouts and a swap - ["draf-ALFA","draf-BRAVO","draf-CHARLIE","draf-DELTA"]
+--- T03 send from the second panel
+PASS  T03 the instruction reached the second session only, once - ["/sessions/ses-6bd71bf27d25efae1977/messages"]
+PASS  T03 the other three sessions did not change - [1,1,1]
+PASS  T03 and their drafts are untouched
+--- T04 stop from the third panel
+PASS  T04 the third session stopped, on the attempt that ran
+PASS  T04 one stop command in the ledger, on that session alone - [0,0,1,0]
+--- T05 answer a permission in its panel
+PASS  T05 a change without its content is not allowed straight from the short card
+PASS  T05 one panel asks, one waits and says its place
+PASS  T16 the queued instruction is taken out and never runs - spawns +1
+PASS  T16 the one that asks still asks
+PASS  T05 one decision, for that request of that session - [0,0,0,1] replies +1
+--- T06 two requests at once
+PASS  T06 the refused one is gone, the other still asks
+PASS  T06 each decision carries its own request id - ["per_108ff07ace49","per_b04c6469eeab"]
+--- T07 swap while the answer is on its way
+PASS  T07 after the swap nothing offers to send it again -  3 · 19.00 owner Terkirim Create tukar.txt containing exactly TUKAR. OpenCode sedang mengeksekusi (proses aktif terverifikasi oleh Executor). Hentikan Info sesi
+PASS  T07 it ran once, in the session that was asked - [3,3,2,2]
+PASS  T07 no other panel was told anything
+--- T08 close the panel while sending
+PASS  T08 the panel is gone
+PASS  T08 the agent was not stopped and the instruction left once
+PASS  T08 the sent words are not left to be sent again
+--- T09 change the layout while a permission is asked
+PASS  T09 the side panel says it needs you, without a decision button - Perhatian Permintaan izin PEKERJAAN ASK Create susun.txt containing exactly SUSUN. TERBARU Meminta izin edit: susun.txt 
+PASS  T09 one card in the whole view
+PASS  T09 answered once, and the indicator is gone when it is settled
+--- T10 a late answer after the panel holds another session
+PASS  T10 the panel that holds another session is not touched
+PASS  T10 the message on top names the session it is about - ["OpenCode 01: Perintah ini untuk instruksi sebelumnya, jadi tidak diterapkan."]
+PASS  T10 nothing ran
+PASS  T10 the draft of the first session is still its own
+--- T11 two tabs on one session
+PASS  T11 the second tab cannot decide again: one decision at the runtime - replies +1
+PASS  T11 and it is told so in that panel - zin Anda. OPENCODE MEMINTA IZIN: EDIT duatab.txt Runtime tidak menyertakan isi perubahan. Baca & putuskan Tolak Hentikan Info sesi Permintaan izin ini sudah diputuskan. Keputusan pertama yang berlaku.
+PASS  T11 an instruction from the old screen is refused and runs nothing
+--- T12 reload while it works
+PASS  T12 layout and the running session are back; nothing ran again
+PASS  T12 only the running panel says LIVE; one stream and one workspace socket - {"workspace":1,"stream":1}
+--- T13 the server goes and comes back
+PASS  T13 cut off: the queue cannot be left from old data
+PASS  T13 stop stays possible, a new instruction does not
+PASS  T13 back: the same execution, nothing run twice
+PASS  T13 the queued instruction then ran, once
+--- T17 Multi, Office, Comms
+PASS  T17 the arrangement and the draft are as they were
+PASS  T17 nothing ran or stopped by moving around - {"workspace":1,"stream":1}
+--- T18 new activity does not take the focus
+PASS  T18 the cursor stays in the draft of the panel in use - {"panel":"ses-ab4194bcaa3b5841f198","text":"sedang-mengetik"}
+PASS  T18 the other panel shows that it asks, with its decision
+PASS  T18 the page sent nothing of its own - ["/sessions/ses-ca2277655bcbc618efcf/cancel","/sessions/ses-6bd71bf27d25efae1977/messages"]
+PASS  T18 a request of a session outside the layout is announced
+PASS  T18 and the announcement goes when it is settled
+--- T19 no connection is left behind
+PASS  T19 after ten rounds: one workspace socket and no stream without a running session - {"workspace":1,"stream":0} of 1 opened since the last reload
+--- T14 T15 another account
+PASS  T14 a session the account may not read: the panel is empty and the server says no - 403
+PASS  T15 nothing of the first account is on the screen, also no draft
+PASS  T15 the drafts of the first account are gone from the browser
+PASS  T14 the planted ids are forgotten
+PASS  T15 and its commands on the first account are refused - [403,403]
+--- T20 no double run, no wrong target
+PASS  T20 every execution was asked for: spawns equal dispatched attempts
+E0542 dispatched attempts: [[{ count: 27 }]]
+PASS  T20 the registry holds as many dispatched attempts as processes were started - 27 vs 27
+PASS  no page errors
+TOTAL 52 checks, 0 not ok

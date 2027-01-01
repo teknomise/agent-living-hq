@@ -1,0 +1,25 @@
+# Real runtime, OpenCode 2.5.1, free route (opencode/big-pickle), 31 Dec 2026, screenshots in screenshots/real.
+# Copied from the run's console output; the log file itself was overwritten by later attempts that
+# stopped at the first step because the free limit was used up (see README).
+PASS  one waits for permission, two wait in the queue
+PASS  each queued panel says its own place
+PASS  only one process has been started - 1
+PASS  allowed in its panel: the tool ran and wrote its own file
+PASS  the queue handed over: the second asks, the third is first in line
+PASS  the finished panel shows finished
+PASS  every request of it has its own card
+PASS  the second runs while the third still waits, one process each
+PASS  stopped, on the attempt that ran
+PASS  one stop command in the ledger, on that session alone - [0,1,0]
+PASS  the third ran after the stop
+PASS  the answer is in the third panel and in no other
+PASS  the stopped command never wrote its file
+PASS  three processes for three instructions, never two at once - 3
+LATENCY permission recorded by the server -> card on screen (ms): [116,998] of 2 requests
+PASS  every request was shown - 2/2
+PASS  no page errors
+16 of 16 checks passed (real OpenCode)
+
+# The 998 ms request belongs to the first session: it was asked before the Multi page was opened.
+# Requests that arrived while the page was open, over the four successful runs of that day (ms):
+# 244 | 246, 264 | 238, 255, 268 | 116
