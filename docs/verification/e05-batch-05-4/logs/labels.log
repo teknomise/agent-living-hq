@@ -1,0 +1,26 @@
+PASS  1440x900 1: letters at least 10 px - 10.1px of 1, 1 in full
+PASS  1440x900 1: no plate over a plate, body or mark
+PASS  1440x900 1: every name is inside its plate
+PASS  1440x900 10: letters at least 10 px - 10.1px of 10, 3 in full
+PASS  1440x900 10: no plate over a plate, body or mark
+PASS  1440x900 10: every name is inside its plate
+PASS  1440x900 50: letters at least 10 px - 10.1px of 24, 4 in full
+PASS  1440x900 50: no plate over a plate, body or mark
+PASS  1440x900 50: every name is inside its plate
+PASS  1440x900 40 waiting: letters at least 10 px - 10.1px of 6, 0 in full
+PASS  1440x900 40 waiting: no plate over a plate, body or mark
+PASS  1440x900 40 waiting: every name is inside its plate
+PASS  1280x800 1: letters at least 10 px - 10.1px of 1, 1 in full
+PASS  1280x800 1: no plate over a plate, body or mark
+PASS  1280x800 1: every name is inside its plate
+PASS  1280x800 10: letters at least 10 px - 10.1px of 10, 3 in full
+PASS  1280x800 10: no plate over a plate, body or mark
+PASS  1280x800 10: every name is inside its plate
+PASS  1280x800 50: letters at least 10 px - 10.1px of 24, 2 in full
+PASS  1280x800 50: no plate over a plate, body or mark
+PASS  1280x800 50: every name is inside its plate
+PASS  1280x800 40 waiting: letters at least 10 px - 10.1px of 6, 0 in full
+PASS  1280x800 40 waiting: no plate over a plate, body or mark
+PASS  1280x800 40 waiting: every name is inside its plate
+PASS  no page errors
+NOT-OK 0

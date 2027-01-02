@@ -1,0 +1,70 @@
+thread 'redact::tests::what_a_process_printed_in_pieces_goes_out_by_whole_lines' (572) panicked at src/redact.rs:164:13:
+"one ghp_SYN"
+
+---- redact::tests::the_end_of_a_transcript_begins_at_a_line stdout ----
+
+thread 'redact::tests::the_end_of_a_transcript_begins_at_a_line' (571) panicked at src/redact.rs:191:9:
+assertion `left == right` failed
+  left: "aaaa\nbbbb\ncccc\n"
+ right: "bbbb\ncccc\n"
+
+---- redact::tests::text_is_reduced_also_alone stdout ----
+
+thread 'redact::tests::text_is_reduced_also_alone' (570) panicked at src/redact.rs:198:9:
+assertion `left == right` failed
+  left: "x\u{1b}[31my\u{202e}z"
+ right: "xyz"
+
+
+failures:
+    redact::tests::a_credential_cut_between_two_pieces_of_text_is_hidden
+    redact::tests::a_finished_word_of_text_does_not_wait
+    redact::tests::a_stored_transcript_is_cleaned_the_same_way_however_old
+    redact::tests::a_tool_result_keeps_its_shape_and_loses_what_must_not_be_shown
+    redact::tests::text_is_reduced_also_alone
+    redact::tests::the_end_of_a_transcript_begins_at_a_line
+    redact::tests::what_a_process_printed_in_pieces_goes_out_by_whole_lines
+
+test result: FAILED. 1 passed; 7 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `--lib`
+  |                  ^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `agent-hq-backend` (lib) generated 1 warning (run `cargo fix --lib -p agent-hq-backend` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.20s
+     Running tests/egress.rs (/target/debug/build/agent-hq-backend/faf37a3410370e9c/out/egress-faf37a3410370e9c)
+
+running 3 tests
+test a_permission_request_shows_what_is_asked_without_the_credential ... FAILED
+test the_execution_routes_carry_no_raw_output ... FAILED
+test the_execution_stream_and_the_session_carry_no_raw_output ... FAILED
+
+failures:
+
+---- a_permission_request_shows_what_is_asked_without_the_credential stdout ----
+
+thread 'a_permission_request_shows_what_is_asked_without_the_credential' (1491) panicked at tests/egress.rs:185:5:
+the session detail carries "SYNTH": …0a850a","metadata":{},"resources":["ASKED.txt","curl --token SYNTHPERM0123456789 \u001b]52;c;U1lOVEg=\u0007x"],"save":["*"],"sessionID":"ses_fakedffdd1a1c0"}],"…
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- the_execution_routes_carry_no_raw_output stdout ----
+
+thread 'the_execution_routes_carry_no_raw_output' (1492) panicked at tests/egress.rs:227:5:
+the stream of the process carries "SYNTH": …ype":"pty.output","generation":1,"payload":{"text":"password=SYNTHIN0123456789\r\nECHO:password=SYNTHIN0123456789\r\n"},"received_at_ms":1798883322029,"resource…
+
+---- the_execution_stream_and_the_session_carry_no_raw_output stdout ----
+
+thread 'the_execution_stream_and_the_session_carry_no_raw_output' (1493) panicked at tests/egress.rs:133:9:
+the stream carries "SYNTH": …:1798883324466,"data":{"content":[{"text":"OPENAI_API_KEY=sk-SYNTHAAAA0123456789abcdefgh\ntoken is ghp_SYNTHBBBB0123456789abcdefghij done\nAuthorization: Bearer…
+
+
+failures:
+    a_permission_request_shows_what_is_asked_without_the_credential
+    the_execution_routes_carry_no_raw_output
+    the_execution_stream_and_the_session_carry_no_raw_output
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.20s
+
+error: test failed, to rerun pass `--test egress`

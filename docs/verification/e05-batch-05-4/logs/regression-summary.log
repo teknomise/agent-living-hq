@@ -1,0 +1,67 @@
+== office rc=0 57 pass, 0 not-ok
+PASS  at least 30 FPS with 50 characters on this machine - 60/60
+NOT-OK 0
+== hud rc=0 40 pass, 0 not-ok
+PASS  HUD down 1920 - {"cut":[],"unnamed":0,"height":56,"counts":true}
+NOT-OK 0
+== account rc=0 5 pass, 0 not-ok
+PASS  one stream only
+NOT-OK 0
+== edges rc=0 8 pass, 0 not-ok
+PASS  no page errors
+NOT-OK 0
+== labels rc=0 25 pass, 0 not-ok
+PASS  no page errors
+NOT-OK 0
+== a11y rc=0 6 pass, 0 not-ok
+OTHER 1920 []
+NOT-OK 0
+== comms rc=0 70 pass, 0 not-ok
+PASS  no page error
+70 of 70 checks passed (fixtures)
+== multi41 rc=0 112 pass, 0 not-ok
+PASS  390x844: no page error
+NOT-OK 0
+== multi42 rc=0 125 pass, 0 not-ok
+PASS  390x844: no page error
+NOT-OK 0
+== dock rc=0 58 pass, 0 not-ok
+PASS  no page errors
+TOTAL 58 checks, 0 not ok
+== integrate rc=0 28 pass, 0 not-ok
+PASS  no page errors
+TOTAL 28 checks, 0 not ok
+== control rc=0 52 pass, 0 not-ok
+PASS  no page errors
+TOTAL 52 checks, 0 not ok
+== loop rc=0 0 pass, 0 not-ok
+LOOP Multi two permissions: 1 requests in 10 s, 2 cards
+LOOP-RESULT over the bound: 0
+== guard rc=0 20 pass, 0 not-ok
+PASS  no page errors
+TOTAL 20 checks, 0 not ok
+== finalwalk rc=0 20 pass, 0 not-ok
+PASS  no page errors
+20 of 20 checks passed (fixture runtime)
+== session rc=0 40 pass, 0 not-ok
+PASS  no uncaught error in any page
+40/40 passed
+== closing rc=0 30 pass, 0 not-ok
+PASS  no uncaught error in any page
+30/30 passed
+== load5 rc=0 0 pass, 0 not-ok
+{"seconds":60,"requests":{"/api/sessions/:id":6,"/api/healthz":4},"total_requests":10,"sockets_opened_to_here":4,"sockets_opened_during":0,"frames":209,"cpu_ms":{"control_plane":1140,"database":10560}
+== terminal rc=0 100 pass, 0 not-ok
+
+100/100 passed
+== review rc=0 10 pass, 0 not-ok
+
+10/10 passed
+== load rc=0 0 pass, 0 not-ok
+FILES ["index-81twJmRM.css","index-C8EhNO7f.js"]
+MEASURE load {"script_ms":200,"task_ms":649,"heap_mb":5.28}
+== hardening rc=1 33 pass, 1 not-ok
+NOT-OK  LEAK live and afterwards in every mode: finished - TimeoutError: locator.waitFor: Timeout 60000ms exceeded. | Call log: | [2m  - waiting for locator('[data-terminal-status="complete"]') to be visible[22m | 
+
+33/34 passed
+REGRESSION_DONE

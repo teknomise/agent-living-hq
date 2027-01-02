@@ -1,0 +1,259 @@
+warning: this `map_or` can be simplified
+  --> src/io.rs:47:24
+   |
+47 |         let out_done = self.stdout_task.as_ref().map_or(true, |t| t.is_finished());
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unnecessary_map_or
+   = note: `#[warn(clippy::unnecessary_map_or)]` on by default
+help: use `is_none_or` instead
+   |
+47 -         let out_done = self.stdout_task.as_ref().map_or(true, |t| t.is_finished());
+47 +         let out_done = self.stdout_task.as_ref().is_none_or(|t| t.is_finished());
+   |
+
+warning: this `map_or` can be simplified
+  --> src/io.rs:48:24
+   |
+48 |         let err_done = self.stderr_task.as_ref().map_or(true, |t| t.is_finished());
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unnecessary_map_or
+help: use `is_none_or` instead
+   |
+48 -         let err_done = self.stderr_task.as_ref().map_or(true, |t| t.is_finished());
+48 +         let err_done = self.stderr_task.as_ref().is_none_or(|t| t.is_finished());
+   |
+
+warning: very complex type used. Consider factoring parts into `type` definitions
+   --> src/io.rs:126:11
+    |
+126 |     jobs: Option<mpsc::Sender<(Vec<u8>, mpsc::Sender<Result<(), String>>)>>,
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+    = note: `#[warn(clippy::type_complexity)]` on by default
+
+warning: this `map_or` can be simplified
+   --> src/io.rs:318:28
+    |
+318 |               let finished = self
+    |  ____________________________^
+319 | |                 .reader_handle
+320 | |                 .as_ref()
+321 | |                 .map_or(true, |h| h.is_finished());
+    | |__________________________________________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unnecessary_map_or
+help: use `is_none_or` instead
+    |
+321 -                 .map_or(true, |h| h.is_finished());
+321 +                 .is_none_or(|h| h.is_finished());
+    |
+
+warning: method `from_str` can be confused for the standard trait method `std::str::FromStr::from_str`
+  --> src/ledger.rs:60:5
+   |
+60 | /     pub fn from_str(s: &str) -> Option<Self> {
+61 | |         Some(match s {
+62 | |             "PREPARED" => RecordState::Prepared,
+63 | |             "DISPATCH_ATTEMPTED" => RecordState::DispatchAttempted,
+...  |
+72 | |         })
+73 | |     }
+   | |_____^
+   |
+   = help: consider implementing the trait `std::str::FromStr` or choosing a less ambiguous method name
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#should_implement_trait
+   = note: `#[warn(clippy::should_implement_trait)]` on by default
+
+warning: very complex type used. Consider factoring parts into `type` definitions
+   --> src/ledger.rs:282:6
+    |
+282 | ) -> Result<(File, Vec<(PathBuf, u64, u64, u32)>, u64, u64), String> {
+    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#type_complexity
+
+warning: this `if` can be collapsed into the outer `match`
+    --> src/ledger.rs:1152:21
+     |
+1152 | /                     if self
+1153 | |                         .append(Self::event(
+1154 | |                             "purged",
+1155 | |                             &record.principal,
+...    |
+1162 | |                         self.purged_until_ms = self.purged_until_ms.max(record.created_ms);
+1163 | |                     }
+     | |_____________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#collapsible_match
+     = note: `#[warn(clippy::collapsible_match)]` on by default
+help: collapse nested if block
+     |
+1151 ~                 RecordState::Tombstone if self.tombstone_ms > 0 && age > self.tombstone_ms
+1152 ~                     && self
+1153 |                         .append(Self::event(
+ ...
+1159 |                         .is_ok()
+1160 ~                     => {
+1161 |                         self.records.remove(&map_key);
+1162 |                         self.purged_until_ms = self.purged_until_ms.max(record.created_ms);
+1163 ~                     }
+     |
+
+warning: `agent-hq-backend` (lib) generated 7 warnings (run `cargo clippy --fix --lib -p agent-hq-backend -- ` to apply 4 suggestions)
+    Checking agent-hq-backend v0.1.0 (/src)
+warning: `agent-hq-backend` (lib test) generated 7 warnings (7 duplicates)
+warning: variable does not need to be mutable
+   --> tests/streaming.rs:427:5
+    |
+427 |     mut pred: F,
+    |     ----^^^^
+    |     |
+    |     help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `dropped` is never read
+    --> tests/streaming.rs:1127:23
+     |
+1127 |       let mut dropped = 0u64;
+     |                         ^^^^ this value is reassigned later and never used
+...
+1131 | /         dropped = health
+1132 | |             .get("dropped_queue_items_total")
+1133 | |             .and_then(|v| v.as_u64())
+1134 | |             .unwrap_or(0);
+     | |_________________________- `dropped` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary use of `to_string`
+   --> tests/streaming.rs:441:57
+    |
+441 |                 let value: Value = serde_json::from_str(&text.to_string()).unwrap_or(Value::Null);
+    |                                                         ^^^^^^^^^^^^^^^^^ help: use: `text.as_ref()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unnecessary_to_owned
+    = note: `#[warn(clippy::unnecessary_to_owned)]` on by default
+
+warning: unnecessary use of `to_string`
+   --> tests/streaming.rs:468:47
+    |
+468 |                 got.push(serde_json::from_str(&text.to_string()).unwrap_or(Value::Null));
+    |                                               ^^^^^^^^^^^^^^^^^ help: use: `text.as_ref()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unnecessary_to_owned
+
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/streaming.rs:915:30
+    |
+915 |             && event_seqs_of(&[v.clone()]).len() == 1
+    |                              ^^^^^^^^^^^^ help: try: `std::slice::from_ref(v)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+    = note: `#[warn(clippy::cloned_ref_to_slice_refs)]` on by default
+
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/streaming.rs:916:30
+    |
+916 |             && event_seqs_of(&[v.clone()])[0] >= 6
+    |                              ^^^^^^^^^^^^ help: try: `std::slice::from_ref(v)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+
+warning: length comparison to one
+    --> tests/streaming.rs:1019:9
+     |
+1019 |         tick_numbers(&pty_text_of(&[v.clone()])).len() >= 1
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: using `!is_empty` is clearer and more explicit: `!tick_numbers(&pty_text_of(&[v.clone()])).is_empty()`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#len_zero
+     = note: `#[warn(clippy::len_zero)]` on by default
+
+warning: unnecessary use of `clone` to create a slice from a reference
+    --> tests/streaming.rs:1019:35
+     |
+1019 |         tick_numbers(&pty_text_of(&[v.clone()])).len() >= 1
+     |                                   ^^^^^^^^^^^^ help: try: `std::slice::from_ref(v)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+
+warning: equality checks against false can be replaced by a negation
+    --> tests/streaming.rs:1020:16
+     |
+1020 |             && tick_numbers(&pty_text_of(&[])).is_empty() == false
+     |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: try: `!tick_numbers(&pty_text_of(&[])).is_empty()`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#bool_comparison
+     = note: `#[warn(clippy::bool_comparison)]` on by default
+
+warning: unnecessary use of `to_string`
+    --> tests/streaming.rs:1374:57
+     |
+1374 |                 let value: Value = serde_json::from_str(&text.to_string()).unwrap_or(Value::Null);
+     |                                                         ^^^^^^^^^^^^^^^^^ help: use: `text.as_ref()`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unnecessary_to_owned
+
+warning: `agent-hq-backend` (test "streaming") generated 10 warnings (run `cargo clippy --fix --test "streaming" -p agent-hq-backend -- ` to apply 9 suggestions)
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/foundation.rs:388:9
+    |
+388 |         &[cookie.clone()],
+    |         ^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&cookie)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+    = note: `#[warn(clippy::cloned_ref_to_slice_refs)]` on by default
+
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/foundation.rs:444:76
+    |
+444 |     let (lstatus, _, list) = http_call(h.port, "GET", "/workspaces", None, &[cookie.clone()]).await;
+    |                                                                            ^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&cookie)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/foundation.rs:464:66
+    |
+464 |     let (mstatus, _, me) = http_call(h.port, "GET", "/me", None, &[cookie.clone()]).await;
+    |                                                                  ^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&cookie)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/foundation.rs:503:58
+    |
+503 |         http_call(h.port, "GET", "/agent-profile", None, &[cookie.clone()]).await;
+    |                                                          ^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&cookie)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/foundation.rs:535:66
+    |
+535 |     let (mstatus, _, me) = http_call(h.port, "GET", "/me", None, &[cookie.clone()]).await;
+    |                                                                  ^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&cookie)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/foundation.rs:539:58
+    |
+539 |         http_call(h.port, "GET", "/agent-profile", None, &[cookie.clone()]).await;
+    |                                                          ^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&cookie)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+
+warning: unnecessary use of `clone` to create a slice from a reference
+   --> tests/foundation.rs:739:70
+    |
+739 |     let (_, _, list) = http_call(h.port, "GET", "/workspaces", None, &[cookie.clone()]).await;
+    |                                                                      ^^^^^^^^^^^^^^^^^ help: try: `std::slice::from_ref(&cookie)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#cloned_ref_to_slice_refs
+
+warning: `agent-hq-backend` (test "foundation") generated 7 warnings (run `cargo clippy --fix --test "foundation" -p agent-hq-backend -- ` to apply 7 suggestions)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.72s

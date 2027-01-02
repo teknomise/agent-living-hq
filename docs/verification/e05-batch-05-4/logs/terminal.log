@@ -1,0 +1,122 @@
+--- T00 the view before any session
+PASS  T00 an empty terminal says why
+PASS  T00 navigation order is Office, Communication, Multi-Agent, Terminal - Office,Communication,Multi-Agent,Terminal
+--- T05 T07 T24 short, failing and shell-less runs
+--- T01 from the Office inspector
+PASS  T01 the inspector opens the terminal of its session - ses-b7ca83b47fa2c142fd0d
+PASS  T05 the output of a short command is shown
+PASS  T05 the command and its result stand beside the output
+PASS  T01 opening the terminal started nothing
+PASS  T05 a read-only mark is shown
+--- T02 from Communication
+PASS  T02 Comms opens the terminal of the open session
+PASS  T07 the error output and its exit code are shown
+--- T03 from a Multi-Agent panel
+PASS  T03 the panel menu opens the terminal of that panel
+--- T24 a run without shell activity
+PASS  T24 it says that no shell command ran, and what was used - Agen tidak menjalankan perintah shell pada attempt ini. Alat yang dipakai: read.
+--- T04 output arrives while the command runs
+PASS  T04 the first line is on screen before the command ends - RUNNING
+PASS  T04 the status says output is arriving - receiving
+PASS  T04 the command is marked as running
+PASS  T04 the session list marks the shell as busy
+PASS  T04 every line once - STEP-1 STEP-2 STEP-3 STEP-4 STEP-5
+--- T08 T09 T21 colours, multibyte text and hostile sequences from the runtime
+PASS  T09 characters split over two reads are whole - "Aé漢 😀"
+PASS  T08 an allowed colour is drawn
+PASS  T21 nothing changed the title or the clipboard
+PASS  T21 no link was made
+--- T06 T10 T11 T12 long output, search, copy, size and reading back
+PASS  T06 long output is shown to its end - 602 ms
+PASS  T16 what the server no longer keeps is said - Keluaran tidak lengkap: Keluaran terlalu besar; sebagian tidak disimpan.
+PASS  T06 scrolling back does not freeze the page - longest task 0 ms
+PASS  T12 reading back shows the way down
+PASS  T12 the button returns to the latest output
+PASS  T10 search counts the results and moves both ways - 5/5 → 1/5
+PASS  T10 the selected text is copied with the button
+PASS  T10 Escape closes the search
+PASS  T10 text selected with the mouse is copied with Ctrl+C - "STEP-3"
+PASS  T11 the font grows
+PASS  T11 the rows follow the font - 30 → 23
+PASS  T11 the rows follow the window - 30 → 16
+PASS  T11 resizing sends nothing to the server
+PASS  T11 the enlarged terminal takes the workspace
+PASS  T11 Escape brings the list back
+--- T12 reading while output keeps arriving
+PASS  T12 new output does not move a reader away
+PASS  T12 new output is announced
+PASS  T13 the reading place of a session is kept apart
+--- T13 T14 sessions and attempts
+PASS  T13 each session shows only its own output
+PASS  T14 a new attempt is followed without being asked
+PASS  T14 both attempts are offered
+PASS  T14 the previous attempt shows its own output only
+PASS  T14 there is nothing before the first attempt
+PASS  T14 the latest attempt again
+--- T15 reload and reconnect without a duplicate
+PASS  T15 after a reload the same view, every line once
+PASS  T15 a lost network is said, and what was read stays
+PASS  T15 after the network returns every line once
+PASS  T15 no stream is left behind when the output is complete
+--- T16 T21 gaps, truncation and hostile output answered in the browser
+PASS  T16 truncated history is said
+PASS  T16 a gap is said with its reason
+PASS  T16 it is not called complete
+PASS  T21 a command is text, never markup
+PASS  T21 output is text, never markup
+PASS  T21 clipboard, title and window stay as they were
+PASS  T21 no link is made of an address
+PASS  T21 a query in the output is not answered to the server
+--- T19 T20 keyboard and paste send nothing
+PASS  T20 typing and pasting change nothing on screen
+PASS  T20 no request and no socket message leaves the page
+PASS  T23 no session and no process is added
+PASS  T20 Tab leaves the terminal
+PASS  Ctrl+F opens the search of the terminal
+PASS  every tool has a name and a tooltip - []
+PASS  there is no command input and no Run button
+--- T22 T23 opening and closing many times
+MEASURE heap {"after5":9972088,"after35":10563424,"nodes":[849,849],"sockets":0}
+PASS  T22 memory does not grow without bound over 30 more openings - 10.0 → 10.6 MB
+PASS  T22 the page does not collect elements - 849 → 849
+PASS  T22 no stream of a closed viewer stays
+PASS  T23 no session and no process is added
+--- REQ no request loop on a running and on a finished viewer
+PASS  REQ a finished viewer asks only to confirm access - 2 requests in 21 s
+--- A11Y and responsive
+PASS  A11Y the terminal view has no WCAG violation
+PASS  RESPONSIVE 1920x1080: no sideways scroll, navigation in view, room for output - {"sideways":0,"w":1624,"h":827.5,"navRight":579.859375,"headerHeight":56}
+PASS  RESPONSIVE 1920x1080: every tool is in view - 0px
+PASS  RESPONSIVE 1440x900: no sideways scroll, navigation in view, room for output - {"sideways":0,"w":1144,"h":647.5,"navRight":435.71875,"headerHeight":56}
+PASS  RESPONSIVE 1440x900: every tool is in view - 0px
+PASS  RESPONSIVE 1280x800: no sideways scroll, navigation in view, room for output - {"sideways":0,"w":984,"h":547.5,"navRight":435.71875,"headerHeight":56}
+PASS  RESPONSIVE 1280x800: every tool is in view - 0px
+PASS  RESPONSIVE 1024x768: no sideways scroll, navigation in view, room for output - {"sideways":0,"w":776,"h":515.5,"navRight":435.71875,"headerHeight":56}
+PASS  RESPONSIVE 1024x768: every tool is in view - 0px
+PASS  RESPONSIVE 768x1024: no sideways scroll, navigation in view, room for output - {"sideways":0,"w":520,"h":747,"navRight":256.84375,"headerHeight":56}
+PASS  RESPONSIVE 768x1024: every tool is in view - 0px
+PASS  RESPONSIVE 390x844: no sideways scroll, navigation in view, room for output - {"sideways":0,"w":374,"h":522,"navRight":165,"headerHeight":56}
+PASS  RESPONSIVE 390x844: every tool is in view - 0px
+--- MOBILE a phone
+PASS  MOBILE a compact session picker, no sidebar
+PASS  MOBILE no on-screen keyboard is asked for
+PASS  MOBILE a finger scrolls the output
+PASS  MOBILE the text view holds the whole output, selectable
+PASS  MOBILE selected text can be copied with the button
+--- T17 T18 T19 rights that end
+PASS  T18 the owner reads the output
+PASS  T19 another account cannot read the terminal - 403
+PASS  T19 another account gets no stream
+PASS  T19 the session of another account is not offered
+PASS  T18 a workspace taken away removes a running terminal from the screen - 225 ms
+PASS  T18 no stream and no reconnect stays
+PASS  T18 finished output goes too - 856 ms
+PASS  T17 no terminal content is kept in the browser storage - [{"ahq.multi.v1.owner":"{\"mode\":\"split\",\"slots\":[null,null,null,null],\"active\":0,\"ratio\":0.5}","ahq.terminal.v1.owner":"{\"font\":13,\"sidebar\":true}"},{"ahq.tab-account.v1":"owner","ahq.ui.v1":"{\"tab\":\"terminal\",\"sessionId\":\"ses-b7ca83b47fa2c142fd0d\",\"floor\":\"all\",\"room\":\"
+PASS  T17 no database is made in the browser
+PASS  T17 after logout nothing of the terminal is on the page
+PASS  T17 after logout no terminal stream is open
+PASS  T17 the next account sees nothing of the last
+PASS  no terminal output in the browser console - Failed to load resource: the server responded with a status of 401 (Unauthorized) | Failed to load resource: the server responded with a status of 401 (Unauthorized) | Failed to load resource: the server responded with a status of 401 (Unauthorized) | Failed to load resource: the server responded with a status of 401 (Unauthorized) | Failed to load resource: the server responded with a status of 401 (Unauthorized)
+PASS  no page error
+
+100/100 passed

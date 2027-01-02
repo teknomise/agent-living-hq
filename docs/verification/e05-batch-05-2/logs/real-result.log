@@ -1,0 +1,58 @@
+{
+ "result": "RAN",
+ "status": "completed",
+ "runtime": "opencode/big-pickle",
+ "terminal_state": "complete",
+ "text": "STEP-1 1798867484588\nSTEP-2 1798867486591\nSTEP-3 1798867488594\nSTEP-4 1798867490598\nSTEP-5 1798867492601\nSTEP-6 1798867494604\nERR-LINE\n",
+ "same_as_final_result_of_runtime": true,
+ "viewers_equal": true,
+ "viewer_equals_snapshot": true,
+ "first_line_before_command_ended": true,
+ "printed_to_executor_ms": {
+  "STEP-1": 513,
+  "STEP-2": 29,
+  "STEP-3": 48,
+  "STEP-4": 66,
+  "STEP-5": 83,
+  "STEP-6": 102
+ },
+ "printed_to_client_ms": {
+  "STEP-1": 695,
+  "STEP-2": 261,
+  "STEP-3": 314,
+  "STEP-4": 391,
+  "STEP-5": 455,
+  "STEP-6": 507
+ },
+ "record_kinds": [
+  "tool",
+  "tool",
+  "tool_end",
+  "shell_start",
+  "output",
+  "output",
+  "output",
+  "output",
+  "output",
+  "output",
+  "output",
+  "shell_end",
+  "tool_end",
+  "end"
+ ],
+ "shell_end": [
+  {
+   "at_ms": 1798867496653,
+   "call_id": "9ac78cf6-8973-4471-b2b4-25bc10f81576",
+   "exit": 0,
+   "kind": "shell_end",
+   "seq": 12,
+   "shell_id": "sh_2d4db7f44001LHx1M63HxXWBCc",
+   "status": "exited"
+  }
+ ],
+ "sessions_before_after": [
+  0,
+  1
+ ]
+}

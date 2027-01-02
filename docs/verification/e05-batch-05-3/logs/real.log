@@ -1,0 +1,11 @@
+PASS  REAL the first line is in the browser before the command ends - {"phase":"RUNNING","lines":2}
+PASS  REAL all 30 lines reached the screen - 30
+PASS  REAL end-to-end p95 below 1 s - 601 ms
+MEASURE real {"model":"opencode/big-pickle","printed_to_screen_ms":{"p50":366,"p95":601,"max":632,"n":30},"message_to_screen_ms":{"p50":12,"p95":18,"max":19,"n":30},"main_thread_busy_percent":5.8,"heap_mb":[8.3,10],"seconds":19.6,"terminal_sockets_open_after":0}
+PASS  REAL the build is seen while it runs
+PASS  REAL the compiler error is shown with its exit code - gagal (exit 1)
+PASS  REAL the colours of the compiler are drawn
+MEASURE film 524 frames
+PASS  no page error
+
+7/7 passed

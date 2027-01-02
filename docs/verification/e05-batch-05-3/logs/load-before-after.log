@@ -1,0 +1,6 @@
+== dist-before
+FILES ["index-B6jppQL0.css","index-_OH2PONL.js"]
+MEASURE load {"script_ms":193,"task_ms":629,"heap_mb":5.23}
+== final
+FILES ["index-81twJmRM.css","index-C_jDFypi.js"]
+MEASURE load {"script_ms":196,"task_ms":657,"heap_mb":5.36}

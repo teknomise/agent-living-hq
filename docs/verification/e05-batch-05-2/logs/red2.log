@@ -1,0 +1,71 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.87s
+     Running unittests src/lib.rs (/target/debug/build/agent-hq-backend/7ece26d8beacd447/out/agent_hq_backend-7ece26d8beacd447)
+
+running 12 tests
+test terminal::tests::a_credential_cut_in_two_does_not_slip_through ... ok
+test terminal::tests::a_pause_shows_no_beginning_of_a_credential ... FAILED
+test terminal::tests::after_a_skip_the_middle_of_a_line_or_key_is_not_shown ... FAILED
+test terminal::tests::binary_is_told_from_text ... ok
+test terminal::tests::keys_in_addresses_and_whole_values_are_hidden ... FAILED
+test terminal::tests::only_text_and_colours_pass_also_in_pieces ... ok
+test terminal::tests::known_shapes_of_credentials_are_hidden ... ok
+test terminal::tests::a_long_line_is_cut_between_characters_whatever_the_space ... FAILED
+test terminal::tests::the_largest_cursor_is_no_trouble ... FAILED
+test terminal::tests::a_cut_line_keeps_what_marked_its_value ... FAILED
+test terminal::tests::a_spool_keeps_the_newest_and_numbers_on ... ok
+test command_ledger::tests::terminal_input_cannot_be_guessed_from_its_fingerprint ... ok
+
+failures:
+
+---- terminal::tests::a_pause_shows_no_beginning_of_a_credential stdout ----
+
+thread 'terminal::tests::a_pause_shows_no_beginning_of_a_credential' (565) panicked at src/terminal.rs:713:13:
+assertion `left == right` failed: a gh
+  left: "a gh"
+ right: ""
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- terminal::tests::after_a_skip_the_middle_of_a_line_or_key_is_not_shown stdout ----
+
+thread 'terminal::tests::after_a_skip_the_middle_of_a_line_or_key_is_not_shown' (567) panicked at src/terminal.rs:722:9:
+SYNTHtailOfAToken
+MIIEowIBAAKCAQEAsynth0Zx9SYNTHkeyBody/abc+DEF123
+plain words
+
+
+---- terminal::tests::keys_in_addresses_and_whole_values_are_hidden stdout ----
+
+thread 'terminal::tests::keys_in_addresses_and_whole_values_are_hidden' (569) panicked at src/terminal.rs:686:13:
+https://ghp_SYNTH0123456789abcdefghij@github.com/x
+ -> https://ghp_SYNTH0123456789abcdefghij@github.com/x
+
+
+---- terminal::tests::a_long_line_is_cut_between_characters_whatever_the_space stdout ----
+
+thread 'terminal::tests::a_long_line_is_cut_between_characters_whatever_the_space' (564) panicked at src/terminal.rs:305:30:
+assertion failed: self.is_char_boundary(at)
+
+---- terminal::tests::the_largest_cursor_is_no_trouble stdout ----
+
+thread 'terminal::tests::the_largest_cursor_is_no_trouble' (572) panicked at src/terminal.rs:487:37:
+attempt to add with overflow
+
+---- terminal::tests::a_cut_line_keeps_what_marked_its_value stdout ----
+
+thread 'terminal::tests::a_cut_line_keeps_what_marked_its_value' (563) panicked at src/terminal.rs:697:13:
+{"password":  -> word word word word word word word word word {"password": SYNTH0123456789" done
+
+
+
+failures:
+    terminal::tests::a_cut_line_keeps_what_marked_its_value
+    terminal::tests::a_long_line_is_cut_between_characters_whatever_the_space
+    terminal::tests::a_pause_shows_no_beginning_of_a_credential
+    terminal::tests::after_a_skip_the_middle_of_a_line_or_key_is_not_shown
+    terminal::tests::keys_in_addresses_and_whole_values_are_hidden
+    terminal::tests::the_largest_cursor_is_no_trouble
+
+test result: FAILED. 6 passed; 6 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.27s
+
+error: test failed, to rerun pass `--lib`

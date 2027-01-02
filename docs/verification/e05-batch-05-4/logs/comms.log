@@ -1,0 +1,71 @@
+PASS  1. Office opens the conversation of the chosen session - ses_f3620002
+PASS  1. and it shows what that session is waiting for
+PASS  1. Office and Comms tell the same of the session
+PASS  2. another session shows only its own conversation
+PASS  10. another session has its own empty draft
+PASS  10. the draft is still there after switching back
+PASS  10. and after a reload
+PASS  10. for each session
+PASS  list: search finds one session
+PASS  list: the filter "Perlu Anda" shows the asking session
+PASS  list: the queue is marked - Posisi dalam antrean Anda: 7
+PASS  3. Shift+Enter makes a new line and sends nothing
+PASS  3. a lost answer keeps the draft
+PASS  3. and says why, beside the composer
+PASS  3. a second press while sending sends nothing more - 2
+PASS  3. the same words after a lost answer carry the same request id
+PASS  3. the instruction is what was typed
+PASS  3. once the server took it the field is empty
+PASS  3. a refusal is explained and the text stays - Sedang digunakan pekerjaan lain. Instruksi ini belum dijalankan; kirim lagi setelah pekerjaan itu selesai.
+PASS  3. an instruction the server turns out to have is not left to be sent again - 1 posts, draft ""
+PASS  4. a running answer is marked as arriving
+PASS  4. the answer grows while it runs - atEnd=true
+PASS  11. reading the history, the view stays where it is - top=0
+PASS  11. and says there is something new
+PASS  11. pressing it goes to the end
+PASS  9. a reconnection shows nothing twice and loses nothing - 3/3/1 -> 3/3/1
+PASS  9. the same when the list stream reconnects
+PASS  9. leaving the session and returning keeps the running answer
+PASS  9. a reload shows each message once - 3/3/1 -> 3/3/1
+PASS  11. a running conversation is shown again where it was left - 1767 -> 1767
+PASS  11. a long conversation opens at its newest end - 14 instructions, atEnd=true
+PASS  11. each conversation keeps the place it was left at - 300
+PASS  5. the copy button copies the code exactly - "export function requireSession(req: Requ"
+PASS  5. Markdown is shown as headings, lists and tables
+PASS  6. a failed tool is shown as failed, without a green check
+PASS  6. opening it shows what it answered
+PASS  6. and it can be folded away
+PASS  6. a running tool says so
+PASS  7. waiting for permission (once): no success mark, no "berjalan"
+PASS  7. "Izinkan sekali" sends that decision for that request - {"path":"POST /sessions/ses_f3620002/permissions/per_fixture1/reply","body":{"decision":"once"}}
+PASS  7. waiting for permission (reject): no success mark, no "berjalan"
+PASS  7. "Tolak" sends that decision for that request - {"path":"POST /sessions/ses_f3620002/permissions/per_fixture1/reply","body":{"decision":"reject"}}
+PASS  12. a quota failure is said once
+PASS  12. in words a person understands
+PASS  12. a tool cut off by the failure is not "berjalan"
+PASS  12. an unknown state is not called running - Keadaan eksekusi belum pasti. Instruksi baru diblokir sampai ada bukti prosesnya berhenti.
+PASS  header: no technical id - BELUM PASTI OpenCode 04 e07-ws · Belum pasti · aktivitas terakhir 11.15
+PASS  details: the ids are folded under "Detail teknis"
+PASS  details: and are there when opened
+PASS  12. with the connection gone the history stays
+PASS  12. and nothing is claimed to still run - Data lama: sambungan ke server terputus. Instruksi dapat dikirim setelah tersambung lagi.
+PASS  1440x900: the conversation has most of the width and height - 1140x604
+PASS  1440x900: no sideways scroll, composer in view - {"w":1140,"h":604,"over":0,"bottom":900}
+PASS  1440x900: no serious accessibility violation in the workspace
+PASS  1440x900: details open and close
+PASS  1280x800: the conversation has most of the width and height - 980x504
+PASS  1280x800: no sideways scroll, composer in view - {"w":980,"h":504,"over":0,"bottom":800}
+PASS  1280x800: no serious accessibility violation in the workspace
+PASS  1280x800: details open and close
+PASS  768x1024: the conversation has most of the width and height - 504x687
+PASS  768x1024: no sideways scroll, composer in view - {"w":504,"h":687,"over":0,"bottom":1024}
+PASS  768x1024: no serious accessibility violation in the workspace
+PASS  768x1024: details open and close
+PASS  390x844: a phone opens on the conversation, not on the list
+PASS  390x844: choosing a session returns to the conversation
+PASS  390x844: the conversation has most of the width and height - 390x469
+PASS  390x844: no sideways scroll, composer in view - {"w":390,"h":469,"over":0,"bottom":844}
+PASS  390x844: no serious accessibility violation in the workspace
+PASS  390x844: details open and close
+PASS  no page error
+70 of 70 checks passed (fixtures)

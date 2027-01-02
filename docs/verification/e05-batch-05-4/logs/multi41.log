@@ -1,0 +1,121 @@
+--- empty
+PASS  empty: says there is no session
+PASS  empty: two empty panels in split
+PASS  empty: the picker says so too
+PASS  empty: Escape closes the picker
+PASS  empty: no page error
+--- layouts
+PASS  one session: the other panel stays empty
+PASS  split: two panels of equal width - [707,707]
+PASS  split: each has its own conversation
+PASS  split: only the running one says LIVE - 1
+PASS  split: the divider can be dragged - [901,513]
+PASS  split: the divider answers the arrow keys
+PASS  split: the two change places
+PASS  grid: what was open stays where it was
+PASS  grid: four panels, two by two
+PASS  grid: each is large enough to read - [[708,368],[708,368],[708,368],[708,368]]
+PASS  no session twice: it moves, the two change places - ["ses_f3620002","ses_79b10001","ses_60750005","ses_da260006"]
+PASS  enlarge: one panel fills the area - [1424]
+PASS  enlarge: Escape brings the arrangement back
+PASS  focus: the main panel takes 65 to 70 percent - 0.659
+PASS  focus: three short panels at the right
+PASS  focus: the active panel is the main one
+PASS  focus: the chosen side panel becomes the main one
+PASS  focus: nobody changed places
+PASS  remove: the panel is empty
+PASS  layout work sends nothing to the server - []
+PASS  layouts: no page error
+--- picker
+PASS  picker: fifty sessions are offered
+PASS  picker: the focus starts in the search field
+PASS  picker: filter for what needs attention
+PASS  picker: filter for running and queued - 2
+PASS  picker: search by workspace - 6
+PASS  picker: says when nothing matches
+PASS  picker: Tab stays in the dialog
+PASS  picker: the focus returns to its button
+PASS  picker: closing changes nothing
+--- states
+PASS  states: permission, queue, failure or quota, not proven - ["Menunggu izin","Mengantre","Kuota habis","Status belum pasti"]
+PASS  states: own position in the queue
+PASS  states: the request is counted in the header
+PASS  states: the decision can be taken in the panel
+PASS  states: no internal id in any header
+PASS  states: nothing says LIVE
+PASS  disconnected: every panel says so
+PASS  disconnected: old data is marked old
+--- independence
+PASS  scroll: choosing another panel moves nothing - 120
+PASS  active: the chosen panel is marked
+PASS  running: it says why no instruction can be sent
+PASS  keyboard: Alt+1 goes to the first panel - before 1
+PASS  new activity: nothing is marked new for being loaded
+PASS  new activity: focus is not taken
+PASS  new activity: the other panel is marked new
+PASS  new activity: it is shown live
+PASS  new activity: the first panel did not move - 120
+--- keeping
+PASS  reload: mode, sessions, order, active and divider are back - {"mode":"focus","slots":["ses_79b10001","ses_60750005","ses_f3620002",null],"active":1,"ratio":0.6}
+PASS  reload: and shown
+PASS  preferences hold ids and view settings only - {"mode":"focus","slots":["ses_79b10001","ses_60750005","ses_f3620002",null],"active":1,"ratio":0.6}
+PASS  account change: nothing of the earlier arrangement
+PASS  account change: the own arrangement is back
+PASS  no access: the panel is empty
+PASS  no access: nothing old is shown
+PASS  no access: and it is forgotten
+PASS  no access while open: the panel empties
+PASS  signed out: no panel is shown
+--- travel
+PASS  drafts: the other panel does not take the words
+PASS  drafts: they are still in their panel
+PASS  send: it goes to the session of its panel - ["POST /sessions/ses_60750005/messages"]
+PASS  comms: the full session is opened
+PASS  comms: back in Multi the arrangement is as before
+PASS  office: its agent is there and selected
+PASS  attention: a session in no panel is offered
+PASS  attention: and the panels are unchanged
+PASS  attention: shown when asked - [[0,"ses_60750005"],[1,"ses_f3620002"]]
+--- responsive
+PASS  1920x1080: four panels - 4
+PASS  1920x1080: no sideways scroll of the page - 0
+PASS  1920x1080: no header button cut off or overlapping - {"page":0,"clipped":[],"overlap":[],"small":[265,382,214,350]}
+PASS  1920x1080: every conversation has room to be read - [265,382,214,350]
+PASS  1920x1080: the decision is on screen without scrolling
+PASS  1920x1080: no serious accessibility finding - []
+PASS  1920x1080: no page error
+PASS  1440x900: four panels - 4
+PASS  1440x900: no sideways scroll of the page - 0
+PASS  1440x900: no header button cut off or overlapping - {"page":0,"clipped":[],"overlap":[],"small":[213,317,150,286]}
+PASS  1440x900: every conversation has room to be read - [213,317,150,286]
+PASS  1440x900: the decision is on screen without scrolling
+PASS  1440x900: no serious accessibility finding - []
+PASS  1440x900: no page error
+PASS  1280x800: four panels - 4
+PASS  1280x800: no sideways scroll of the page - 0
+PASS  1280x800: no header button cut off or overlapping - {"page":0,"clipped":[],"overlap":[],"small":[163,267,100,236]}
+PASS  1280x800: every conversation has room to be read - [163,267,100,236]
+PASS  1280x800: the decision is on screen without scrolling
+PASS  1280x800: no serious accessibility finding - []
+PASS  1280x800: no page error
+PASS  1024x768: four panels - 4
+PASS  1024x768: no sideways scroll of the page - 0
+PASS  1024x768: no header button cut off or overlapping - {"page":0,"clipped":[],"overlap":[],"small":[147,251,84,220]}
+PASS  1024x768: every conversation has room to be read - [147,251,84,220]
+PASS  1024x768: the decision is on screen without scrolling
+PASS  1024x768: no serious accessibility finding - []
+PASS  1024x768: no page error
+PASS  768x1024: one panel - 1
+PASS  768x1024: no sideways scroll of the page - 0
+PASS  768x1024: no header button cut off or overlapping - {"page":0,"clipped":[],"overlap":[],"small":[629]}
+PASS  768x1024: every conversation has room to be read - [629]
+PASS  768x1024: no serious accessibility finding - []
+PASS  768x1024: no page error
+PASS  390x844: one panel - 1
+PASS  390x844: no sideways scroll of the page - 0
+PASS  390x844: no header button cut off or overlapping - {"page":0,"clipped":[],"overlap":[],"small":[487]}
+PASS  390x844: every conversation has room to be read - [487]
+PASS  mobile: the switcher shows another agent
+PASS  390x844: no serious accessibility finding - []
+PASS  390x844: no page error
+NOT-OK 0

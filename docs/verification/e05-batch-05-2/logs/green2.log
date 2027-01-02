@@ -1,0 +1,20 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.53s
+     Running unittests src/lib.rs (/target/debug/build/agent-hq-backend/7ece26d8beacd447/out/agent_hq_backend-7ece26d8beacd447)
+
+running 12 tests
+test terminal::tests::a_credential_cut_in_two_does_not_slip_through ... ok
+test terminal::tests::a_pause_shows_no_beginning_of_a_credential ... ok
+test terminal::tests::binary_is_told_from_text ... ok
+test terminal::tests::after_a_skip_the_middle_of_a_line_or_key_is_not_shown ... ok
+test terminal::tests::keys_in_addresses_and_whole_values_are_hidden ... ok
+test terminal::tests::known_shapes_of_credentials_are_hidden ... ok
+test terminal::tests::only_text_and_colours_pass_also_in_pieces ... ok
+test terminal::tests::the_largest_cursor_is_no_trouble ... ok
+test terminal::tests::a_long_line_is_cut_between_characters_whatever_the_space ... ok
+test terminal::tests::a_spool_keeps_the_newest_and_numbers_on ... ok
+test terminal::tests::a_cut_line_keeps_what_marked_its_value ... ok
+test command_ledger::tests::terminal_input_cannot_be_guessed_from_its_fingerprint ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 87 filtered out; finished in 0.27s
+

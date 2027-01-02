@@ -1,0 +1,22 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running tests/r3_http.rs (/target/debug/build/agent-hq-backend/e7f9f3447ff271d5/out/r3_http-e7f9f3447ff271d5)
+
+running 15 tests
+test r3_a1_two_simultaneous_followups_twelve_rounds ... ok
+test r3_g2_ack_never_stored ... ok
+test r3_f2_registration_answer_lost_no_duplicate_session ... ok
+test r3_f1_followup_commit_answer_lost_no_duplicate_dispatch ... ok
+test r3_i2_runtime_dies_same_session_tool_survives ... ok
+test r3_i1_runtime_dies_detached_tool_survives ... ok
+test r3_i3_control_cancel_with_detached_tool_is_blocked ... ok
+test r3_j1_cancel_with_orphaned_background_process ... ok
+test r3_g1_ack_committed_answer_lost ... ok
+test r3_j2_completion_with_orphaned_background_process ... ok
+test r3_i4_cli_normal_exit_leaves_process ... ok
+test r3_n1_session_view_is_one_snapshot ... ok
+test r3_j3_executor_hangs_past_the_grace_window ... ok
+test r3_l1_database_gone_and_back ... ok
+test r3_m1_browser_disconnects_during_dispatch ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 76.81s
+

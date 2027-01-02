@@ -1,0 +1,62 @@
+PASS  T22 T17 0 characters: none missing, none on the same spot - 0 drawn + 0 counted
+PASS  capacity at 0: no room draws more than it has places - {}
+PASS  at 0 every character is its own size - []
+PASS  T22 T17 1 characters: none missing, none on the same spot - 1 drawn + 0 counted
+PASS  capacity at 1: no room draws more than it has places - {"development":1}
+PASS  at 1 every character is its own size - [["development",39,69,"2"]]
+PASS  T22 T17 3 characters: none missing, none on the same spot - 3 drawn + 0 counted
+PASS  capacity at 3: no room draws more than it has places - {"development":1,"pantry":1,"waiting":1}
+PASS  at 3 every character is its own size - [["development",39,69,"2"],["pantry",39,69,"0"],["waiting",39,69,"2"]]
+PASS  T22 T17 10 characters: none missing, none on the same spot - 10 drawn + 0 counted
+PASS  capacity at 10: no room draws more than it has places - {"command":1,"research":1,"development":1,"pantry":2,"waiting":5}
+PASS  at 10 every character is its own size - [["command",39,69,"2"],["research",39,69,"1"],["development",39,69,"2"]]
+PASS  T22 T17 25 characters: none missing, none on the same spot - 17 drawn + 8 counted
+PASS  capacity at 25: no room draws more than it has places - {"command":2,"research":1,"development":3,"pantry":4,"operations":1,"waiting":6}
+PASS  at 25 every character is its own size - [["command",39,83,"3"],["command",39,69,"2"],["research",39,69,"1"]]
+PASS  T22 T17 50 characters: none missing, none on the same spot - 24 drawn + 26 counted
+PASS  capacity at 50: no room draws more than it has places - {"command":4,"research":3,"development":5,"pantry":4,"operations":2,"waiting":6}
+PASS  at 50 every character is its own size - [["command",39,79,"7"],["command",39,83,"3"],["command",39,69,"2"]]
+PASS  at least 6 variants are on screen - 8
+PASS  T22 the list holds every occupant of the room - 50
+AXE occupant list []
+PASS  accessibility: nothing serious in occupant list comes from the characters, card or list
+PASS  one chosen from the list is drawn and marked - OpenCode 50 / OpenCode 50, Mengantre
+PASS  T20 no example data in the office
+PASS  T15 history long ended is not drawn
+PASS  T01 T02 T03 two sessions of one workspace are two characters
+PASS  T08 the queued one waits in the waiting area - development waiting
+PASS  name and look survive a reload - ses_79b10001 2 OpenCode 01 | ses_f3620002 2 OpenCode 02
+PASS  T04 a reload keeps the identity
+PASS  T05 a reconnect makes no double - connections 4
+PASS  name and look survive a reconnect
+PASS  T06 T07 reading is shown in research when the server says it - research
+PASS  T06 T07 test is shown in operations when the server says it - operations
+PASS  T06 T07 writing is shown in development when the server says it - development
+PASS  T18 animation changes nothing by itself
+PASS  T09 unknown and disconnected stand apart from the queue and do not move - ["unknown","disconnected"]
+PASS  T10 the mark is on the one who asks and on no queued one
+AXE office with a permission asked []
+PASS  accessibility: nothing serious in office with a permission asked comes from the characters, card or list
+PASS  the mark leads to a permission card one can answer
+PASS  the mark opens the request of that session
+PASS  T11 the mark leaves when the server says it is decided
+PASS  T12 the card is of the one pointed at - OpenCode 02 | Menunggu slot eksekusi | Pekerjaan | Pekerjaan 2: rapikan modul contoh | Aktivitas | Mengantre | Terakhir | pukul 11.09.38 | Workspace | e07-ws | Runtime | opencode · opencode/fixture | Buka percakapan
+PASS  the card reads name, status, work, last, workspace, runtime, actions - 0,12,35,79,99,123,140,176
+PASS  the card does not cover its character and stays in view - {"covers":false,"inside":true}
+PASS  T13 a click selects that session and opens its panel
+PASS  the full session ID is in the technical details
+AXE card []
+PASS  accessibility: nothing serious in card comes from the characters, card or list
+PASS  selecting starts nothing
+PASS  T14 the selection stays over a change of mode
+PASS  keyboard: focus shows the card and Enter selects
+PASS  the card leads to Communication of that session
+PASS  T16 old data: nothing moves and nothing says LIVE - ["DATA LAMA"]
+PASS  no page errors
+PASS  T19 reduced motion: nothing bobs or walks - {"animations":0,"walking":0}
+PASS  touch: a tap opens the card
+PERF {"device":"headless Chrome 154.0.8037.57, 1440x900, software rendering, 20 CPU, load 1.3","update_reading_ms":51,"update_test_ms":34,"update_writing_ms":20,"attention_shown_ms":68,"attention_cleared_ms":8,"mode_switch_ms":55,"volumes":{"1":{"fps":60,"cpu_share":0.13,"heap_mb":4.5,"dom_nodes":602},"3":{"fps":60,"cpu_share":0.15,"heap_mb":4.7,"dom_nodes":714},"10":{"fps":60,"cpu_share":0.21,"heap_mb":5,"dom_nodes":1121},"25":{"fps":60,"cpu_share":0.27,"heap_mb":5.3,"dom_nodes":1523},"50":{"fps":60,"cpu_share":0.3,"heap_mb":5.7,"dom_nodes":1891}},"fps_50_standing":60,"cpu_share_50_standing":0.3,"fps_50_walking":60,"heap_mb":[5.7,6.5,6.5],"dom_nodes":[1891,1939,1939],"fps_empty":60,"fps_3":60}
+PASS  every volume holds at least 30 FPS - 60/60/60/60/60
+PASS  T24 attention shown within 300 ms of the frame - 68 ms
+PASS  at least 30 FPS with 50 characters on this machine - 60/60
+NOT-OK 0

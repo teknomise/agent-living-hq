@@ -1,0 +1,23 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.76s
+     Running tests/terminal.rs (/target/debug/build/agent-hq-backend/c9d17bcd95b097e8/out/terminal-c9d17bcd95b097e8)
+
+running 15 tests
+test a_large_output_stays_within_its_bounds ... ok
+test a_takeover_cancels_what_waits_in_the_queue ... ok
+test an_executor_restart_invents_nothing ... ok
+test a_runtime_that_dies_or_cannot_be_read_is_told_as_it_was ... ok
+test characters_cut_in_two_arrive_whole ... ok
+test a_takeover_stop_that_was_never_sent_is_tried_again ... ok
+test nothing_can_be_sent_into_a_terminal ... ok
+test coming_back_with_a_cursor_repeats_nothing ... ok
+test a_takeover_stops_work_that_runs_or_asks ... ok
+test dangerous_sequences_and_known_credentials_are_not_passed_on ... ok
+test each_attempt_has_its_own_output ... ok
+test a_takeover_never_releases_what_is_not_proven_stopped ... ok
+test others_are_refused_and_logout_and_takeover_cut_the_output ... ok
+test viewers_see_the_same_and_a_slow_one_holds_nothing_back ... ok
+test watching_starts_nothing_and_shows_output_while_the_tool_runs ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.37s
+

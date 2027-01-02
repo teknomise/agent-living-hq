@@ -1,0 +1,19 @@
+--- S2 more lines than the browser keeps
+PASS  S2 lines dropped by the browser are said - truncated
+--- S3 a read that is never answered
+PASS  S3 a stalled read is given up and repeated
+--- S4 leaving before the output is loaded
+PASS  S4 the reading place survives a visit that did not load - LINE-00
+--- M4 selecting text while output arrives
+PASS  M4 a selection in the text view survives new output - LINE-00
+PASS  M4 the text view catches up once nothing is selected
+--- S1 access refused while output is still being drawn
+PASS  S1 nothing is drawn after the refusal
+--- B1 the stream closes while access is being confirmed
+PASS  B1 the stream is opened again - 1 sockets, receiving
+--- S5 the terminal code cannot be loaded
+PASS  S5 the rest of the app stays
+PASS  S5 it says the view could not be loaded
+PASS  S5 other views still open
+
+10/10 passed

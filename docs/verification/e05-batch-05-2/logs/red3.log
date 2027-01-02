@@ -1,0 +1,22 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.63s
+     Running tests/terminal.rs (/target/debug/build/agent-hq-backend/c9d17bcd95b097e8/out/terminal-c9d17bcd95b097e8)
+
+running 1 test
+test a_takeover_stop_that_was_never_sent_is_tried_again ... FAILED
+
+failures:
+
+---- a_takeover_stop_that_was_never_sent_is_tried_again stdout ----
+
+thread 'a_takeover_stop_that_was_never_sent_is_tried_again' (923) panicked at tests/support/lab.rs:69:9:
+timeout: the attempt is cancelled
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    a_takeover_stop_that_was_never_sent_is_tried_again
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 41.84s
+
+error: test failed, to rerun pass `--test terminal`

@@ -1,0 +1,133 @@
+   Compiling agent-hq-backend v0.1.0 (/src)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.77s
+     Running tests/terminal.rs (/target/debug/build/agent-hq-backend/c9d17bcd95b097e8/out/terminal-c9d17bcd95b097e8)
+
+running 14 tests
+test an_executor_restart_invents_nothing ... FAILED
+test a_runtime_that_dies_or_cannot_be_read_is_told_as_it_was ... FAILED
+test a_large_output_stays_within_its_bounds ... FAILED
+test coming_back_with_a_cursor_repeats_nothing ... FAILED
+test characters_cut_in_two_arrive_whole ... FAILED
+test dangerous_sequences_and_known_credentials_are_not_passed_on ... FAILED
+test each_attempt_has_its_own_output ... FAILED
+test nothing_can_be_sent_into_a_terminal ... FAILED
+test others_are_refused_and_logout_and_takeover_cut_the_output ... FAILED
+test viewers_see_the_same_and_a_slow_one_holds_nothing_back ... FAILED
+test watching_starts_nothing_and_shows_output_while_the_tool_runs ... FAILED
+test a_takeover_cancels_what_waits_in_the_queue ... FAILED
+test a_takeover_stops_work_that_runs_or_asks ... FAILED
+test a_takeover_never_releases_what_is_not_proven_stopped ... FAILED
+
+failures:
+
+---- an_executor_restart_invents_nothing stdout ----
+
+thread 'an_executor_restart_invents_nothing' (295) panicked at tests/terminal.rs:73:5:
+assertion `left == right` failed: null
+  left: 404
+ right: 200
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- a_runtime_that_dies_or_cannot_be_read_is_told_as_it_was stdout ----
+
+thread 'a_runtime_that_dies_or_cannot_be_read_is_told_as_it_was' (291) panicked at tests/terminal.rs:73:5:
+assertion `left == right` failed: null
+  left: 404
+ right: 200
+
+---- a_large_output_stays_within_its_bounds stdout ----
+
+thread 'a_large_output_stays_within_its_bounds' (290) panicked at tests/terminal.rs:73:5:
+assertion `left == right` failed: null
+  left: 404
+ right: 200
+
+---- coming_back_with_a_cursor_repeats_nothing stdout ----
+
+thread 'coming_back_with_a_cursor_repeats_nothing' (729) panicked at tests/terminal.rs:73:5:
+assertion `left == right` failed: null
+  left: 404
+ right: 200
+
+---- characters_cut_in_two_arrive_whole stdout ----
+
+thread 'characters_cut_in_two_arrive_whole' (693) panicked at tests/terminal.rs:73:5:
+assertion `left == right` failed: null
+  left: 404
+ right: 200
+
+---- dangerous_sequences_and_known_credentials_are_not_passed_on stdout ----
+
+thread 'dangerous_sequences_and_known_credentials_are_not_passed_on' (791) panicked at tests/terminal.rs:73:5:
+assertion `left == right` failed: null
+  left: 404
+ right: 200
+
+---- each_attempt_has_its_own_output stdout ----
+
+thread 'each_attempt_has_its_own_output' (907) panicked at tests/terminal.rs:73:5:
+assertion `left == right` failed: null
+  left: 404
+ right: 200
+
+---- nothing_can_be_sent_into_a_terminal stdout ----
+
+thread 'nothing_can_be_sent_into_a_terminal' (979) panicked at tests/terminal.rs:524:9:
+assertion `left == right` failed: POST: null
+  left: 404
+ right: 405
+
+---- others_are_refused_and_logout_and_takeover_cut_the_output stdout ----
+
+thread 'others_are_refused_and_logout_and_takeover_cut_the_output' (1025) panicked at tests/terminal.rs:306:5:
+assertion `left == right` failed: null
+  left: 404
+ right: 403
+
+---- viewers_see_the_same_and_a_slow_one_holds_nothing_back stdout ----
+
+thread 'viewers_see_the_same_and_a_slow_one_holds_nothing_back' (1075) panicked at tests/terminal.rs:224:61:
+called `Result::unwrap()` on an `Err` value: "HTTP error: 404 Not Found"
+
+---- watching_starts_nothing_and_shows_output_while_the_tool_runs stdout ----
+
+thread 'watching_starts_nothing_and_shows_output_while_the_tool_runs' (1174) panicked at tests/terminal.rs:73:5:
+assertion `left == right` failed: null
+  left: 404
+ right: 200
+
+---- a_takeover_cancels_what_waits_in_the_queue stdout ----
+
+thread 'a_takeover_cancels_what_waits_in_the_queue' (292) panicked at tests/support/lab.rs:69:9:
+timeout: the entry is cancelled
+
+---- a_takeover_stops_work_that_runs_or_asks stdout ----
+
+thread 'a_takeover_stops_work_that_runs_or_asks' (294) panicked at tests/support/lab.rs:69:9:
+timeout: the attempt is cancelled
+
+---- a_takeover_never_releases_what_is_not_proven_stopped stdout ----
+
+thread 'a_takeover_never_releases_what_is_not_proven_stopped' (293) panicked at tests/support/lab.rs:69:9:
+timeout: a stop was asked for
+
+
+failures:
+    a_large_output_stays_within_its_bounds
+    a_runtime_that_dies_or_cannot_be_read_is_told_as_it_was
+    a_takeover_cancels_what_waits_in_the_queue
+    a_takeover_never_releases_what_is_not_proven_stopped
+    a_takeover_stops_work_that_runs_or_asks
+    an_executor_restart_invents_nothing
+    characters_cut_in_two_arrive_whole
+    coming_back_with_a_cursor_repeats_nothing
+    dangerous_sequences_and_known_credentials_are_not_passed_on
+    each_attempt_has_its_own_output
+    nothing_can_be_sent_into_a_terminal
+    others_are_refused_and_logout_and_takeover_cut_the_output
+    viewers_see_the_same_and_a_slow_one_holds_nothing_back
+    watching_starts_nothing_and_shows_output_while_the_tool_runs
+
+test result: FAILED. 0 passed; 14 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.70s
+
+error: test failed, to rerun pass `--test terminal`

@@ -1,0 +1,13 @@
+PASS  390: every accessible name holds the text that is seen
+OTHER 390 []
+PASS  768: every accessible name holds the text that is seen
+OTHER 768 []
+PASS  1024: every accessible name holds the text that is seen
+OTHER 1024 []
+PASS  1280: every accessible name holds the text that is seen
+OTHER 1280 []
+PASS  1440: every accessible name holds the text that is seen
+OTHER 1440 []
+PASS  1920: every accessible name holds the text that is seen
+OTHER 1920 []
+NOT-OK 0

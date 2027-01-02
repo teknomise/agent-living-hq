@@ -1,0 +1,48 @@
+test redact::tests::a_finished_word_of_text_does_not_wait ... ok
+test redact::tests::a_stored_transcript_is_cleaned_the_same_way_however_old ... ok
+test redact::tests::text_is_reduced_also_alone ... ok
+test redact::tests::the_end_of_a_transcript_begins_at_a_line ... ok
+test redact::tests::code_in_the_conversation_is_not_damaged ... FAILED
+test redact::tests::a_tool_result_keeps_its_shape_and_loses_what_must_not_be_shown ... ok
+test redact::tests::after_a_gap_the_rest_of_a_credential_in_the_conversation_is_not_shown ... FAILED
+test redact::tests::what_a_process_printed_in_pieces_goes_out_by_whole_lines ... ok
+test redact::tests::a_credential_cut_between_two_pieces_of_text_is_hidden ... ok
+test redact::tests::ordinary_conversation_reads_as_it_was_written ... ok
+test redact::tests::a_long_line_does_not_split_an_address ... FAILED
+
+failures:
+--
+thread 'redact::tests::code_in_the_conversation_is_not_damaged' (572) panicked at src/redact.rs:542:13:
+assertion `left == right` failed
+  left: "const token = ‹disensor›\n"
+--
+thread 'redact::tests::after_a_gap_the_rest_of_a_credential_in_the_conversation_is_not_shown' (571) panicked at src/redact.rs:509:9:
+0123456789abcdefghij ok
+plain words after. 
+--
+thread 'redact::tests::a_long_line_does_not_split_an_address' (568) panicked at src/redact.rs:470:17:
+1990/250
+
+--
+test result: FAILED. 8 passed; 3 failed; 0 ignored; 0 measured; 99 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `--lib`
+test errors_in_the_words_of_the_runtime_are_cleaned ... FAILED
+test a_permission_request_shows_what_is_asked_without_the_credential ... ok
+test a_snapshot_survives_much_tool_output ... FAILED
+test the_execution_routes_carry_no_raw_output ... ok
+test the_execution_stream_and_the_session_carry_no_raw_output ... ok
+
+failures:
+--
+thread 'errors_in_the_words_of_the_runtime_are_cleaned' (1497) panicked at tests/egress.rs:301:9:
+continuity carries the key: {"actions":["send_follow_up","start_from_checkpoint"],"attempt_id":"ses-5987c377d5020cde565f-a1","audit":[],"checkpoint":{"agent_profile":{"principal":"owner","revision":1},"attempt_id":"ses-5987c377d5020cde565f-a1","attempt_no":1,"context":{"acceptance":null,"disturbance":"","done":[{"attempt_no":1,"changed_files":["fake-server.pid"],"evidence_recorded":true,"instruction":"PFAIL:auth PMSG=sk-synth0123456789abcdef","phase":"FAILED"}],"evidence_attempt_id":"ses-5987c377d5020cde565f-a1","last_command":{"command_id":"hq-ses-5987c377d5020cde565f-a1","state":"FAILED","type":"session.create"},"last_instruction":"PFAIL:auth PMSG=sk-synth0123456789abcdef","objective":"PFAIL:auth PMSG=sk-synth0123456789abcdef","pending_attention":[{"id":"att-f78f6f9ef69f0012e21c","kind":"failure","native_request_id":"","reason":"Eksekusi berakhir dengan kegagalan.","state":"OPEN"}],"remaining":null,"scope":null,"task_revision":1,"workspace_since_previous":{"changed_count":0,"changes":[],"needs_review":false,"status":"unchanged"}},"created_ms":1798885061512,"event_seq":7,"executor_instance_id":"exi-4d6ecb3a94380e39858c32e3eb4f65fe","id":"ckpt-ses-5987c377d5020cde565f-4","native_session_id":"ses_fake9f6b0f6a04","phase":"FAILED","reason":"execution_failed","revision":4,"workspace_id":"2fedb4c0885188ee","workspace_name":"e03-ws"},"conditions":[],"continuity":{"mode":"resume_native","note":"Sesi native yang sama bisa dilanjutkan."},"history":[{"attempt_no":1,"created_ms":1798885061512,"phase":"FAILED","reason":"execution_failed","revision":4,"valid":true},{"attempt_no":1,"created_ms":1798885061041,"phase":"RUNNING","reason":"context_changed","revision":3,"valid":true},{"attempt_no":1,"created_ms":1798885060839,"phase":"REQUESTED","reason":"before_dispatch","revision":2,"valid":true},{"attempt_no":1,"created_ms":1798885060726,"phase":"QUEUED","reason":"accepted","revision":1,"valid":true}],"phase":"FAILED","provider":[{"error_type":"provider.auth","fresh":true,"holds":true,"model":"fake/fake-model","observed_ms":1798885061220,"reason":"synthetic sk-synth0123456789abcdef","remaining":"unsupported","retry_at_ms":null,"retry_source":null,"status":"auth_required"}],"runtime":{"compatibility":"unverified","name":"opencode","reference":"2.5.1","version":"fake"},"session_id":"ses-5987c377d5020cde565f","workspace":{"changed_count":0,"changes":[],"digest":"4ec3c966145c57ded6fff1295cd308bce658ed5f37f9209330a13d0e6e2b675d","needs_review":false,"status":"unchanged"}}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+--
+thread 'a_snapshot_survives_much_tool_output' (1496) panicked at tests/egress.rs:333:5:
+{"cursor":{"stream_seq":5},"generation":1,"kind":"snapshot","opencode_session_id":"ses_fakefcde8f61e7","output_tail":"{\"created\":1798885061115,\"data\":{\"sessionID\":\"ses_fakefcde8f61e7\"},\"durable\":{\"aggregateID\":\"ses_fakefcde8f61e7\",\"seq\":1,\"version\":1},\"id\":\"evt_1798885061115769339\",\"type\":\"session.execution.started\"}\n{\"created\":1798885061117,\"data\":{\"delta\":\"\",\"
+
+--
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.78s
+
+error: test failed, to rerun pass `--test egress`

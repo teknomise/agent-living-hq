@@ -1,0 +1,21 @@
+PASS  REAL the first line is in the browser before the command ends - {"phase":"RUNNING","lines":2}
+PASS  REAL p95 from the printed line to the screen at most 1000 ms - 937 ms
+MEASURE real {"model":"opencode/big-pickle","printed_to_screen_ms":{"p50":490,"p95":937,"max":985,"n":30},"message_to_screen_ms":{"p50":12,"p95":19,"max":20,"n":30},"main_thread_busy_percent":6,"heap_mb":[8,11.2],"seconds":18.6,"terminal_sockets_open":0}
+PASS  REAL after reopening, T1 to T30 are there once each and in order - 1,2,3,4,5
+PASS  REAL T1 can be scrolled to on the screen - T1 1798887975537
+T2 1798887975940
+T3 179
+PASS  STEP 1-2 a session opens from Office into the terminal
+PASS  STEP 3 the output arrives while the command runs
+PASS  STEP 5 the compiler error with its exit code - Perintah gagal (exit 1)
+PASS  STEP 5 the status tells execution and command apart - Eksekusi berakhir · 1 perintah gagal
+PASS  STEP 4 and 6 another session shows its successful command - Eksekusi berakhir · Semua perintah berhasil
+PASS  STEP 8 the new attempt started through Comms is followed
+PASS  STEP 9 after disconnect and reconnect every line once - cut true
+PASS  STEP 7 the earlier attempt is read again
+PASS  STEP 10 logout leaves nothing of the viewer
+MEASURE film 1203 frames
+PASS  no terminal input leaves the page
+PASS  no page error
+
+15/15 passed
