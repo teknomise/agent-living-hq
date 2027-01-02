@@ -1,4 +1,4 @@
-import { Bot, Link2Off, Terminal, Unplug, Building2, MessageSquare, Blocks } from 'lucide-react';
+import { Bot, Link2Off, SquareTerminal, Terminal, Unplug, Building2, MessageSquare, Blocks } from 'lucide-react';
 import { AgentSession, WorkspaceTab } from '../../types/agentHq';
 
 export function PrecisionCorners({
@@ -97,6 +97,7 @@ export function WorkspaceModeSwitcher({
     { id: 'office', label: 'Office', shortLabel: 'Office', icon: <Building2 className="w-4 h-4 shrink-0" /> },
     { id: 'communication', label: 'Communication', shortLabel: 'Comms', icon: <MessageSquare className="w-4 h-4 shrink-0" /> },
     { id: 'multi-agent', label: 'Multi-Agent', shortLabel: 'Multi', icon: <Blocks className="w-4 h-4 shrink-0" /> },
+    { id: 'terminal', label: 'Terminal', shortLabel: 'Terminal', icon: <SquareTerminal className="w-4 h-4 shrink-0" /> },
   ];
 
   return (
@@ -116,8 +117,8 @@ export function WorkspaceModeSwitcher({
             aria-label={tab.shortLabel === tab.label ? tab.label : `${tab.label}, ${tab.shortLabel}`}
             title={tab.label}
             onClick={() => onChangeWorkspaceTab(tab.id)}
-            className={`relative flex items-center gap-1.5 ${
-              compact ? 'px-2 py-1.5' : 'px-2 min-[1800px]:px-3 py-1.5'
+            className={`relative flex items-center gap-1 min-[1800px]:gap-1.5 ${
+              compact ? 'px-2 py-1.5' : 'px-1 min-[440px]:px-1.5 min-[1800px]:px-3 py-1.5'
             } rounded-md text-[12.5px] font-medium transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer border active:scale-[0.98] ${
               active
                 ? 'bg-hq-elevated text-hq-platinum border-hq-muted/75 shadow-[inset_0_1px_0_rgba(213,223,229,0.14)]'
@@ -127,7 +128,6 @@ export function WorkspaceModeSwitcher({
             <span className={active ? 'text-hq-gold-warm' : 'text-current'}>{tab.icon}</span>
             {!compact && (
               <>
-                <span className="font-display hud-label-full">{tab.label}</span>
                 <span className="font-display hud-label-short">{tab.shortLabel}</span>
               </>
             )}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useRef, type FormEvent } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState, useRef, type FormEvent } from 'react';
 import {
   api,
   ApiError,
@@ -27,7 +27,9 @@ import { useWorkspaceStream } from './lib/useWorkspaceStream';
 import { sessionBadge } from './lib/sessionBadge';
 import { useAttentionNotifications } from './lib/useAttentionNotifications';
 import { NotificationSettings } from './components/NotificationSettings';
-import { forgetLiveStreams, useAttemptStream } from './lib/useAttemptStream';
+import { forgetLiveStreams, forgetLiveStreamsOf, useAttemptStream } from './lib/useAttemptStream';
+import { LoadBoundary } from './components/LoadBoundary';
+import { forgetReadingPlaces, loadTerminalPrefs, saveTerminalPrefs, type TerminalPrefs } from './lib/terminal';
 import { NewSessionPanel } from './components/NewSessionPanel';
 import { QuotaReleaseDialog } from './components/QuotaReleaseDialog';
 import {
@@ -80,6 +82,9 @@ function readUiState(): UiState {
     return {};
   }
 }
+
+// Loaded when the Terminal view is first opened: the other views do not carry xterm.
+const TerminalWorkspace = lazy(() => import('./components/TerminalWorkspace'));
 
 /** What is known about a logout of this browser. */
 type LogoutState = 'idle' | 'sending' | 'unconfirmed' | Exclude<LogoutOutcome, 'confirmed' | 'superseded'>;
@@ -210,6 +215,7 @@ export default function Root() {
     endIdentity();
     forgetView(window.sessionStorage, window.localStorage);
     forgetLiveStreams();
+    forgetReadingPlaces();
     setLogin((n) => n + 1);
   }, []);
 
@@ -340,6 +346,8 @@ function App({
   // On a phone the Multi view keeps the account line short; the rest is one tap away.
   const [accountOpen, setAccountOpen] = useState<boolean>(false);
   const [offered, setOffered] = useState<AttentionRequest | null>(null);
+  // E05 batch 5.3: font size and list of the Terminal view, kept per account.
+  const [terminalPrefs, setTerminalPrefs] = useState<TerminalPrefs>(() => loadTerminalPrefs(window.localStorage, ''));
 
   // Per-session unsent drafts preserved across mode/layout/focus transitions without cross-session leakage
   const [sessionDrafts, setSessionDrafts] = useState<Record<string, SessionDraftState>>(() =>
@@ -409,7 +417,10 @@ function App({
         setActiveSessionId((open) => (open === id ? '' : open));
         // Its panel is emptied and nothing that was read before stays on the screen.
         setLayout((prev) => drop(prev, id));
-        setSessionDetails(({ [id]: _gone, ...rest }) => rest);
+        setSessionDetails(({ [id]: gone, ...rest }) => {
+          forgetLiveStreamsOf((gone?.attempts ?? []).flatMap((a) => a.executor_session_id ?? []));
+          return rest;
+        });
         return;
       }
       // Keep what is known and ask again: the change that asked for it may not come twice.
@@ -544,11 +555,20 @@ function App({
   useEffect(() => {
     if (layoutOwner) saveLayout(window.localStorage, layoutOwner, layout);
   }, [layoutOwner, layout]);
+  useEffect(() => {
+    setTerminalPrefs(loadTerminalPrefs(window.localStorage, layoutOwner ?? ''));
+  }, [layoutOwner]);
+  const changeTerminalPrefs = (next: TerminalPrefs) => {
+    setTerminalPrefs(next);
+    if (layoutOwner) saveTerminalPrefs(window.localStorage, layoutOwner, next);
+  };
 
   // One state for every mode (E05.02): sessions, what asks for a human and the counts, pushed by
   // the server. It is never seeded and never made up here.
   const refreshSessionRef = useRef<() => void>(() => {});
   const saidAnew = useRef<(listed: Set<string>) => void>(() => {});
+  /** How often the server said the whole again: what may be seen can have changed. */
+  const [accessAnew, setAccessAnew] = useState(0);
   const { workspace, loadMore } = useWorkspaceStream(
     authStatus === 'authed' ? (me?.principal ?? null) : null,
     () =>
@@ -558,6 +578,7 @@ function App({
   // E05.5.1.1: told anew, possibly because access to something ended. What is kept from before and
   // not listed now is asked again (a refusal takes it off the screen), and so are the workspaces.
   saidAnew.current = (listed) => {
+    setAccessAnew((n) => n + 1);
     for (const id of Object.keys(sessionDetails)) {
       if (listed.has(id)) continue;
       recheck.current.add(id);
@@ -584,7 +605,9 @@ function App({
   const onPanels = workspaceTab === 'multi-agent' && topSection !== 'organization';
   // An attempt nobody can prove any more (state unknown) is not one that says anything.
   const speaks = (id: string) => ['running', 'starting'].includes(sessionList.find((s) => s.id === id)?.status ?? '') && Boolean(executorOf(id));
-  const streamSessionId = onPanels ? (streamTarget(layout, speaks) ?? '') : activeSessionId;
+  // The Terminal view has its own source and shows nothing of the execution stream.
+  const onTerminal = workspaceTab === 'terminal' && topSection !== 'organization';
+  const streamSessionId = onPanels ? (streamTarget(layout, speaks) ?? '') : onTerminal ? '' : activeSessionId;
   const streamExecutorId = streamSessionId ? executorOf(streamSessionId) : null;
   const liveStream = useAttemptStream(streamExecutorId, () => {
     void refreshDetail(streamSessionId);
@@ -1219,6 +1242,14 @@ function App({
     setWorkspaceTab('communication');
   };
 
+  /** The terminal of this session: a change of view only, nothing is started. */
+  const openTerminal = (id: string) => {
+    setActiveSessionId(id);
+    setComposingNew(false);
+    setActionError(null);
+    setWorkspaceTab('terminal');
+  };
+
   /** The Office with the character of this session selected. */
   const openOffice = (id: string) => {
     const session = uiSessions.find((s) => s.id === id);
@@ -1375,6 +1406,8 @@ function App({
           setPicking(null);
           setWorkspaceTab(tab);
         }}
+        terminalSidebar={terminalPrefs.sidebar}
+        onToggleTerminalSidebar={() => changeTerminalPrefs({ ...terminalPrefs, sidebar: !terminalPrefs.sidebar })}
         account={dataset.account}
         backendStatus={backendStatus}
         sessions={uiSessions}
@@ -1593,7 +1626,27 @@ function App({
             onUserInputReply={handleUserInputReply}
             onResolveBlockedRequest={handleResolveBlockedRequest}
             onWorkReviewDecision={handleWorkReviewDecision}
+            onOpenTerminal={openTerminal}
           />
+        </main>
+      ) : workspaceTab === 'terminal' ? (
+        <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <LoadBoundary what="Terminal">
+          <Suspense fallback={<p className="m-auto text-[12.5px] text-hq-muted">Memuat Terminal…</p>}>
+            <TerminalWorkspace
+              sessions={uiSessions}
+              records={sessionList}
+              attentionRequests={uiAttentionRequests}
+              activeSessionId={activeSession?.id ?? ''}
+              onSelectSession={setActiveSessionId}
+              prefs={terminalPrefs}
+              onPrefs={changeTerminalPrefs}
+              hasMore={Boolean(workspace.next)}
+              onLoadMore={() => void loadMore().catch(() => setActionError('Gagal memuat sesi lama.'))}
+              access={accessAnew}
+            />
+          </Suspense>
+          </LoadBoundary>
         </main>
       ) : workspaceTab === 'multi-agent' ? (
         <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -1622,6 +1675,7 @@ function App({
             dockFor={dockFor}
             onOpenComms={openCommunication}
             onOpenOffice={openOffice}
+            onOpenTerminal={openTerminal}
             onPermissionDecision={handlePermissionDecision}
             onUserInputReply={handleUserInputReply}
             onResolveBlockedRequest={handleResolveBlockedRequest}
@@ -1651,6 +1705,7 @@ function App({
 
           {inspectorOpen && activeSession && (
             <InspectorPanel
+              onOpenTerminal={openTerminal}
               sending={Boolean(sending[activeSession.id])}
               session={activeSession}
               currentUsername={dataset.account.username}

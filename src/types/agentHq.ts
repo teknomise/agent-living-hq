@@ -16,7 +16,7 @@ export type RoomId =
   | 'reception';
 
 export type TopSection = 'command-center' | 'organization';
-export type WorkspaceTab = 'office' | 'communication' | 'multi-agent';
+export type WorkspaceTab = 'office' | 'communication' | 'multi-agent' | 'terminal';
 export type InspectorTab = 'conversation' | 'work' | 'files' | 'evidence' | 'session';
 
 export interface SessionDraftState {

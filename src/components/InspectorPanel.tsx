@@ -9,6 +9,7 @@ import {
   GitBranch,
   ShieldCheck,
   UserCheck,
+  SquareTerminal,
 } from 'lucide-react';
 import { SessionBadgeMark } from './SessionBadgeMark';
 import {
@@ -48,6 +49,8 @@ interface InspectorPanelProps extends RequestDecisionActions {
   onSendMessage: (sessionId: string, text: string) => void;
   expandedPopout: boolean;
   onTogglePopout: () => void;
+  /** E05 batch 5.3: the terminal of this session (read only). */
+  onOpenTerminal?: (sessionId: string) => void;
 }
 
 export function InspectorPanel({
@@ -73,6 +76,7 @@ export function InspectorPanel({
   onTogglePopout,
   dock,
   sendError,
+  onOpenTerminal,
 }: InspectorPanelProps) {
   const sessionWorkItems = workItems.filter((w) => w.sessionId === session.id);
   const sessionEvidence = evidenceRecords.filter(
@@ -119,6 +123,17 @@ export function InspectorPanel({
         </div>
 
         <div className="flex items-center gap-1 text-hq-muted shrink-0">
+          {session.runtime && onOpenTerminal && (
+            <button
+              type="button"
+              onClick={() => onOpenTerminal(session.id)}
+              aria-label="Buka Terminal"
+              title="Buka Terminal"
+              className="p-1.5 rounded-md hover:bg-hq-elevated hover:text-hq-platinum transition-colors cursor-pointer"
+            >
+              <SquareTerminal className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onTogglePopout}

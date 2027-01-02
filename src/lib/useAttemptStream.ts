@@ -13,6 +13,11 @@ export function forgetLiveStreams(): void {
   received.clear();
 }
 
+/** What attempts that may not be read any more have sent goes. */
+export function forgetLiveStreamsOf(executorSessionIds: string[]): void {
+  for (const id of executorSessionIds) received.delete(id);
+}
+
 /**
  * Subscribes to the Control Plane stream of ONE running attempt (Executor session id).
  * Every (re)connection starts from the server's authoritative snapshot; live events resume

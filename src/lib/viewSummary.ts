@@ -11,6 +11,8 @@ export interface ViewSummaryContext {
   inspectorOpen: boolean;
   commNavigatorOpen: boolean;
   multiAgentMode: Mode;
+  /** E05 batch 5.3: the list of sessions of the Terminal view. */
+  terminalSidebar?: boolean;
 }
 
 export function getCurrentViewSummary(ctx: ViewSummaryContext): string {
@@ -24,5 +26,6 @@ export function getCurrentViewSummary(ctx: ViewSummaryContext): string {
     if (!ctx.commNavigatorOpen && !ctx.inspectorOpen) return 'Focus';
     return ctx.inspectorOpen && ctx.commNavigatorOpen ? '3-Col' : 'Split';
   }
+  if (ctx.workspaceTab === 'terminal') return ctx.terminalSidebar === false ? 'Full' : 'Split';
   return ctx.multiAgentMode === 'grid' ? 'Grid' : ctx.multiAgentMode === 'focus' ? 'Focus' : 'Split';
 }

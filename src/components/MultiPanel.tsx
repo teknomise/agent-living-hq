@@ -2,7 +2,7 @@
 // ones of the Communication workspace; this adds only the frame around them.
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeftRight, BellRing, Building2, Maximize2, MessageSquare, Minimize2, MoreHorizontal, Repeat, Wifi, WifiOff, X,
+  ArrowLeftRight, BellRing, Building2, Maximize2, MessageSquare, Minimize2, MoreHorizontal, Repeat, SquareTerminal, Wifi, WifiOff, X,
 } from 'lucide-react';
 import type { AgentSession, AttentionRequest, RequestDecisionActions, SessionDraftState } from '../types/agentHq';
 import { getUnresolvedRequestsForSession } from '../lib/attention';
@@ -30,6 +30,7 @@ export interface PanelShared extends RequestDecisionActions {
   dockFor: (sessionId: string) => DockHandlers;
   onOpenComms: (sessionId: string) => void;
   onOpenOffice: (sessionId: string) => void;
+  onOpenTerminal: (sessionId: string) => void;
 }
 
 interface Props extends PanelShared {
@@ -208,6 +209,11 @@ export function MultiPanel(props: Props) {
               <button type="button" className={ITEM} onClick={() => props.onOpenComms(session.id)}>
                 <MessageSquare aria-hidden="true" className="w-3.5 h-3.5 text-hq-muted" /> Buka di Comms
               </button>
+              {runtime && (
+                <button type="button" className={ITEM} onClick={() => props.onOpenTerminal(session.id)}>
+                  <SquareTerminal aria-hidden="true" className="w-3.5 h-3.5 text-hq-muted" /> Buka Terminal
+                </button>
+              )}
               <button type="button" className={ITEM} onClick={() => props.onOpenOffice(session.id)}>
                 <Building2 aria-hidden="true" className="w-3.5 h-3.5 text-hq-muted" /> Lihat di Office
               </button>

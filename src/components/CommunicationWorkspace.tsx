@@ -17,6 +17,7 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Clock,
+  SquareTerminal,
 } from 'lucide-react';
 import {
   AgentSession,
@@ -40,6 +41,8 @@ import { getUnresolvedRequests } from '../lib/attention';
 export type ContextInspectorTab = 'overview' | 'work' | 'files' | 'evidence' | 'session';
 
 interface CommunicationWorkspaceProps extends RequestDecisionActions {
+  /** E05 batch 5.3: the terminal of the open session (read only). */
+  onOpenTerminal?: (sessionId: string) => void;
   sessions: AgentSession[];
   activeSession: AgentSession | undefined;
   currentUsername: string;
@@ -82,6 +85,7 @@ export function CommunicationWorkspace({
   onToggleNavigator,
   inspectorOpen,
   onToggleInspector,
+  onOpenTerminal,
   highlightedRequestId,
   scrollTrigger,
   onSelectSession,
@@ -209,6 +213,18 @@ export function CommunicationWorkspace({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {activeSession.runtime && onOpenTerminal && (
+              <button
+                type="button"
+                onClick={() => onOpenTerminal(activeSession.id)}
+                aria-label="Buka Terminal"
+                title="Buka Terminal"
+                className={`${headerButton} bg-[#122232] hover:bg-hq-steel border-hq-gunmetal/65 text-hq-platinum`}
+              >
+                <SquareTerminal className="w-3.5 h-3.5 text-hq-muted" />
+                <span className="hidden sm:inline">Terminal</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleInspector}

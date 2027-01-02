@@ -117,6 +117,8 @@ export function reduceLive(state: LiveStreamState, frame: unknown): LiveStreamSt
       }
       let next: LiveStreamState = { ...state, headSeq: ev.stream_seq };
       if (ev.stream_seq > state.headSeq + 1) next = { ...next, gaps: next.gaps + 1 };
+      // What the server held back until it knew it was harmless comes first (E05 batch 5.4).
+      if (typeof msg.before === 'string') next = { ...next, text: next.text + msg.before };
       if (ev.event_type === 'pty.output' && typeof ev.payload?.text === 'string') {
         next = { ...next, text: next.text + ev.payload.text };
       } else if (ev.event_type === 'opencode.event' && ev.payload?.event) {

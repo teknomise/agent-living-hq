@@ -65,6 +65,9 @@ interface UnifiedHUDProps {
   onChangeOrgTab: (tab: OrgSubTab) => void;
   workspaceTab: WorkspaceTab;
   onChangeWorkspaceTab: (tab: WorkspaceTab) => void;
+  /** E05 batch 5.3: the list of sessions of the Terminal view. */
+  terminalSidebar?: boolean;
+  onToggleTerminalSidebar?: () => void;
   account: AccountIdentity;
   /** Control Plane + database health. Never implies an agent or native session. */
   backendStatus: BackendStatus;
@@ -145,6 +148,8 @@ export function UnifiedHUD({
   onChangeOrgTab,
   workspaceTab,
   onChangeWorkspaceTab,
+  terminalSidebar = true,
+  onToggleTerminalSidebar,
   account,
   backendStatus,
   sessions,
@@ -262,6 +267,7 @@ export function UnifiedHUD({
       splitView,
       inspectorOpen,
       commNavigatorOpen,
+      terminalSidebar,
       multiAgentMode,
     });
 
@@ -319,7 +325,7 @@ export function UnifiedHUD({
           </div>
         </button>
 
-        {/* Group B — Primary Workspace Switcher (Office | Communication | Multi-Agent) */}
+        {/* Group B — Primary Workspace Switcher (Office | Communication | Multi-Agent | Terminal) */}
         <WorkspaceModeSwitcher
           workspaceTab={workspaceTab}
           isInCommandCenter={topSection === 'command-center'}
@@ -350,7 +356,7 @@ export function UnifiedHUD({
               {topSection === 'organization' ? 'Organization' : 'Menu'}
             </span>
             <ChevronDown
-              className={`w-3.5 h-3.5 text-hq-muted transition-transform duration-150 ${
+              className={`w-3.5 h-3.5 text-hq-muted hidden min-[1800px]:inline transition-transform duration-150 ${
                 openDropdown === 'menu' ? 'rotate-180' : ''
               }`}
             />
@@ -681,6 +687,8 @@ export function UnifiedHUD({
                       ? 'Office Layout'
                       : workspaceTab === 'communication'
                       ? 'Communication Layout'
+                      : workspaceTab === 'terminal'
+                      ? 'Terminal Layout'
                       : 'Multi-Agent Layout'}
                   </span>
                   <span className="text-[10.5px] font-mono text-hq-gold-warm">
@@ -848,6 +856,23 @@ export function UnifiedHUD({
                         {inspectorOpen ? 'Visible' : 'Hidden'}
                       </span>
                     </button>
+                  </div>
+                ) : workspaceTab === 'terminal' ? (
+                  <div className="py-1">
+                    <button
+                      type="button"
+                      onClick={() => onToggleTerminalSidebar?.()}
+                      className="w-full px-3.5 py-2 text-left text-[12.5px] text-hq-platinum hover:bg-hq-steel flex items-center justify-between cursor-pointer max-md:hidden"
+                    >
+                      <span className="flex items-center gap-2">
+                        <PanelLeft className="w-4 h-4 text-hq-muted" />
+                        <span>Daftar sesi</span>
+                      </span>
+                      <span className="text-[11px] font-mono text-hq-muted">
+                        {terminalSidebar ? 'Visible' : 'Hidden'}
+                      </span>
+                    </button>
+                    <p className="md:hidden px-3.5 py-2 text-[12px] text-hq-muted">Di layar kecil daftar sesi ada di atas terminal.</p>
                   </div>
                 ) : (
                   <div className="py-1">

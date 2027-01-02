@@ -368,6 +368,8 @@ async function request<T>(
   body?: unknown,
   /** The account the request is for, when the page has already let go of it. */
   principal: string | null = shown,
+  /** Given up after this long, so that the caller can ask again. */
+  timeoutMs?: number,
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -387,6 +389,7 @@ async function request<T>(
       credentials: 'include',
       headers,
       ...(ABOUT_THE_LOGIN.includes(path) ? { signal: AbortSignal.timeout(LOGIN_TIMEOUT_MS) } : {}),
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (err) {
@@ -396,7 +399,9 @@ async function request<T>(
       err instanceof Error ? err.message : 'network failure',
     );
   }
-  const text = await response.text();
+  const text = await response.text().catch((err) => {
+    throw new ApiError(0, 'NETWORK_ERROR', err instanceof Error ? err.message : 'network failure');
+  });
   if (asked !== generation && !aboutTheCookie) {
     throw new ApiError(0, 'STALE_IDENTITY', 'answer for an earlier login');
   }
@@ -434,6 +439,16 @@ export interface QuotaImpact {
 }
 
 export const api = {
+  /** E05 batch 5.3: the records of the terminal of an attempt after a cursor (read only). */
+  terminal(sessionId: string, attemptId: string, after: number): Promise<unknown> {
+    return request<unknown>(
+      'GET',
+      `/sessions/${encodeURIComponent(sessionId)}/attempts/${encodeURIComponent(attemptId)}/terminal?after=${after}`,
+      undefined,
+      shown,
+      15_000,
+    );
+  },
   health(): Promise<HealthInfo> {
     return request<HealthInfo>('GET', '/healthz');
   },
