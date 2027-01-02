@@ -300,9 +300,9 @@ export function toAgentSession(
       if (failure && !attempt.terminal) notices.push(failure);
     } else if (failure) notices.push(failure);
     if (latestOne && !ended && live?.executorSessionId === attempt.executor_session_id && live?.missing) {
-      notices.push({ tone: 'info', title: 'Sebagian jawaban belum bisa ditampilkan selama eksekusi berjalan. Lengkap setelah selesai.' });
+      notices.push({ tone: 'info', title: 'Sebagian jawaban belum bisa ditampilkan selama eksekusi berjalan.' });
     }
-    if (attempt.terminal && attempt.output_truncated) {
+    if (ended && attempt.output_truncated) {
       notices.push({ tone: 'info', title: 'Transkrip tersimpan tidak lengkap (batas retensi/ukuran).' });
     }
     const current = live?.executorSessionId === attempt.executor_session_id ? live : null;

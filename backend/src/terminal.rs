@@ -4,6 +4,7 @@
 
 use serde_json::{json, Map, Value};
 use std::io::{self, Write};
+use std::ops::Range;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -217,19 +218,6 @@ fn is_key(word: &str) -> bool {
         || (word.starts_with("eyJ") && word.len() >= 30 && word.matches('.').count() == 2)
 }
 
-/// A word with the keys inside it hidden: `//ghp_…@host` holds one.
-fn hide_keys(word: &str, out: &mut String) {
-    let mut rest = word;
-    while !rest.is_empty() {
-        let end = rest.find(|c| !in_a_key(c)).unwrap_or(rest.len());
-        let (part, after) = rest.split_at(end);
-        out.push_str(if is_key(part) { HIDDEN } else { part });
-        let next = after.find(in_a_key).unwrap_or(after.len());
-        out.push_str(&after[..next]);
-        rest = &after[next..];
-    }
-}
-
 /// `scheme://user:password@host`, and `scheme://token@host`.
 fn hide_in_addresses(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
@@ -270,9 +258,21 @@ struct Context {
     /// The text is what somebody says, not what a tool printed: "password: eight letters" is a
     /// sentence. Only values written as settings, and keys of a known shape, are hidden.
     prose: bool,
+    /// What the second reading, of values given to options, carries on.
+    options: Options,
 }
 
-/// What can be recognised as a credential, replaced. Not everything can.
+/// An option that takes a credential, waiting for its value or in the middle of it.
+#[derive(Default)]
+struct Options {
+    /// What was read between the option and here.
+    after: Option<String>,
+    /// The value goes on up to this mark.
+    until: Option<char>,
+}
+
+/// What can be recognised as a credential, replaced. Not everything can. Two readings of the
+/// line, and what either of them finds is hidden: the second can only hide more.
 fn hide(line: &str, known: &[String], ctx: &mut Context) -> String {
     let mut line = line.to_string();
     for secret in known.iter().filter(|s| s.len() >= 6) {
@@ -282,16 +282,59 @@ fn hide(line: &str, known: &[String], ctx: &mut Context) -> String {
     if ctx.all {
         return HIDDEN.to_string();
     }
+    let mut found = marked_values(&line, ctx);
+    found.extend(option_values(&line, &mut ctx.options));
+    replaced(&line, found)
+}
+
+/// The line with these parts hidden; parts that overlap are one.
+fn replaced(line: &str, mut found: Vec<Range<usize>>) -> String {
+    found.sort_by_key(|r| (r.start, r.end));
     let mut out = String::with_capacity(line.len());
+    let (mut at, mut last) = (0, None::<usize>);
+    for part in found {
+        // Inside, or from the same place as, what is already hidden.
+        if part.start < at || last == Some(part.start) {
+            at = at.max(part.end);
+            continue;
+        }
+        out.push_str(&line[at..part.start]);
+        out.push_str(HIDDEN);
+        last = Some(part.start);
+        at = part.end;
+    }
+    out.push_str(&line[at..]);
+    out
+}
+
+/// Where the keys inside a word are: `//ghp_…@host` holds one.
+fn keys_in(word: &str, from: usize, found: &mut Vec<Range<usize>>) {
+    let mut at = 0;
+    while at < word.len() {
+        let rest = &word[at..];
+        let end = rest.find(|c| !in_a_key(c)).unwrap_or(rest.len());
+        if is_key(&rest[..end]) {
+            found.push(from + at..from + at + end);
+        }
+        at += end + rest[end..].find(in_a_key).unwrap_or(rest.len() - end);
+    }
+}
+
+/// Values marked by a name before them, and keys of a known shape.
+fn marked_values(line: &str, ctx: &mut Context) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
     let mut at = 0;
     if let Some(mark) = ctx.until {
-        out.push_str(HIDDEN);
         match line.find(mark) {
             Some(end) => {
+                found.push(0..end);
                 ctx.until = None;
                 at = end;
             }
-            None => return out,
+            None => {
+                found.push(0..line.len());
+                return found;
+            }
         }
     }
     let scheme = |w: &str| w.eq_ignore_ascii_case("bearer") || w.eq_ignore_ascii_case("basic");
@@ -300,7 +343,6 @@ fn hide(line: &str, known: &[String], ctx: &mut Context) -> String {
         let first = rest.chars().next().unwrap_or(' ');
         if separates(first) {
             ctx.between.push(first);
-            out.push(first);
             at += first.len_utf8();
             continue;
         }
@@ -309,8 +351,8 @@ fn hide(line: &str, known: &[String], ctx: &mut Context) -> String {
         let next = rest[end..].chars().next();
         if !ctx.prose && takes_the_line(&ctx.before) && ctx.between.contains([':', '=']) {
             ctx.all = true;
-            out.push_str(HIDDEN);
-            return out;
+            found.push(at..line.len());
+            return found;
         }
         let lower = ctx.before.to_ascii_lowercase();
         let number = word.bytes().all(|b| b.is_ascii_digit());
@@ -334,7 +376,7 @@ fn hide(line: &str, known: &[String], ctx: &mut Context) -> String {
             // Counts of tokens are no credential.
             && !(number && word.len() <= 12 && lower.contains("token"));
         if assigned {
-            out.push_str(HIDDEN);
+            let from = at;
             // Quoted: up to the closing quote. Otherwise up to the next space.
             match ctx
                 .between
@@ -345,12 +387,14 @@ fn hide(line: &str, known: &[String], ctx: &mut Context) -> String {
                 Some(mark) => match rest.find(mark) {
                     Some(end) => at += end,
                     None => {
+                        found.push(from..line.len());
                         ctx.until = Some(mark);
-                        return out;
+                        return found;
                     }
                 },
                 None => at += rest.find(char::is_whitespace).unwrap_or(rest.len()),
             }
+            found.push(from..at);
         } else {
             let like_a_token = !ctx.prose
                 || word
@@ -358,16 +402,220 @@ fn hide(line: &str, known: &[String], ctx: &mut Context) -> String {
                     .skip(1)
                     .any(|c| c.is_ascii_digit() || c.is_ascii_uppercase());
             if scheme(&ctx.before) && word.len() >= 8 && like_a_token {
-                out.push_str(HIDDEN);
+                found.push(at..at + end);
             } else {
-                hide_keys(word, &mut out);
+                keys_in(word, at, &mut found);
             }
             at += end;
         }
         ctx.before = word.to_string();
         ctx.between.clear();
     }
-    out
+    found
+}
+
+/// Values given to an option whose name says they are credentials.
+fn option_values(line: &str, options: &mut Options) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    if let Some(mark) = options.until {
+        match closing_of_option(line, mark) {
+            Some(end) => {
+                found.push(0..end);
+                options.until = None;
+                at = line.len() - line[end..].trim_start_matches(mark).len();
+            }
+            None => {
+                found.push(0..line.len());
+                return found;
+            }
+        }
+    }
+    while at < line.len() {
+        let rest = &line[at..];
+        let first = rest.chars().next().unwrap_or(' ');
+        if separates(first) {
+            let value = rest.trim_start_matches(first);
+            let opens = matches!(first, '"' | '\'' | '`')
+                && options.after.as_deref().is_some_and(opens_a_value)
+                && !value.starts_with("--");
+            if !opens {
+                if let Some(between) = &mut options.after {
+                    between.push(first);
+                }
+                at += first.len_utf8();
+                continue;
+            }
+            // Whatever is in the quotes, up to their partner. A mark may be doubled.
+            options.after = None;
+            let run = rest.len() - value.len();
+            at += run;
+            // `""` with nothing after it is an empty value.
+            let nothing = value
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || ",])}".contains(c));
+            if run > 1 && nothing {
+                continue;
+            }
+            match closing_of_option(value, first) {
+                Some(end) => {
+                    found.push(at..at + end);
+                    at = line.len() - value[end..].trim_start_matches(first).len();
+                }
+                None => {
+                    found.push(at..line.len());
+                    options.until = Some(first);
+                    break;
+                }
+            }
+            continue;
+        }
+        let end = rest.find(separates).unwrap_or(rest.len());
+        let word = &rest[..end];
+        match options.after.take() {
+            // The line goes on below.
+            Some(between) if word == "\\" && rest[end..].trim().is_empty() => {
+                options.after = Some(between);
+                at += end;
+                continue;
+            }
+            Some(between) if given_to_an_option(&between, word) => {
+                let mut stop = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                // "synth\ word" is one value.
+                while rest[..stop].ends_with('\\') && stop < rest.len() {
+                    let next = rest[stop..].trim_start();
+                    if next.starts_with('-') {
+                        break;
+                    }
+                    stop = rest.len() - next.len()
+                        + next.find(char::is_whitespace).unwrap_or(next.len());
+                }
+                found.push(at..at + stop);
+                // Its rest is in the next piece.
+                if rest[..stop].trim_end().ends_with('\\') && rest[stop..].trim().is_empty() {
+                    options.after = Some(String::new());
+                }
+                at += stop;
+                continue;
+            }
+            _ => {}
+        }
+        if takes_a_secret(word) {
+            options.after = Some(String::new());
+        }
+        at += end;
+    }
+    found
+}
+
+/// Endings by which the name of an option says that it takes a credential, besides `pass` alone.
+const SECRET_OPTIONS: [&str; 17] = [
+    "password",
+    "passwd",
+    "passphrase",
+    "pwd",
+    "storepass",
+    "keypass",
+    "dbpass",
+    "secret",
+    "token",
+    "apikey",
+    "api-key",
+    "api_key",
+    "access-key",
+    "access_key",
+    "secret-key",
+    "secret_key",
+    "credential",
+];
+
+/// `--password`, `--dbPassword`, `-storepass`; not `--no-password`, `--password-stdin` or `--bypass`.
+fn takes_a_secret(option: &str) -> bool {
+    let name = option.trim_start_matches('-').to_ascii_lowercase();
+    let name = name
+        .strip_suffix("credentials")
+        .map_or(name.clone(), |n| format!("{n}credential"));
+    option.starts_with('-')
+        && !name.starts_with("no-")
+        && (SECRET_OPTIONS.iter().any(|end| name.ends_with(end))
+            || name == "pass"
+            || name.ends_with("-pass")
+            || name.ends_with("_pass"))
+}
+
+/// Whether a text names such an option anywhere.
+fn names_a_secret_option(text: &str) -> bool {
+    text.split(|c: char| c != '-' && separates(c))
+        .any(takes_a_secret)
+}
+
+/// Whether a quote that follows an option opens its value: after a gap or `=`, also with the mark
+/// that closed a mention of the option, and in a list written as `"--password","…"`.
+fn opens_a_value(between: &str) -> bool {
+    let gap = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_whitespace() || c == '=');
+    let mut chars = between.chars();
+    match chars.next() {
+        Some('"' | '\'') => {
+            let rest = chars.as_str();
+            gap(rest) || rest.trim() == ","
+        }
+        Some('`') => gap(chars.as_str()),
+        _ => gap(between),
+    }
+}
+
+/// Whether nothing of a value can follow right here.
+fn ends_a_value(after: &str) -> bool {
+    let mut chars = after.chars();
+    match chars.next() {
+        None => true,
+        Some('"' | '\'' | '`') => false,
+        // The end of a sentence.
+        Some('.' | '!' | '?') => chars.next().is_none_or(char::is_whitespace),
+        Some(c) => separates(c),
+    }
+}
+
+/// Where the marks that close a quoted value of an option begin. Only marks with nothing of the
+/// value after them close it: where quoting is odd, more is hidden rather than less.
+fn closing_of_option(text: &str, mark: char) -> Option<usize> {
+    let mut escaped = false;
+    text.char_indices().find_map(|(i, c)| {
+        let found = c == mark && !escaped && ends_a_value(text[i..].trim_start_matches(mark));
+        // Only between double quotes does a backslash keep a mark inside.
+        escaped = mark == '"' && c == '\\' && !escaped;
+        found.then_some(i)
+    })
+}
+
+/// Words that go on with a sentence after it has named an option.
+const GOES_ON: &str = "a accepts adalah agar akan also an and are argument argumen at atau be \
+    bila boleh bisa bukan can dan dari dengan di expects flag for harus here if in ini instead is \
+    it itu jadi jika juga kalau ke kemudian lalu lets may must nilai not of on only opsi option or \
+    pada parameter requires saat sets should so specifies supaya switch takes that the then there \
+    this tidak to untuk value was were when will with without works wajib yaitu yang \
+    as before because by digunakan dipakai from has karena lewat needs perlu sebagai sudah via \
+    - – —";
+
+/// Whether the word after such an option is given to it: right after it, or in quotes. Punctuation
+/// in between ("the `--password` option") only names the option.
+fn given_to_an_option(between: &str, word: &str) -> bool {
+    let apart = between.is_empty() || between.ends_with(char::is_whitespace);
+    if between.contains('=') {
+        return true;
+    }
+    // Another option (`--host`, `-h`) is not a value.
+    if !apart || word.starts_with("--") || (word.len() == 2 && word.starts_with('-')) {
+        return false;
+    }
+    let plain = word
+        .trim_matches(['.', '!', '?', '*', '_'])
+        .to_ascii_lowercase();
+    between.chars().all(char::is_whitespace)
+        // "ffmpeg -pass 1" numbers a pass.
+        && !(plain.len() == 1 && plain.bytes().all(|b| b.is_ascii_digit()))
+        && !GOES_ON.split_whitespace().any(|w| w == plain)
 }
 
 /// Whether a word of a conversation after a telling name is a value rather than code or prose:
@@ -504,6 +752,9 @@ impl Scrubber {
         self.ctx.all
             || self.ctx.until.is_some()
             || names_a_secret(&self.ctx.before)
+            || self.ctx.options.after.is_some()
+            || self.ctx.options.until.is_some()
+            || names_a_secret_option(&plain)
             || self.ctx.before.eq_ignore_ascii_case("bearer")
             || self.ctx.before.eq_ignore_ascii_case("basic")
             || names_a_secret(&lower)
@@ -553,6 +804,11 @@ impl Scrubber {
             || plain.ends_with(":/")
             || of_known
             || names_a_secret(&plain)
+            || names_a_secret_option(&plain)
+            // An option or a quote of an earlier line still waits for its value.
+            || self.ctx.options.after.is_some()
+            || self.ctx.options.until.is_some()
+            || self.ctx.until.is_some()
     }
 
     /// Nothing came for a while: a line without an end goes out, unless it may hold a credential.
@@ -619,7 +875,12 @@ impl Scrubber {
             }
             out.push_str(ending);
             if !ending.is_empty() {
+                // After a backslash an option still waits for its value on the next line.
+                let waiting = std::mem::take(&mut self.ctx.options);
                 self.forget_the_line();
+                if plain.trim_end().ends_with('\\') {
+                    self.ctx.options = waiting;
+                }
             }
         }
         out

@@ -97,7 +97,9 @@ export function reduceLive(state: LiveStreamState, frame: unknown): LiveStreamSt
         phase,
         text: same || empty ? state.text : merged.text,
         // What is absent stays absent; a cut beginning matters only when nothing was held.
-        missing: state.missing || empty || (!same && merged.hole) || (!state.text && trimmed.cut),
+        missing: state.missing || empty || (!same && merged.hole) || (!state.text && (trimmed.cut || snap.output_cut === true))
+          // Held text that cannot be joined is replaced: what the new one lacks is lost here.
+          || (!same && !empty && snap.output_cut === true && !(state.text.startsWith('{') && trimmed.text.startsWith('{'))),
         hole: state.hole || empty || (!same && merged.hole),
         headSeq: empty ? state.headSeq : seq,
         nativeSessionId:

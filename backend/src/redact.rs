@@ -610,6 +610,231 @@ mod tests {
         }
     }
 
+    // E05 batch 5.4.1: the name of an option says its value is a credential, whatever it looks like.
+    const SECRET_OPTIONS: [(&str, &str); 14] = [
+        ("run --password synthsandi now", "synthsandi"),
+        ("run --password synth now", "synth"),
+        ("run --password=synthsandi now", "synthsandi"),
+        ("run --passwd synth!#%9 now", "synth!#%9"),
+        ("run --db-password \"synth sandi\" now", "sandi"),
+        ("run --password 'synthsandi' now", "synthsandi"),
+        ("run --password=\"synth sandi\" now", "sandi"),
+        ("run `--password` `synthsandi` now", "synthsandi"),
+        ("run -password synthsandi now", "synthsandi"),
+        ("run --pwd synthsandi.", "synthsandi"),
+        ("run --passphrase basic now", "basic"),
+        ("run --client-secret synthsandi now", "synthsandi"),
+        ("run --api-key synthsandi now", "synthsandi"),
+        ("PGOPT: mysql --user a --password synthsandi", "synthsandi"),
+    ];
+
+    const PLAIN_SENTENCES: [&str; 12] = [
+        "Use --password to log in",
+        "Use the `--password` option to log in",
+        "the --password flag is required here",
+        "pass --token instead of a file",
+        "Gunakan opsi --password untuk masuk",
+        "Jika --password tidak diisi, ia ditanyakan",
+        "Set --password. Then run it",
+        "--password, then the name",
+        "either `--password` or `--token`",
+        "run --no-password mydb",
+        "run --password --host db",
+        "run --password-stdin < notes",
+    ];
+
+    /// What the conversation reads as when a sentence arrives in these pieces, and stored.
+    fn spoken(pieces: &[&str]) -> (String, String) {
+        let mut stream = Stream::default();
+        let (mut live, mut stored) = (String::new(), String::new());
+        let mut events: Vec<Value> = pieces.iter().map(|p| delta(p, "m1")).collect();
+        events.push(json!({"type": "session.step.ended", "data": {}}));
+        for event in &events {
+            stored.push_str(&format!("{event}\n"));
+            for e in stream.event(event) {
+                live.push_str(e["data"]["delta"].as_str().unwrap_or(""));
+            }
+        }
+        let history = transcript(&stored, false)
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .map(|e| e["data"]["delta"].as_str().unwrap_or("").to_string())
+            .collect();
+        (live, history)
+    }
+
+    #[test]
+    fn the_value_of_a_password_option_is_hidden_whatever_it_looks_like() {
+        for (sentence, secret) in SECRET_OPTIONS {
+            let out = said_whole(sentence);
+            assert!(!out.contains(secret), "{sentence} -> {out}");
+            assert!(out.contains(HIDDEN), "{sentence} -> {out}");
+            // As a tool prints it.
+            let out = whole(sentence);
+            assert!(!out.contains(secret), "printed {sentence} -> {out}");
+            // Cut at every place, and one character at a time.
+            for cut in 0..sentence.len() {
+                let (live, history) = spoken(&[&sentence[..cut], &sentence[cut..]]);
+                assert!(!live.contains(secret), "{cut} {sentence} -> {live}");
+                assert!(!history.contains(secret), "{cut} {sentence} -> {history}");
+            }
+            let one: Vec<String> = sentence.chars().map(String::from).collect();
+            let (live, history) = spoken(&one.iter().map(String::as_str).collect::<Vec<_>>());
+            assert!(
+                !live.contains(secret) && !history.contains(secret),
+                "{sentence} -> {live}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sentence_that_only_names_an_option_stays_as_written() {
+        for sentence in PLAIN_SENTENCES {
+            assert_eq!(said_whole(sentence), sentence);
+            for cut in 0..sentence.len() {
+                let (live, history) = spoken(&[&sentence[..cut], &sentence[cut..]]);
+                assert_eq!(live, sentence, "{cut}");
+                assert_eq!(history, sentence, "{cut}");
+            }
+        }
+    }
+
+    // Review of batch 5.4.1: other names, quoting, lists, escapes and continued lines.
+    const MORE_SECRET_OPTIONS: [(&str, &str); 18] = [
+        ("run --api_key synthsandi now", "synthsandi"),
+        ("run --access-key synthsandi now", "synthsandi"),
+        ("aws --secret-access-key synthsandi now", "synthsandi"),
+        ("run --credential synthsandi now", "synthsandi"),
+        ("run --dbpassword synthsandi now", "synthsandi"),
+        ("run --clientSecret synthsandi now", "synthsandi"),
+        ("keytool -storepass synthsandi now", "synthsandi"),
+        ("run --token 482913 now", "482913"),
+        ("run --auth-token=12345678 now", "12345678"),
+        ("run --password \"&synthsandi\" now", "synthsandi"),
+        ("run --password \" synthsandi\" now", "synthsandi"),
+        ("run --password '(synth sandi' now", "sandi"),
+        ("run --password=\"(synth sandi\" now", "sandi"),
+        (
+            "CMD [\"mysql\",\"--password\",\"synthsandi\"]",
+            "synthsandi",
+        ),
+        ("run --password \"synth\\\"sandi\" now", "sandi"),
+        ("run --password synth\\ sandi now", "sandi"),
+        ("run --password \\\n  synthsandi now", "synthsandi"),
+        ("run --password `synth sandi` now", "sandi"),
+    ];
+
+    const MORE_PLAIN_SENTENCES: [&str; 9] = [
+        "the CLI reads --password from stdin",
+        "I dropped --password because it leaks",
+        "opsi --password dipakai untuk masuk",
+        "--password — wajib",
+        "Supports `--user`, `--password`, `-h`",
+        "| `--password` | `string` |",
+        "- `--token`: `string`",
+        "mysql --password -h localhost",
+        "ffmpeg -pass 1 -i film",
+    ];
+
+    #[test]
+    fn other_ways_of_giving_a_password_are_hidden_too() {
+        for (sentence, secret) in MORE_SECRET_OPTIONS {
+            let out = said_whole(sentence);
+            assert!(!out.contains(secret), "{sentence} -> {out}");
+            let out = whole(sentence);
+            assert!(!out.contains(secret), "printed {sentence} -> {out}");
+            for cut in 0..sentence.len() {
+                let (live, history) = spoken(&[&sentence[..cut], &sentence[cut..]]);
+                assert!(!live.contains(secret), "{cut} {sentence} -> {live}");
+                assert!(!history.contains(secret), "{cut} {sentence} -> {history}");
+            }
+        }
+    }
+
+    #[test]
+    fn more_sentences_stay_as_written() {
+        for sentence in MORE_PLAIN_SENTENCES {
+            assert_eq!(said_whole(sentence), sentence);
+        }
+    }
+
+    // What was hidden before stays hidden: a value that has backticks inside.
+    #[test]
+    fn a_value_with_backticks_inside_is_hidden_whole() {
+        let printed = whole("password=`ab`SYNTH1234 now");
+        assert!(!printed.contains("SYNTH"), "{printed}");
+        let sentence = "--password \"`ab`SYNTH12\" now";
+        for out in [whole(sentence), said_whole(sentence)] {
+            assert!(!out.contains("SYNTH"), "{sentence} -> {out}");
+        }
+    }
+
+    // Second look of the review: doubled quotes, backslashes, text right after the closing mark.
+    #[test]
+    fn odd_quoting_around_a_password_hides_it_and_what_follows() {
+        for sentence in [
+            r#""x","run --password ""SYNTHv"" now""#,
+            r#"run --password=""SYNTHv"" now"#,
+            r#"run --password="""SYNTHv""" now"#,
+            "run --password ''SYNTHv'' now",
+            "run --password ```SYNTHv``` now",
+            r"run --password 'ab\' --token 'SYNTHv' now",
+            r#"run --password "C:\" --token "SYNTHv" now"#,
+            "run --password `ab`SYNTHv now",
+            "run --password=`ab`SYNTHv now",
+            r#"run --password "ab"SYNTHv now"#,
+            r#"run --password=""&SYNTHv"" now"#,
+            r#"run --password "C:\" --token "&SYNTHv" now"#,
+            r#"sh -c 'run --password "a"' --token "&SYNTHv" now"#,
+            "run --password=`ab`,SYNTHv now",
+            r"run --password C:\ --token SYNTHv now",
+        ] {
+            for out in [whole(sentence), said_whole(sentence)] {
+                assert!(!out.contains("SYNTHv"), "{sentence} -> {out}");
+            }
+            for cut in 0..sentence.len() {
+                let (live, history) = spoken(&[&sentence[..cut], &sentence[cut..]]);
+                assert!(!live.contains("SYNTHv"), "{cut} {sentence} -> {live}");
+                assert!(!history.contains("SYNTHv"), "{cut} {sentence} -> {history}");
+            }
+        }
+        // What follows a quoted value is still read.
+        for sentence in [
+            "run --password 'SYNTHv'. Then wait",
+            "run --password \"SYNTHv\", then wait",
+            "run --password \"\" then wait",
+        ] {
+            let out = said_whole(sentence);
+            assert!(!out.contains("SYNTHv") && out.ends_with("wait"), "{out}");
+        }
+    }
+
+    #[test]
+    fn a_pause_on_a_continued_line_shows_none_of_the_password() {
+        let mut s = Scrubber::new(Vec::new());
+        let mut out = s.push("run --pwd \\\n");
+        out.push_str(&s.push("synt"));
+        out.push_str(&s.idle());
+        out.push_str(&s.push("hsandi now\n"));
+        assert!(!out.contains("hsandi") && !out.contains("synt"), "{out}");
+    }
+
+    // A command that pauses in the middle of a password does not show its beginning.
+    #[test]
+    fn a_pause_inside_a_password_of_an_option_shows_none_of_it() {
+        for option in ["--pwd", "--pass", "-storepass"] {
+            let mut s = Scrubber::new(Vec::new());
+            let mut out = s.push(&format!("run {option} synt"));
+            out.push_str(&s.idle());
+            out.push_str(&s.push("hsandi now\n"));
+            assert!(!out.contains("hsandi") && !out.contains("synt"), "{out}");
+            // And a value longer than a piece of the conversation.
+            let word = format!("{option} {}SYNTHEND", "q".repeat(4600));
+            let (live, _) = spoken(&[&word[..option.len() + 1], &word[option.len() + 1..]]);
+            assert!(!live.contains("SYNTHEND"), "{option}");
+        }
+    }
+
     // Review M1: after a gap, what may be the rest of a credential is not shown.
     #[test]
     fn after_a_gap_the_rest_of_a_credential_in_the_conversation_is_not_shown() {

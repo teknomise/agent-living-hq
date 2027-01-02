@@ -1430,7 +1430,7 @@ impl Journal {
                        last_seq = IF $seq > last_seq THEN $seq ELSE last_seq END, \
                        ended_ms = IF $ended AND ended_ms = 0 THEN $now ELSE ended_ms END, \
                        output = IF $output != '' THEN $output ELSE output END, \
-                       output_truncated = IF $output != '' THEN $trunc ELSE output_truncated END, \
+                       output_truncated = IF $output != '' OR $trunc THEN $trunc ELSE output_truncated END, \
                        exit_json = IF $exit != '' THEN $exit ELSE exit_json END, \
                        report_json = IF $report != '' THEN $report ELSE report_json END \
                        WHERE attempt_id=$aid AND sid=$sid; \

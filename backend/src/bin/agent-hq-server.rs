@@ -862,14 +862,16 @@ fn cleaned_part(event: &Value, stream: &mut redact::Stream) -> String {
 
 /// The end of the cleaned transcript up to event `head`, read from the beginning of what is kept,
 /// so that nothing is cut before it was looked at. `stream` is left as it is after `head`, for what
-/// follows. Empty when the spool cannot be read: nothing raw takes its place.
+/// follows. Empty when the spool cannot be read: nothing raw takes its place. The second value
+/// says whether the reading reached `head`.
 async fn cleaned_past(
     state: &AppState,
     session_id: &str,
     head: u64,
     stream: &mut redact::Stream,
-) -> String {
+) -> (String, bool) {
     let (mut after, mut text, mut first) = (0, String::new(), true);
+    let mut lost = false;
     while after < head {
         // Only the end is shown: what is further back than that is let go.
         if text.len() > 8 * TAIL_CHARS {
@@ -877,9 +879,11 @@ async fn cleaned_past(
         }
         let Ok(feed) = executor_feed(state, session_id, after, 500).await else {
             stream.skipped();
-            return String::new();
+            return (String::new(), false);
         };
         if std::mem::take(&mut first) && feed["oldest_seq"].as_u64().unwrap_or(1) > 1 {
+            // Also what was dropped while this was read.
+            lost = true;
             stream.skipped();
         }
         let before = after;
@@ -894,7 +898,7 @@ async fn cleaned_past(
             break;
         }
     }
-    text
+    (text, after >= head && !lost)
 }
 
 /// An event as a browser may see it. Text that was held back for what came before travels in
@@ -2627,7 +2631,7 @@ async fn handle_subscriber(
     let snapshot_head = if head_seq > 0 { head_seq } else { feed_head };
     let retention_expired = after_seq > 0 && oldest_seq > after_seq + 1;
     let mut cleaner = redact::Stream::default();
-    let mut past = cleaned_past(&state, &session_id, snapshot_head, &mut cleaner).await;
+    let (mut past, complete) = cleaned_past(&state, &session_id, snapshot_head, &mut cleaner).await;
     if matches!(
         phase.as_str(),
         "COMPLETED" | "FAILED" | "CANCELLED" | "TERMINATED"
@@ -2635,6 +2639,8 @@ async fn handle_subscriber(
         past.push_str(&cleaner.finish());
     }
     let output_tail = redact::tail(&past, TAIL_CHARS);
+    // The page is told when this is not all from the beginning, however short it is.
+    let output_cut = !complete || oldest_seq > 1 || output_tail.len() < past.len();
     let snapshot_msg = if generation != 1 || retention_expired {
         json!({
             "kind": "resync_required",
@@ -2642,7 +2648,7 @@ async fn handle_subscriber(
             "principal": principal,
             "generation": generation,
             "cursor": {"stream_seq": snapshot_head},
-            "snapshot": {"phase": phase, "output_tail": output_tail, "opencode_session_id": opencode_session_id},
+            "snapshot": {"phase": phase, "output_tail": output_tail, "output_cut": output_cut, "opencode_session_id": opencode_session_id},
         })
     } else {
         json!({
@@ -2653,6 +2659,7 @@ async fn handle_subscriber(
             "cursor": {"stream_seq": snapshot_head},
             "phase": phase,
             "output_tail": output_tail,
+            "output_cut": output_cut,
             "opencode_session_id": opencode_session_id,
         })
     };
@@ -2719,6 +2726,7 @@ async fn handle_subscriber(
                             "session_id": poller_session,
                             "cursor": {"stream_seq": head},
                             "dropped_events": dropped,
+                            "snapshot": {"output_cut": true},
                         })
                         .to_string();
                         match tx.try_send(gap_msg) {
