@@ -127,6 +127,82 @@ def emit(sid, typ, data=None, durable=True):
     if durable: ev['durable'] = {'aggregateID': sid, 'seq': seqs[sid], 'version': 1}
     with lock:
         for q in subs: q.append(ev)
+# E05 Batch 5.2: shells as OpenCode 2.5.1 shows them. Output is paged by a byte cursor, stays after
+# the exit while the server lives, and a character still being written is held back.
+shells = {}
+def whole(data, start, limit, running):
+    end = min(len(data), start + limit)
+    def cut(at):
+        back = at
+        while back > start and at - back < 3 and back < len(data) and (data[back] & 0xC0) == 0x80: back -= 1
+        return back
+    if end < len(data): end = cut(end) if cut(end) > start else min(len(data), start + 4)
+    elif running:
+        for n in (1, 2, 3):
+            if end - n >= start and data[end - n] >= 0xC0:
+                need = 2 if data[end - n] < 0xE0 else 3 if data[end - n] < 0xF0 else 4
+                if n < need: end -= n
+                break
+    return end
+def shell(sid, name, call):
+    command = 'synthetic ' + name
+    if name == 'secretcmd': command = 'curl -H "Authorization: Bearer SYNTHCMD-0123456789abcdef" x'
+    emit(sid, 'session.tool.input.started', {'id': call, 'name': 'bash'})
+    emit(sid, 'session.tool.called', {'id': call, 'input': {'command': command}})
+    shid = 'sh_' + secrets.token_hex(8)
+    sh = {'id': shid, 'data': bytearray(), 'status': 'running', 'exit': None, 'metadata': {'sessionID': sid, 'callID': call}, 'command': command}
+    shells[shid] = sh
+    seen = name != 'missed'
+    def info(): return {'id': shid, 'status': sh['status'], 'command': command, 'metadata': sh['metadata'], 'time': {'started': int(time.time() * 1000)}}
+    def event(typ, data):
+        ev = {'id': 'evt_%d' % time.time_ns(), 'created': int(time.time() * 1000), 'type': typ, 'data': data}
+        with lock:
+            for q in subs: q.append(ev)
+    if seen: event('shell.created', {'info': info()})
+    def out(b):
+        sh['data'] += b.encode() if isinstance(b, str) else b
+    code = 0
+    if name == 'steps':
+        for i in range(1, 6):
+            out('STEP-%d\n' % i); time.sleep(0.9)
+    elif name in ('fast', 'missed'): out('FAST-ONE\n')
+    elif name == 'exit3': out('boom\n'); code = 3
+    elif name == 'drip':
+        for i in range(30):
+            out('LINE-%02d\n' % i); time.sleep(0.2)
+    elif name == 'uni':
+        out(b'A\xc3'); time.sleep(1.4); out(b'\xa9\xe6\xbc'); time.sleep(1.4); out(b'\xa2 \xf0\x9f\x98\x80\n')
+    elif name == 'evil':
+        out('a\x1b]52;c;U1lOVEg=\x07b\x1b]8;;http://evil.example\x1b\\c\x1b]0;title\x07d\x1b[2J\x1b[H')
+        time.sleep(0.8); out('e\x1b]52;c;'); time.sleep(0.8); out('U1lOVEg=\x07f\x1b[31mred\x1b[0m\x1bP+q\x1b\\g\x9b2J\u202eh\x00\x07i\n')
+    elif name == 'secret':
+        out('OPENAI_API_KEY=sk-SYNTHAAAA0123456789abcdefgh\n')
+        out('token is ghp_SYNTH'); time.sleep(3.2); out('BBBB0123456789abcdefghij done\n')
+        out('Authorization: Bearer SYNTHCCCC.0123456789\npostgres://u:SYNTHDDDD@db/x\n')
+        out('-----BEGIN PRIVATE KEY-----\nSYNTHEEEEkeymaterial\n'); time.sleep(0.8); out('-----END PRIVATE KEY-----\n')
+        out('server ' + pw + '\nplain words stay\npassword=SYNTHFFFF')
+    elif name == 'big':
+        for i in range(300): out(('x' * 99 + '\n') * 100)
+        out('END\n')
+    elif name == 'bin':
+        out('before\n'); time.sleep(0.8); out(bytes(range(0, 32)) * 200); time.sleep(0.8); out('after\n')
+    elif name == 'die':
+        out('BEFORE-DEATH\n'); time.sleep(2); os._exit(1)
+    elif name == 'wait':
+        out('HOLDING\n')
+        for _ in range(1200):
+            if sid in interrupted: break
+            time.sleep(0.1)
+        if sid in interrupted:
+            sh['status'] = 'killed'; event('shell.exited', {'id': shid, 'status': 'killed'}); return False
+    elif name == 'unreadable': out('NEVER-READ\n'); time.sleep(1.5)
+    elif name == 'secretcmd': out('ok\n')
+    time.sleep(0.1)
+    sh['status'] = 'exited'; sh['exit'] = code
+    if seen: event('shell.exited', {'id': shid, 'exit': code, 'status': 'exited'})
+    text = bytes(sh['data'][-4000:]).decode(errors='replace')
+    emit(sid, 'session.tool.success', {'id': call, 'content': [{'type': 'text', 'text': text}], 'metadata': {'status': 'completed', 'truncated': False, 'exit': code}})
+    return True
 def run(sid, prompt):
     change(lambda d: d[sid].update(time={'created': d[sid]['time']['created'], 'busy': int(time.time() * 1000)}))
     emit(sid, 'session.execution.started')
@@ -173,16 +249,36 @@ def run(sid, prompt):
         given = {'command': use.group(2).strip()} if use.group(2) else {'path': 'x'}
         emit(sid, 'session.tool.called', {'id': 'tu1', 'input': given})
         if 'DONE' in prompt: emit(sid, 'session.tool.success', {'id': 'tu1', 'content': []})
+    for i, name in enumerate(re.findall(r'SH:([a-z0-9]+)', prompt)):
+        if not shell(sid, name, 'call%d_%s' % (i, secrets.token_hex(3))): return
+    # E05 Batch 5.4: much output of tools, more than one answer of the Executor can carry.
+    if 'BULK' in prompt:
+        emit(sid, 'session.text.delta', {'delta': 'bulk begins. ', 'assistantMessageID': 'mb'})
+        for i in range(40):
+            emit(sid, 'session.tool.success', {'id': 'bk%d' % i, 'content': [{'type': 'text', 'text': 'line of a tool\n' * 3000}]})
+        emit(sid, 'session.text.delta', {'delta': 'bulk ends. ', 'assistantMessageID': 'mb'})
     if 'HOLD' in prompt:
         emit(sid, 'session.text.delta', {'delta': 'holding'})
         for _ in range(1200):
             if sid in interrupted: break
             time.sleep(0.1)
         return
+    # E05 Batch 5.4: synthetic credentials in what the agent says and in what a failed tool says,
+    # cut between two pieces of a stream.
+    if 'CHATLEAK' in prompt:
+        for piece in ['The key is ghp_SYNTH', 'CHAT0123456789abcdefghij and password', '=SYNTHPROSE0123 ok.\n',
+                      'Token: disimpan aman, basic understanding.\n', 'export API_TOKEN=SYNTH', 'ENV0123456789 \x1b]52;c;',
+                      'U1lOVEg=\x07end']:
+            emit(sid, 'session.text.delta', {'delta': piece, 'assistantMessageID': 'm1', 'ordinal': 0})
+            time.sleep(0.4)
+        emit(sid, 'session.tool.input.started', {'id': 'tf1', 'name': 'bash'})
+        emit(sid, 'session.tool.called', {'id': 'tf1', 'input': {'command': 'deploy --password SYNTHARG0123', 'api_key': 'SYNTHFIELD0123'}})
+        emit(sid, 'session.tool.failed', {'id': 'tf1', 'error': {'message': 'boom \x1b[31mDB_PASSWORD=SYNTHERR0123\x1b[0m'}})
     if 'ASK' in prompt and m:
         def ask(target):
             rid = 'per_' + secrets.token_hex(6)
-            req = {'id': rid, 'sessionID': sid, 'action': 'edit', 'resources': [target], 'save': ['*'], 'metadata': {}}
+            extra = ['curl --token SYNTHPERM0123456789 \x1b]52;c;U1lOVEg=\x07x'] if 'ASKLEAK' in prompt else []
+            req = {'id': rid, 'sessionID': sid, 'action': 'edit', 'resources': [target] + extra, 'save': ['*'], 'metadata': {}}
             pending[rid] = {'req': req, 'decision': None, 'prompt': prompt}
             emit(sid, 'permission.asked', req)
             return rid
@@ -246,6 +342,19 @@ class H(BaseHTTPRequestHandler):
                         self.wfile.write(b'data: ' + json.dumps(q.pop(0)).encode() + b'\n\n'); self.wfile.flush()
                     time.sleep(0.05)
             except Exception: return
+        if p.startswith('/api/shell'):
+            from urllib.parse import urlsplit, parse_qs
+            u = urlsplit(p); q = parse_qs(u.query); bits = u.path.split('/')
+            def info(x): return {'id': x['id'], 'status': x['status'], 'command': x['command'], 'metadata': x['metadata'], **({'exit': x['exit']} if x['exit'] is not None else {})}
+            if len(bits) == 3: return self.send(200, {'data': [info(x) for x in list(shells.values()) if x['status'] == 'running']})
+            x = shells.get(bits[3])
+            if x is None: return self.send(404, {'_tag': 'ShellNotFoundError'})
+            if len(bits) == 4: return self.send(200, {'data': info(x)})
+            if x['command'] == 'synthetic unreadable': return self.send(500, {})
+            data = bytes(x['data']); start = min(int(q.get('cursor', ['0'])[0]), len(data)); limit = int(q.get('limit', ['65536'])[0])
+            end = whole(data, start, limit, x['status'] == 'running')
+            log('output %s %d %d' % (x['id'], start, end))
+            return self.send(200, {'data': {'output': data[start:end].decode(errors='replace'), 'cursor': end, 'size': len(data), 'truncated': False}})
         parts = p.split('/')
         if len(parts) >= 4 and parts[2] == 'session':
             sid = parts[3]; d = load()
@@ -277,6 +386,8 @@ class H(BaseHTTPRequestHandler):
                 if rid not in pending: return self.send(404, {'_tag': 'PermissionNotFoundError'})
                 # E04.06: a slow answer; an answer lost before / after the reply was applied.
                 how = pending[rid]['prompt']
+                # E05 Batch 5.4: a refusal in the words of the runtime.
+                if 'BADREPLY' in how: return self.send(400, {'message': 'refused token=SYNTHREPLY0123'})
                 if 'SLOWREPLY' in how: time.sleep(1.5)
                 if 'DEAFREPLY' in how and not pending[rid].get('deaf'):
                     pending[rid]['deaf'] = True; log('unheard ' + rid); return

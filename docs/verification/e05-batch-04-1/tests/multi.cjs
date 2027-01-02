@@ -356,11 +356,14 @@ const scenarios = {
       ok(`${width}x${height}: no header button cut off or overlapping`, found.clipped.length === 0 && found.overlap.length === 0, JSON.stringify(found));
       ok(`${width}x${height}: every conversation has room to be read`, found.small.every((x) => x >= 60), JSON.stringify(found.small));
       await shot(page, `size-${width}x${height}`);
-      const decide = page.locator('[data-panel]').getByRole('button', { name: 'Izinkan sekali' });
-      if (width >= 900) ok(`${width}x${height}: the decision is on screen without scrolling`, await decide.first().evaluate((b) => {
-        const r = b.getBoundingClientRect();
-        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b;
-      }));
+      // A request whose content does not fit the card is decided through "Baca & putuskan" (batch 4.2).
+      const decide = page.locator('[data-panel]').getByRole('button', { name: /^(Izinkan sekali|Baca & putuskan)$/ });
+      const refuse = page.locator('[data-panel]').getByRole('button', { name: 'Tolak', exact: true });
+      const onScreen = (b) => b.first().evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+      });
+      if (width >= 900) ok(`${width}x${height}: the decision is on screen without scrolling`, (await onScreen(decide)) && (await onScreen(refuse)));
       if (width === 1024) await shot(page, '11-tablet');
       if (width === 390) {
         await shot(page, '12-mobile');

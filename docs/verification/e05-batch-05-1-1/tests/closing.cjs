@@ -232,8 +232,21 @@ async function secondAccount() {
       await A.getByRole('tab', { name: /Comm/ }).first().click();
       await sleep(1500);
       check('T09 nor does Comms', !(await seen(A)).includes(OWNER_MARK));
-      const phase = sql(`SELECT VALUE phase FROM execution_attempt WHERE sid='${running}';`)[0];
-      check('T12 the agent of workspace A was not stopped', J(phase) === J(['RUNNING']), J(phase));
+      // S4 (batch 5.2): the work of the former owner is cancelled by the system, and the claim on the
+      // session is held for as long as the stop is not proven.
+      const phaseOf = () => sql(`SELECT VALUE phase FROM execution_attempt WHERE sid='${running}';`)[0];
+      const claimOf = () => sql(`SELECT VALUE attempt_id FROM session_active_attempt WHERE sid='${running}';`)[0];
+      let releasedEarly = '';
+      const phase = await until('cancelled', async () => {
+        const claim = claimOf();
+        const now = phaseOf();
+        // The claim was read first: when it was already gone, the end must already be there.
+        if (claim.length === 0 && J(now) !== J(['CANCELLED'])) releasedEarly = J(now);
+        return J(now) === J(['CANCELLED']) ? now : null;
+      }, 30000);
+      check('T12 the work of workspace A was cancelled by the system', J(phase) === J(['CANCELLED']), J(phase));
+      check('T12 the claim was never released before the end was proven', releasedEarly === '', releasedEarly);
+      check('T12 the claim is released after the proven stop', claimOf().length === 0, J(claimOf()));
     });
 
     await scenario('review: a session read earlier goes with its workspace', async () => {
@@ -255,8 +268,12 @@ async function secondAccount() {
       sql(`UPDATE workspace SET owner_principal='nobody' WHERE name='e07-ws';`);
       const left = await until('gone', async () => !(await seen(A)).includes(OWNER_MARK), 20000);
       check('review: nothing of the taken workspace stays in the list or the view', Boolean(left), (await seen(A)).includes(OWNER_MARK) ? 'still shown' : '');
-      const names = await A.locator('select[aria-label=Workspace] option').allInnerTexts();
-      check('review: the workspace is no longer offered', !names.some((n) => n.includes('e07-ws')), J(names));
+      // The list of workspaces is asked again after the sessions went: waited for, at most 5 s.
+      const offered = () => A.locator('select[aria-label=Workspace] option').allInnerTexts();
+      const asked = Date.now();
+      await until('no longer offered', async () => !(await offered()).some((n) => n.includes('e07-ws')), 5000).catch(() => {});
+      const names = await offered();
+      check('review: the workspace is no longer offered', !names.some((n) => n.includes('e07-ws')), `${J(names)} after ${Date.now() - asked} ms`);
     });
 
     await scenario('review: an answer asked before the workspace was taken arrives after', async () => {

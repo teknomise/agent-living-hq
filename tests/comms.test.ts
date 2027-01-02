@@ -125,6 +125,16 @@ test('a reconnection with a hole says so instead of gluing the ends', () => {
   assert.equal(parseOpenCodeOutput(s.text).texts.join(''), 'satu sembilan');
 });
 
+test('text the server held back arrives ahead of the event it came with', () => {
+  let s = reduceLive(initialLiveState('x1'), frame(1, delta('satu ')));
+  const event = { stream_seq: 2, event_type: 'opencode.event', payload: { event: JSON.parse(delta('tiga')) } };
+  s = reduceLive(s, { kind: 'event', event, before: delta('dua ') });
+  assert.equal(parseOpenCodeOutput(s.text).texts.join(''), 'satu dua tiga');
+  // The same event again adds nothing, what came with it neither.
+  s = reduceLive(s, { kind: 'event', event, before: delta('dua ') });
+  assert.equal(parseOpenCodeOutput(s.text).texts.join(''), 'satu dua tiga');
+});
+
 test('a cut first line of a long tail is not shown as text', () => {
   const whole = delta('awal ') + delta('x'.repeat(17_000)) + delta(' akhir');
   const tail = whole.slice(-16384);

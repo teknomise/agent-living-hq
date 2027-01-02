@@ -732,10 +732,14 @@ async fn a_workspace_taken_away_closes_it_and_nothing_else() {
     let (s, v) = lab.try_create(&lab.wid, ASK, "req-auth-0102").await;
     assert_eq!(s, 403, "{v}");
 
-    // T12: the agent was not stopped by any of it.
-    let q = format!("SELECT VALUE phase FROM execution_attempt WHERE sid='{a}';");
-    let phase: Vec<String> = ask_db(&lab.h, &q).await.take(0).unwrap();
-    assert_eq!(phase, ["RUNNING"]);
+    // E05.5.2 (S4): what the former owner left running in A is stopped; B is not touched.
+    until("the work in A is stopped", 30, || async {
+        let q = format!("SELECT VALUE phase FROM execution_attempt WHERE sid='{a}';");
+        let phase: Vec<String> = ask_db(&lab.h, &q).await.take(0).unwrap();
+        (phase == ["CANCELLED"]).then_some(())
+    })
+    .await;
+    assert_eq!(lab.get(&b).await["status"], "completed");
 }
 
 /// Review S1: the browser goes away while the database does not answer. The logout still holds.
