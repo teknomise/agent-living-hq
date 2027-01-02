@@ -1,0 +1,67 @@
+FMT-OK
+CLIPPY-warnings 28
+     Running unittests src/lib.rs (/target/debug/build/agent-hq-backend/7ece26d8beacd447/out/agent_hq_backend-7ece26d8beacd447)
+test result: ok. 122 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 61.43s
+     Running unittests src/bin/agent-hq-executor.rs (/target/debug/build/agent-hq-backend/de2ff6729bf65e1e/out/agent_hq_executor-de2ff6729bf65e1e)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/bin/agent-hq-server.rs (/target/debug/build/agent-hq-backend/496b3c34a34401aa/out/agent_hq_server-496b3c34a34401aa)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/poc-fixture.rs (/target/debug/build/agent-hq-backend/c10611f867fea0b5/out/poc_fixture-c10611f867fea0b5)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/activity.rs (/target/debug/build/agent-hq-backend/8cbff3158905ba17/out/activity-8cbff3158905ba17)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.16s
+     Running tests/ancestry.rs (/target/debug/build/agent-hq-backend/d7532ee51c34d896/out/ancestry-d7532ee51c34d896)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.25s
+     Running tests/attention.rs (/target/debug/build/agent-hq-backend/08f2962ec7237678/out/attention-08f2962ec7237678)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.73s
+     Running tests/auth_session.rs (/target/debug/build/agent-hq-backend/14fdad78c82da260/out/auth_session-14fdad78c82da260)
+test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.34s
+     Running tests/cancel_safety.rs (/target/debug/build/agent-hq-backend/37273ef3ca242757/out/cancel_safety-37273ef3ca242757)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.96s
+     Running tests/commands.rs (/target/debug/build/agent-hq-backend/2513ee4725774744/out/commands-2513ee4725774744)
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 55.44s
+     Running tests/containment.rs (/target/debug/build/agent-hq-backend/6777fb1b84108aa5/out/containment-6777fb1b84108aa5)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.16s
+     Running tests/containment_ambiguous.rs (/target/debug/build/agent-hq-backend/cda03ab2fcb881a7/out/containment_ambiguous-cda03ab2fcb881a7)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s
+     Running tests/e04_integration.rs (/target/debug/build/agent-hq-backend/22ecf2cddedbd12b/out/e04_integration-22ecf2cddedbd12b)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.60s
+     Running tests/egress.rs (/target/debug/build/agent-hq-backend/faf37a3410370e9c/out/egress-faf37a3410370e9c)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.16s
+     Running tests/executor_identity.rs (/target/debug/build/agent-hq-backend/189f3120e996bf46/out/executor_identity-189f3120e996bf46)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+     Running tests/foundation.rs (/target/debug/build/agent-hq-backend/efa419bebc50d887/out/foundation-efa419bebc50d887)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.26s
+     Running tests/hardening.rs (/target/debug/build/agent-hq-backend/f4bed511e744edd4/out/hardening-f4bed511e744edd4)
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.70s
+     Running tests/integrity.rs (/target/debug/build/agent-hq-backend/1254fe10b055151e/out/integrity-1254fe10b055151e)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.03s
+     Running tests/lifecycle.rs (/target/debug/build/agent-hq-backend/f3d24fe86c949e85/out/lifecycle-f3d24fe86c949e85)
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.29s
+     Running tests/queue.rs (/target/debug/build/agent-hq-backend/2bfc4964a7a39b17/out/queue-2bfc4964a7a39b17)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.98s
+     Running tests/quota.rs (/target/debug/build/agent-hq-backend/49eba99df16255a7/out/quota-49eba99df16255a7)
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 35.04s
+     Running tests/recovery.rs (/target/debug/build/agent-hq-backend/437ce9e44d245f18/out/recovery-437ce9e44d245f18)
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.42s
+     Running tests/registry.rs (/target/debug/build/agent-hq-backend/33142654f0a3c46f/out/registry-33142654f0a3c46f)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.67s
+     Running tests/resources.rs (/target/debug/build/agent-hq-backend/007a97c261f19808/out/resources-007a97c261f19808)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.60s
+     Running tests/revocation.rs (/target/debug/build/agent-hq-backend/0bfbd56d99e68bf0/out/revocation-0bfbd56d99e68bf0)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.99s
+     Running tests/runtime_version.rs (/target/debug/build/agent-hq-backend/35643cfb3bf4e39a/out/runtime_version-35643cfb3bf4e39a)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.04s
+     Running tests/sessions.rs (/target/debug/build/agent-hq-backend/329368e11cbf581c/out/sessions-329368e11cbf581c)
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.00s
+     Running tests/streaming.rs (/target/debug/build/agent-hq-backend/9bb216d45f51195b/out/streaming-9bb216d45f51195b)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.42s
+     Running tests/terminal.rs (/target/debug/build/agent-hq-backend/c9d17bcd95b097e8/out/terminal-c9d17bcd95b097e8)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.21s
+     Running tests/workspace_stream.rs (/target/debug/build/agent-hq-backend/ebb311a7c799478a/out/workspace_stream-ebb311a7c799478a)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.19s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/r3_http.rs (/target/debug/build/agent-hq-backend/e7f9f3447ff271d5/out/r3_http-e7f9f3447ff271d5)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 59.22s
+    Finished `release` profile [optimized] target(s) in 55.70s
+binaries-ready

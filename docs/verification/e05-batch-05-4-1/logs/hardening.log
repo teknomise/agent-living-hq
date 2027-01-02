@@ -1,0 +1,48 @@
+--- LEAK live and afterwards in every mode
+PASS  LEAK Comms shows the conversation, without a credential
+PASS  LEAK the exported transcript carries no credential - 4995 bytes 
+PASS  LEAK office shows no credential
+PASS  LEAK multi-agent shows no credential
+PASS  LEAK what is copied from the terminal carries no credential
+PASS  LEAK the terminal view shows no credential, its commands neither
+PASS  LEAK /sessions/:id is answered - 200
+PASS  LEAK /sessions is answered - 200
+PASS  LEAK /sessions/:id/continuity is answered - 200
+PASS  LEAK /attention is answered - 200
+PASS  LEAK mobile: what is copied carries no credential
+--- STATUS execution and commands are told apart
+PASS  STATUS all commands succeeded - Eksekusi berakhir · Semua perintah berhasil
+PASS  STATUS one command failed, the session is not called failed - Eksekusi berakhir · 1 perintah gagal | Selesai
+PASS  STATUS the failed command names its exit code
+--- ATTEMPT follow, hold and announce
+PASS  ATTEMPT a reader at the latest is taken to the new one
+PASS  ATTEMPT a reader who searches stays, and is told
+PASS  ATTEMPT the notice opens the new one and goes
+PASS  ATTEMPT choosing an old one by hand announces nothing
+PASS  ATTEMPT an old one chosen by hand is kept when a new one starts
+--- HISTORY the first line is there whenever the viewer is opened
+PASS  HISTORY every line once, from the first, whenever it was opened
+--- REVOKE a running viewer
+MEASURE revoke-live {"server_told_ms":364,"socket_shut_ms":366,"screen_clear_ms":372}
+PASS  REVOKE the terminal stream ends and no output follows - 0 records frames
+PASS  REVOKE buffer, plain text and selection are gone - 372 ms
+PASS  REVOKE nothing brings it back
+PASS  REVOKE the other workspace stays readable
+PASS  REVOKE and its terminal works
+--- REVOKE a finished viewer
+MEASURE revoke-finished screen_clear_ms [1196,1512,1968]
+PASS  REVOKE a finished output leaves the screen soon after - 1196, 1512, 1968
+--- LOGOUT in another tab takes the viewer down
+MEASURE logout screen_clear_ms 100
+PASS  LOGOUT nothing of the output stays on the other tab
+MEASURE logout server_refuses_ms 112
+PASS  LOGOUT the server refuses afterwards
+PASS  LOGOUT a late answer brings nothing back
+MEASURE payloads {"http":309,"http_bytes":1118262,"frames":330,"frame_bytes":718266,"by_socket":{"/api/ws":42,"/api/ws/workspace":262,"/api/ws/terminal":26}}
+PASS  PAYLOAD no HTTP answer carries raw output
+PASS  PAYLOAD no WebSocket frame carries raw output
+PASS  PAYLOAD all three streams were looked at
+PASS  no terminal input leaves the page
+PASS  no page error
+
+34/34 passed
