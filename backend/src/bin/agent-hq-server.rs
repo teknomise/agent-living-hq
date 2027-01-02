@@ -15,6 +15,7 @@ use agent_hq_backend::ledger::payload_hash;
 use agent_hq_backend::liveness::{retry_pause_ms, ExecutorSeen, Link};
 use agent_hq_backend::logout_hold::LogoutHold;
 use agent_hq_backend::procfs;
+use agent_hq_backend::redact;
 use agent_hq_backend::revocation::Decision;
 use argon2::password_hash::SaltString;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
@@ -56,6 +57,8 @@ mod continuity_api;
 mod queue_api;
 #[path = "../sessions_api.rs"]
 mod sessions_api;
+#[path = "../terminal_api.rs"]
+mod terminal_api;
 
 use agent_hq_backend::command_ledger::{
     command_digest, input_comparable, input_digest, CommandKind, CommandOut, CommandState,
@@ -485,6 +488,8 @@ struct LoginWatch {
     execution: Option<String>,
     looked: Option<Instant>,
     expires_ms: Option<u64>,
+    /// A look said no, as opposed to a look that failed.
+    refused: bool,
 }
 
 impl LoginWatch {
@@ -496,6 +501,7 @@ impl LoginWatch {
             execution: None,
             looked: None,
             expires_ms: None,
+            refused: false,
         }
     }
 
@@ -503,6 +509,7 @@ impl LoginWatch {
         // Read first: an ending that happens during the look is looked at again.
         let epoch = state.auth_epoch.load(Ordering::SeqCst);
         if is_revoked(state, &self.principal) {
+            self.refused = true;
             return false;
         }
         let fresh = self.epoch == epoch
@@ -515,6 +522,7 @@ impl LoginWatch {
             Ok((who, _, expires_ms)) if who == self.principal => {
                 if let Some(execution) = &self.execution {
                     if execution_withdrawn(state, execution).await {
+                        self.refused = true;
                         return false;
                     }
                 }
@@ -523,7 +531,12 @@ impl LoginWatch {
                 self.expires_ms = expires_ms;
                 true
             }
-            _ => false,
+            // A look that did not work is no statement about the rights of anybody.
+            Err((status, _)) if !status.is_client_error() => false,
+            _ => {
+                self.refused = true;
+                false
+            }
         }
     }
 }
@@ -821,7 +834,101 @@ fn public_view(mut answer: Value) -> Value {
         driver.remove("sources");
         driver.remove("route");
     }
+    // E05 batch 5.4: what the process printed is cleaned like everywhere else.
+    let tail = answer.as_object_mut().and_then(|a| a.remove("output_tail"));
+    redact::value(&mut answer);
+    if let Some(Value::String(tail)) = tail {
+        let cut = tail.chars().count() >= TAIL_CHARS;
+        answer["output_tail"] = json!(redact::transcript(&tail, cut));
+    }
     answer
+}
+
+/// How much of the end of an output the Executor keeps at hand, and a snapshot carries.
+const TAIL_CHARS: usize = 16_384;
+
+/// The part of the transcript in a spooled event, cleaned for a browser.
+fn cleaned_part(event: &Value, stream: &mut redact::Stream) -> String {
+    match event["event_type"].as_str() {
+        Some("pty.output") => stream.raw(event["payload"]["text"].as_str().unwrap_or("")),
+        Some("opencode.event") => stream
+            .event(&event["payload"]["event"])
+            .iter()
+            .map(|e| format!("{e}\n"))
+            .collect(),
+        _ => String::new(),
+    }
+}
+
+/// The end of the cleaned transcript up to event `head`, read from the beginning of what is kept,
+/// so that nothing is cut before it was looked at. `stream` is left as it is after `head`, for what
+/// follows. Empty when the spool cannot be read: nothing raw takes its place.
+async fn cleaned_past(
+    state: &AppState,
+    session_id: &str,
+    head: u64,
+    stream: &mut redact::Stream,
+) -> String {
+    let (mut after, mut text, mut first) = (0, String::new(), true);
+    while after < head {
+        // Only the end is shown: what is further back than that is let go.
+        if text.len() > 8 * TAIL_CHARS {
+            text = redact::tail(&text, 2 * TAIL_CHARS).to_string();
+        }
+        let Ok(feed) = executor_feed(state, session_id, after, 500).await else {
+            stream.skipped();
+            return String::new();
+        };
+        if std::mem::take(&mut first) && feed["oldest_seq"].as_u64().unwrap_or(1) > 1 {
+            stream.skipped();
+        }
+        let before = after;
+        for event in feed["events"].as_array().into_iter().flatten() {
+            let seq = event["stream_seq"].as_u64().unwrap_or(0);
+            if seq > after && seq <= head {
+                after = seq;
+                text.push_str(&cleaned_part(event, stream));
+            }
+        }
+        if after == before {
+            break;
+        }
+    }
+    text
+}
+
+/// An event as a browser may see it. Text that was held back for what came before travels in
+/// `before`, ahead of the event's own.
+fn cleaned_frame(mut event: Value, stream: &mut redact::Stream) -> Value {
+    let mut before = String::new();
+    match event["event_type"].as_str().unwrap_or("") {
+        "pty.output" => {
+            let text = stream.raw(event["payload"]["text"].as_str().unwrap_or(""));
+            redact::value(&mut event["payload"]);
+            event["payload"]["text"] = json!(text);
+        }
+        "opencode.event" => {
+            let mut all = stream.event(&event["payload"]["event"]);
+            let own = all.pop().unwrap_or(Value::Null);
+            before = all.iter().map(|e| format!("{e}\n")).collect();
+            redact::value(&mut event["payload"]);
+            event["payload"]["event"] = own;
+        }
+        kind => {
+            if matches!(
+                kind,
+                "execution.completed" | "execution.failed" | "execution.cancelled"
+            ) {
+                before = stream.finish();
+            }
+            redact::value(&mut event["payload"]);
+        }
+    }
+    let mut frame = json!({"kind": "event", "event": event});
+    if !before.is_empty() {
+        frame["before"] = json!(before);
+    }
+    frame
 }
 
 fn ipc_error_status(response: &Value) -> (StatusCode, Json<Value>) {
@@ -2493,20 +2600,16 @@ async fn handle_subscriber(
     // strictly after H (poller_cursor = H below), so events at or
     // before H can never overwrite this snapshot on the client.
     let snapshot_query = executor_query(&state, &session_id).await;
-    let (phase, output_tail, opencode_session_id, head_seq) = match &snapshot_query {
+    let (phase, opencode_session_id, head_seq) = match &snapshot_query {
         Ok(v) => (
             v.get("phase")
                 .and_then(|p| p.as_str())
                 .unwrap_or("UNKNOWN")
                 .to_string(),
-            v.get("output_tail")
-                .and_then(|t| t.as_str())
-                .unwrap_or("")
-                .to_string(),
             v.get("opencode_session_id").cloned().unwrap_or(Value::Null),
             v.get("head_seq").and_then(|s| s.as_u64()).unwrap_or(0),
         ),
-        Err(_) => ("UNKNOWN".to_string(), String::new(), Value::Null, 0),
+        Err(_) => ("UNKNOWN".to_string(), Value::Null, 0),
     };
     let feed_probe = executor_feed(&state, &session_id, 0, 1).await;
     let (oldest_seq, feed_head) = match &feed_probe {
@@ -2523,6 +2626,15 @@ async fn handle_subscriber(
     // starts at that head, preserving the strictly-after-H rule.
     let snapshot_head = if head_seq > 0 { head_seq } else { feed_head };
     let retention_expired = after_seq > 0 && oldest_seq > after_seq + 1;
+    let mut cleaner = redact::Stream::default();
+    let mut past = cleaned_past(&state, &session_id, snapshot_head, &mut cleaner).await;
+    if matches!(
+        phase.as_str(),
+        "COMPLETED" | "FAILED" | "CANCELLED" | "TERMINATED"
+    ) {
+        past.push_str(&cleaner.finish());
+    }
+    let output_tail = redact::tail(&past, TAIL_CHARS);
     let snapshot_msg = if generation != 1 || retention_expired {
         json!({
             "kind": "resync_required",
@@ -2624,6 +2736,7 @@ async fn handle_subscriber(
                             }
                         }
                         poller_cursor = head;
+                        cleaner.skipped();
                         mirror_new_events(&poller_state, &poller_session).await;
                         tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
@@ -2642,7 +2755,7 @@ async fn handle_subscriber(
                             .and_then(|v| v.as_str())
                             .unwrap_or("")
                             .to_string();
-                        let msg = json!({"kind": "event", "event": event}).to_string();
+                        let msg = cleaned_frame(event.clone(), &mut cleaner).to_string();
                         match tx.try_send(msg) {
                             Ok(()) => {
                                 if dropped > 0 {
@@ -3001,6 +3114,7 @@ async fn main() {
     // First of all: what was let go and never sent goes back to its place.
     app_stream::spawn_publisher(state.clone());
     queue_api::spawn_scheduler(state.clone()).await;
+    sessions_api::spawn_transfer_watch(state.clone());
     // Nothing is confirmed yet: what was asked before is offered again once the runtime says so.
     if let Some(journal) = &state.journal {
         if let Err(e) = journal.distrust_all_attention().await {
@@ -3034,6 +3148,11 @@ async fn main() {
         .route("/agent-profile", get(agent_profile_handler))
         .route("/ws", get(ws_handler))
         .route("/ws/workspace", get(workspace_ws_handler))
+        .route("/ws/terminal", get(terminal_api::stream))
+        .route(
+            "/sessions/{sid}/attempts/{attempt_id}/terminal",
+            get(terminal_api::get),
+        )
         .route(
             "/sessions",
             get(sessions_api::list_sessions).post(sessions_api::create_session),

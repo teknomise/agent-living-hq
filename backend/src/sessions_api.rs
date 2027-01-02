@@ -35,6 +35,7 @@ use agent_hq_backend::db::DbError;
 use agent_hq_backend::liveness::{lifecycle, retry_pause_ms, Facts, Link, Slots};
 use agent_hq_backend::queue_store::Enqueue;
 use agent_hq_backend::quota;
+use agent_hq_backend::redact;
 use agent_hq_backend::request_identity::{clip, task_text, RequestPayload};
 use agent_hq_backend::resources::{
     decide, Amounts, Held, Reason, Report, SLOT_EXHAUSTED, UNRESOLVED_EXECUTION,
@@ -275,8 +276,14 @@ fn is_terminal(attempt: &AttemptOut) -> bool {
 
 fn attempt_view(a: &AttemptOut) -> Value {
     let terminal = is_terminal(a);
-    let exit: Value = serde_json::from_str(&a.exit_json).unwrap_or(Value::Null);
-    let report: Value = serde_json::from_str(&a.report_json).unwrap_or(Value::Null);
+    // E05 batch 5.4: what is kept stays as it was; what a browser is shown of it is cleaned.
+    let shown = |text: &str| {
+        let mut v = serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
+        redact::value(&mut v);
+        v
+    };
+    let exit = shown(&a.exit_json);
+    let report = shown(&a.report_json);
     json!({
         "attempt_id": a.attempt_id,
         "attempt_no": a.attempt_no,
@@ -320,11 +327,11 @@ fn attempt_view(a: &AttemptOut) -> Value {
         // Terminal attempts carry their persisted transcript; a running attempt's live text
         // comes from the WebSocket snapshot + events (authoritative head_seq).
         // An unverified stop is not terminal, but the transcript stored at that moment is kept.
-        "output": if terminal || a.attempt_phase() == AttemptPhase::CancelUnverified { json!(a.output) } else { Value::Null },
+        "output": if terminal || a.attempt_phase() == AttemptPhase::CancelUnverified { json!(redact::transcript(&a.output, a.output_truncated)) } else { Value::Null },
         "output_truncated": a.output_truncated,
         // E03.07: what actually changed in the workspace during this attempt (hashes), computed by
         // the Control Plane from the filesystem, never from the model's own claims.
-        "evidence": serde_json::from_str::<Value>(&a.evidence_json).unwrap_or(Value::Null),
+        "evidence": shown(&a.evidence_json),
         "exit": exit,
         "report": report,
         "spawn_count": a.spawn_count,
@@ -2154,6 +2161,9 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
                 .collect(),
         );
     }
+    if let Some(d) = v.get_mut("diagnostics") {
+        redact::value(d);
+    }
     v["lifecycle"] = lifecycle_of(state, s, attempts, &v);
     v["activity"] = activity_of(attempts.last(), &v["lifecycle"]);
     if let Some(last) = attempts.last() {
@@ -2176,7 +2186,7 @@ async fn full_view(state: &AppState, sid: &str) -> Result<Value, ApiResult> {
         .filter(|i| agent_hq_backend::attention::is_active(&i.state))
         .map(|i| {
             json!({"id": i.attention_id, "kind": i.kind, "state": i.state,
-                        "reason": i.reason, "attempt_id": i.attempt_id})
+                        "reason": redact::text(&i.reason), "attempt_id": i.attempt_id})
         })
         .collect();
     Ok(v)
@@ -2232,7 +2242,7 @@ pub(super) fn lifecycle_of(
     } else {
         Value::Null
     };
-    lifecycle(
+    let mut seen = lifecycle(
         &Facts {
             phase: a.attempt_phase(),
             executor_session_id: &a.executor_session_id,
@@ -2247,7 +2257,10 @@ pub(super) fn lifecycle_of(
         },
         &super::executor_seen(state),
         view["freshness"].as_str().unwrap_or("unknown"),
-    )
+    );
+    // It repeats words of the runtime about a failure.
+    redact::value(&mut seen);
+    seen
 }
 
 async fn replayed_view(state: &AppState, sid: &str) -> ApiResult {
@@ -2784,6 +2797,7 @@ async fn view_with_pending(state: &AppState, sid: &str) -> Result<Value, ApiResu
         }
     }
     v["pending_permissions"] = Value::Array(pending);
+    redact::value(&mut v["pending_permissions"]);
     Ok(v)
 }
 
@@ -3039,7 +3053,8 @@ async fn reply_permission_now(
                     } else {
                         StatusCode::BAD_GATEWAY
                     };
-                    return (status, Json(answer));
+                    // A refusal may quote the runtime.
+                    return (status, Json(super::public_view(answer)));
                 }
             }
             Sent::NoAnswer(m) => {
@@ -3143,6 +3158,15 @@ pub async fn cancel_session(
     detached(cancel_session_now(state, headers, sid, req)).await
 }
 
+/// There is nothing to stop.
+fn not_running() -> ApiResult {
+    err(
+        StatusCode::CONFLICT,
+        "NOT_RUNNING",
+        "no running instruction to cancel",
+    )
+}
+
 /// Stop the running instruction. Stops that arrive while one is under way share its result
 /// (E04.06). A stop whose result is unverified can be repeated; that is a new command.
 async fn cancel_session_now(
@@ -3221,13 +3245,6 @@ async fn cancel_session_now(
         Ok(Some(a)) => a,
         _ => last,
     };
-    let not_running = || {
-        err(
-            StatusCode::CONFLICT,
-            "NOT_RUNNING",
-            "no running instruction to cancel",
-        )
-    };
     if is_terminal(&last) {
         return not_running();
     }
@@ -3238,12 +3255,25 @@ async fn cancel_session_now(
             "dispatch outcome unknown; nothing to cancel yet",
         );
     }
+    stop_attempt(&state, &journal, &session, &last, &principal, &request_id).await
+}
+
+/// Sends the stop of a running attempt through the command ledger and records what came of it.
+async fn stop_attempt(
+    state: &AppState,
+    journal: &agent_hq_backend::journal::Journal,
+    session: &AgentSessionOut,
+    last: &AttemptOut,
+    principal: &str,
+    request_id: &str,
+) -> ApiResult {
+    let sid = session.sid.clone();
     let digest = command_digest(CommandKind::SessionStop, &[&last.attempt_id]);
     let command = NewCommand {
         command_id: &format!("hq-{}-stop", last.attempt_id),
         kind: CommandKind::SessionStop,
-        principal: &principal,
-        request_id: &request_id,
+        principal,
+        request_id,
         hq_session_id: &sid,
         attempt_id: &last.attempt_id,
         workspace_id: &session.workspace_id,
@@ -3259,18 +3289,18 @@ async fn cancel_session_now(
         Err(e) => return registry_failure(&e),
     };
     if c.command_state() != CommandState::Accepted {
-        return stop_result(&state, &sid, &c.command_id).await;
+        return stop_result(state, &sid, &c.command_id).await;
     }
     let message = json!({
         "type": "CancelRequest",
         "session_id": last.executor_session_id,
         "payload": {"grace_ms": 2000},
     });
-    let response = match send_once(&state, &c.command_id, message).await {
+    let response = match send_once(state, &c.command_id, message).await {
         Sent::Answered(r) => r,
         Sent::NoAnswer(m) => {
             settle(
-                &state,
+                state,
                 &c.command_id,
                 CommandState::Uncertain,
                 "NO_ANSWER",
@@ -3282,28 +3312,28 @@ async fn cancel_session_now(
             return err(StatusCode::BAD_GATEWAY, "COMMAND_UNCERTAIN", &m);
         }
         Sent::Unreachable(m) => {
-            return match never_sent(&state, &c, &m).await {
+            return match never_sent(state, &c, &m).await {
                 Some(e) => e,
-                None => stop_result(&state, &sid, &c.command_id).await,
+                None => stop_result(state, &sid, &c.command_id).await,
             }
         }
         Sent::NotRecorded(e) => {
             super::commands_api::spawn_resolver(state.clone(), c.command_id.clone());
             return e;
         }
-        Sent::NotMine => return stop_result(&state, &sid, &c.command_id).await,
+        Sent::NotMine => return stop_result(state, &sid, &c.command_id).await,
     };
     if response.get("error_code").is_some() {
-        settle_by_effect(&state, &c.command_id, &Value::Null, &response).await;
+        settle_by_effect(state, &c.command_id, &Value::Null, &response).await;
         if response["error_code"] == "RUNTIME_NOT_OWNED" {
             return super::ipc_error_status(&response);
         }
-        return (StatusCode::BAD_GATEWAY, Json(response));
+        return (StatusCode::BAD_GATEWAY, Json(super::public_view(response)));
     }
     if response["already_ended"] == true {
         // It ended, proven, on its own before the stop reached it: that outcome stands.
         settle(
-            &state,
+            state,
             &c.command_id,
             CommandState::Rejected,
             "ALREADY_ENDED",
@@ -3311,10 +3341,10 @@ async fn cancel_session_now(
             &response,
         )
         .await;
-        let _ = reconcile_attempt(&state, &sid, last.attempt_no).await;
+        let _ = reconcile_attempt(state, &sid, last.attempt_no).await;
         return ended_before_stop();
     }
-    mirror_new_events(&state, &last.executor_session_id).await;
+    mirror_new_events(state, &last.executor_session_id).await;
     // The Executor claims a clean cancellation only for a verified-clean report; HQ still
     // re-checks the report itself (registry evidence validation) before ending the attempt.
     let claimed_clean = response.get("phase").and_then(|v| v.as_str()) == Some("CANCELLED");
@@ -3322,7 +3352,7 @@ async fn cancel_session_now(
         .get("opencode_session_id")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let (output, truncated) = match assemble_output(&state, &last.executor_session_id).await {
+    let (output, truncated) = match assemble_output(state, &last.executor_session_id).await {
         Some(p) => p,
         None => (
             response
@@ -3369,7 +3399,7 @@ async fn cancel_session_now(
         native.to_string()
     };
     if let Ok(Some(sess)) = journal.get_agent_session(&sid).await {
-        record_evidence(&state, &sess.workspace_id, &last).await;
+        record_evidence(state, &sess.workspace_id, last).await;
     }
     let ev = TerminalEvidence {
         source: EvidenceSource::ExecutorCancel,
@@ -3425,7 +3455,7 @@ async fn cancel_session_now(
             if is_terminal(&now) {
                 let done = CommandState::Completed;
                 settle(
-                    &state,
+                    state,
                     &c.command_id,
                     done,
                     "ENDED_MEANWHILE",
@@ -3447,11 +3477,127 @@ async fn cancel_session_now(
         (CommandState::Uncertain, "STOP_NOT_VERIFIED")
     };
     let result = json!({"stop_verified": stopped});
-    settle(&state, &c.command_id, to, why, &result, &response).await;
+    settle(state, &c.command_id, to, why, &result, &response).await;
     if stopped {
         queue_api::ring();
     }
-    stop_view(&state, &sid, stopped, false).await
+    stop_view(state, &sid, stopped, false).await
+}
+
+/// Who is named as having cancelled what a former owner left waiting.
+const TRANSFER: &str = "system:workspace_transfer";
+
+/// E05.5.2 (S4): a workspace has one owner. When it becomes another's, what its former owner left
+/// running or waiting in it is stopped, the way that owner could have stopped it. Not being able
+/// to tell whose it is cancels nothing. Nothing is let go before it is proven stopped.
+pub(super) fn spawn_transfer_watch(state: AppState) {
+    let Some(journal) = state.journal.clone() else {
+        return;
+    };
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let (Ok(mut open), Ok(waiting)) =
+                (journal.list_open_attempts().await, journal.waiting().await)
+            else {
+                continue;
+            };
+            for entry in waiting {
+                if let Ok(Some(a)) = journal.get_attempt(&entry.attempt_id).await {
+                    open.push(a);
+                }
+            }
+            for attempt in open {
+                stop_if_transferred(&state, &journal, attempt).await;
+            }
+        }
+    });
+}
+
+async fn stop_if_transferred(
+    state: &AppState,
+    journal: &agent_hq_backend::journal::Journal,
+    attempt: AttemptOut,
+) {
+    let Ok(Some(session)) = journal.get_agent_session(&attempt.sid).await else {
+        return;
+    };
+    let owner = &session.owner_principal;
+    if !matches!(
+        journal.workspace_taken(owner, &session.workspace_id).await,
+        Ok(true)
+    ) {
+        return;
+    }
+    let queued = attempt.attempt_phase() == AttemptPhase::Queued;
+    if !queued {
+        // Asked for once: an unverified stop stays as it is until somebody decides about it.
+        let stop = format!("hq-{}-stop", attempt.attempt_id);
+        match journal.session_commands(&session.sid).await {
+            Ok(all) => {
+                // One that never reached the Executor was not asked for yet.
+                let sent = |c: &agent_hq_backend::command_ledger::CommandOut| {
+                    c.command_id.starts_with(&stop)
+                        && c.command_state() != CommandState::Accepted
+                        && !(c.command_state() == CommandState::Rejected
+                            && ["NOT_SENT", "NOT_RECEIVED"].contains(&c.reason.as_str()))
+                };
+                if all.iter().any(sent) {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+        if attempt.executor_session_id.is_empty() {
+            return;
+        }
+    }
+    let audit = |suffix: &str, result: String| agent_hq_backend::checkpoint::Audit {
+        audit_id: format!("wt-{}{suffix}", attempt.attempt_id),
+        hq_session_id: session.sid.clone(),
+        attempt_id: attempt.attempt_id.clone(),
+        action: "WORKSPACE_TRANSFER_STOP".into(),
+        principal: owner.clone(),
+        at_ms: agent_hq_backend::events::now_ms() as i64,
+        outcome_json: json!({
+            "reason": "WORKSPACE_TRANSFERRED",
+            "attempt_id": attempt.attempt_id,
+            "executor_session_id": attempt.executor_session_id,
+            "executor_instance_id": attempt.executor_instance_id,
+            "result": result,
+        })
+        .to_string(),
+    };
+    if queued {
+        if let Ok(true) = take_from_queue(journal, &attempt, TRANSFER, "").await {
+            if let Err(e) = journal.add_audit(&audit("", "CANCELLED".into())).await {
+                eprintln!("[agent-hq-server] transfer not recorded in the audit: {e}");
+            }
+        }
+        return;
+    }
+    // Already on record when an earlier look could not send the stop.
+    let _ = journal.add_audit(&audit("", "requested".into())).await;
+    // While the Executor cannot be asked, no command is made that cannot be sent.
+    if reconcile_attempt(state, &session.sid, attempt.attempt_no)
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let last = match journal.get_attempt(&attempt.attempt_id).await {
+        Ok(Some(a)) if !is_terminal(&a) => a,
+        _ => return,
+    };
+    let _ = stop_attempt(state, journal, &session, &last, owner, "").await;
+    // The result is on record once: when there is one.
+    if let Ok(Some(now)) = journal.get_attempt(&attempt.attempt_id).await {
+        if is_terminal(&now) || now.phase == "CANCEL_UNVERIFIED" {
+            let _ = journal
+                .add_audit(&audit("-result", now.phase.clone()))
+                .await;
+        }
+    }
 }
 
 /// Cancel an instruction that still waits. `Ok(false)`: it does not wait any more, so it has to be

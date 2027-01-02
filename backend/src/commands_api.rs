@@ -13,6 +13,7 @@ use agent_hq_backend::command_ledger::{
     STILL_PENDING,
 };
 use agent_hq_backend::events::now_ms;
+use agent_hq_backend::redact;
 use axum::{http::StatusCode, Json};
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -377,6 +378,8 @@ pub(super) async fn resolve_open_commands_on_start(state: &AppState) {
 pub(super) fn command_view(c: &CommandOut) -> Value {
     let known = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
     let time = |t: i64| if t > 0 { json!(t) } else { Value::Null };
+    let mut result = c.result();
+    redact::value(&mut result);
     json!({
         "command_id": c.command_id,
         "type": c.command_type,
@@ -393,7 +396,7 @@ pub(super) fn command_view(c: &CommandOut) -> Value {
         "final": c.command_state().is_final(),
         "reason": known(&c.reason),
         "decision": permission_decision(c),
-        "result": c.result(),
+        "result": result,
         "send_count": c.send_count,
         "executor_session_id": known(&c.session_id),
         "executor_instance_id": known(&c.executor_instance_id),

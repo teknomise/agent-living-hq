@@ -368,6 +368,10 @@ async fn round(
     // the one in front and let the one behind it pass.
     let now = agent_hq_backend::events::now_ms() as i64;
     for e in &entries {
+        // E05.5.2: nothing of a former owner is sent into a workspace; `transfer watch` cancels it.
+        if taken(journal, e).await? {
+            continue;
+        }
         // Its place is its own while it backs off; what refused it would refuse the others too.
         if let Some(refused) = backing_off(e) {
             host = Host::Closed(vec![refused]);
@@ -382,9 +386,7 @@ async fn round(
         // told as this one's: it waits for the Executor instead.
         let key_known = routes.get(&e.workspace_id).is_some_and(Option::is_some);
         if let Some(l) = limit.filter(|l| key_known || l.concerns(&e.principal)) {
-            if !taken(journal, e).await? {
-                held.push((e.clone(), l.clone()));
-            }
+            held.push((e.clone(), l.clone()));
         }
         let place = match limit {
             Some(l) if !key_known && !l.concerns(&e.principal) => {

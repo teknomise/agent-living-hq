@@ -24,6 +24,7 @@ use agent_hq_backend::db::DbError;
 use agent_hq_backend::journal::Journal;
 use agent_hq_backend::queue_store::QueueOut;
 use agent_hq_backend::quota::{self, Limit};
+use agent_hq_backend::redact;
 use agent_hq_backend::resources::Reason;
 use agent_hq_backend::session_state::AttemptPhase;
 use agent_hq_backend::session_store::{AgentSessionOut, AttemptOut};
@@ -546,7 +547,12 @@ fn closed() -> ApiResult {
 
 /// The contract for the list, the HUD and the notifications of E05.
 fn view(i: &Attention) -> Value {
-    let parsed = |t: &str| serde_json::from_str::<Value>(t).unwrap_or(Value::Null);
+    // What was asked and what failed quote the runtime: cleaned on the way out (E05 batch 5.4).
+    let parsed = |t: &str| {
+        let mut v = serde_json::from_str::<Value>(t).unwrap_or(Value::Null);
+        redact::value(&mut v);
+        v
+    };
     let known = |t: &str| (!t.is_empty()).then(|| t.to_string());
     let time = |t: i64| (t > 0).then_some(t);
     let can = [store::OPEN, store::ACKNOWLEDGED].contains(&i.state.as_str());
@@ -556,7 +562,7 @@ fn view(i: &Attention) -> Value {
         "source": i.source,
         "state": i.state,
         "active": store::is_active(&i.state),
-        "reason": i.reason,
+        "reason": redact::text(&i.reason),
         "detail": parsed(&i.detail_json),
         "actions": if can { parsed(&i.actions_json) } else { json!([]) },
         "session_id": i.hq_session_id,

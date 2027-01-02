@@ -15,6 +15,7 @@ use agent_hq_backend::command_ledger::{
 use agent_hq_backend::journal::Journal;
 use agent_hq_backend::quota::{self, Limit};
 use agent_hq_backend::recovery::{self, Facts};
+use agent_hq_backend::redact;
 use agent_hq_backend::session_state::AttemptPhase;
 use agent_hq_backend::session_store::{AttemptOut, SessionRows};
 use axum::extract::{Path, State};
@@ -706,7 +707,10 @@ async fn answer(state: &AppState, sid: &str) -> Result<ApiResult, ApiResult> {
         .audits(sid)
         .await
         .map_err(sessions_api::journal_failure)?;
-    Ok((StatusCode::OK, Json(look.view(&audit))))
+    // It quotes a provider and the runtime: cleaned as every other answer (E05 batch 5.4).
+    let mut view = look.view(&audit);
+    redact::value(&mut view);
+    Ok((StatusCode::OK, Json(view)))
 }
 
 pub async fn get(
@@ -812,6 +816,8 @@ async fn act_now(state: AppState, headers: HeaderMap, sid: String, req: Act) -> 
             eprintln!("[agent-hq-server] {sid}: recovery not recorded in the audit: {e}");
         }
         let (status, Json(mut view)) = answer(&state, &sid).await?;
+        let mut outcome = outcome;
+        agent_hq_backend::redact::value(&mut outcome);
         view["outcome"] = outcome;
         Ok((status, Json(view)))
     };

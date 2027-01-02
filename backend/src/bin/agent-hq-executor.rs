@@ -30,6 +30,8 @@ use agent_hq_backend::session_state::{
     CAPACITY_INSUFFICIENT, COMMAND_VOID, EXECUTOR_CLOSING, LEDGER_CHANGED, LIMIT_NOT_APPLIED,
     NOT_SPAWNED, POLICY_CHANGED, RUNTIME_BUSY,
 };
+use agent_hq_backend::terminal;
+use agent_hq_backend::terminal_collect::{self, Reading, Signal};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -70,6 +72,8 @@ struct Config {
     // POC07 additions: per-session event spool.
     spool_dir: PathBuf,
     spool_retention_events: usize,
+    /// E05.5.2: what the read-only terminal may keep of one execution.
+    terminal_bytes: u64,
 }
 
 fn env_path(name: &str, fallback: PathBuf) -> PathBuf {
@@ -153,6 +157,8 @@ impl Config {
                 PathBuf::from("/tmp/agent-hq-poc07-spool"),
             ),
             spool_retention_events: parse_ms("POC07_SPOOL_RETENTION_EVENTS", 10000) as usize,
+            terminal_bytes: parse_ms("AHQ_TERMINAL_MAX_BYTES", terminal::ATTEMPT_BYTES)
+                .clamp(64 * 1024, 16 * 1024 * 1024),
         })
     }
 }
@@ -233,6 +239,10 @@ struct DriverState {
     /// E05.03: the calls of tools that have not ended, oldest first, and the last one that did.
     tools: Vec<ToolCall>,
     ended_tool: Option<ToolCall>,
+    /// E05.5.2: the reader of the shells of this execution, until it is told to finish.
+    terminal: Option<tokio::sync::mpsc::UnboundedSender<Signal>>,
+    /// The outcome the runtime reported, from the moment it is known.
+    succeeded: Option<bool>,
 }
 
 /// A call of a tool: only the kind of work, never the command, the file or what came back.
@@ -576,6 +586,8 @@ fn allowed_slots(asked: usize, level: Containment, workspaces_protected: bool) -
 
 struct Shared {
     config: Config,
+    /// E05.5.2: executions whose shell output is being read right now.
+    reading: Reading,
     /// R2B F2: identity of THIS Executor process, drawn at random on every boot and constant until
     /// it exits. Not derived from pid, time or the ledger epoch (the epoch only marks a ledger
     /// rollback and is normally identical across restarts).
@@ -1273,7 +1285,7 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
     let msg_type = req_str(obj, "type")?;
     match msg_type.as_str() {
         "SpawnRequest" | "CancelRequest" | "QueryState" | "InputRequest" | "Ping" | "EventFeed"
-        | "RouteQuery" => {}
+        | "RouteQuery" | "TerminalRead" => {}
         other => return Err(format!("unknown message type {other}")),
     }
     let request_id = req_str(obj, "request_id")?;
@@ -1315,6 +1327,7 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
         "EventFeed" => &["after_seq", "limit"],
         "Ping" => &["admission"],
         "RouteQuery" => &["workdir"],
+        "TerminalRead" => &["after"],
         _ => &[],
     };
     for key in payload_obj.keys() {
@@ -1383,7 +1396,7 @@ fn validate_message(value: &Value) -> Result<Parsed, String> {
                 }
             }
         }
-        "CancelRequest" | "InputRequest" | "EventFeed" => {
+        "CancelRequest" | "InputRequest" | "EventFeed" | "TerminalRead" => {
             if session_id.is_empty() {
                 return Err(format!("{msg_type} requires session_id"));
             }
@@ -2169,6 +2182,9 @@ fn publish_end(shared: &Shared, entry: &mut SessionEntry, end: End, report: Canc
     entry.ended_by = end.by;
     if let Some(d) = entry.driver.as_mut() {
         d.pending.clear();
+        if let Some(terminal) = d.terminal.take() {
+            let _ = terminal.send(Signal::Finish(None));
+        }
     }
     let phase = match (clean, stopped, end.success) {
         (true, true, _) => "CANCELLED".to_string(),
@@ -2232,7 +2248,10 @@ fn publish_end(shared: &Shared, entry: &mut SessionEntry, end: End, report: Canc
 fn runtime_exit(entry: &SessionEntry, exit: &DirectExit) -> End {
     End {
         // A server never ends by itself before its result was seen.
-        success: exit.success && entry.driver.is_none(),
+        success: match &entry.driver {
+            Some(d) => d.succeeded == Some(true),
+            None => exit.success,
+        },
         by: "runtime_exit",
         outcome: format!(
             "exit success={} code={:?} signal={:?}",
@@ -2300,6 +2319,29 @@ fn spawn_poller(shared: Arc<Shared>, session_id: String) {
 // sesi, A06–A08); adaptor hanya berbicara HTTP/SSE loopback dengan anaknya
 // sendiri dan menaruh event native ke spool POC07 yang sama.
 // ---------------------------------------------------------------------------
+
+fn tell_terminal(entry: &SessionEntry, signal: Signal) {
+    if let Some(terminal) = entry.driver.as_ref().and_then(|d| d.terminal.as_ref()) {
+        let _ = terminal.send(signal);
+    }
+}
+
+/// E05.5.2: the server of the runtime is about to be stopped, and its output goes with it. Read
+/// what is left, but do not wait for a reader that takes too long.
+async fn drain_terminal(entry_arc: &Arc<tokio::sync::Mutex<SessionEntry>>) {
+    let terminal = entry_arc
+        .lock()
+        .await
+        .driver
+        .as_mut()
+        .and_then(|d| d.terminal.take());
+    if let Some(terminal) = terminal {
+        let (done, wait) = tokio::sync::oneshot::channel();
+        if terminal.send(Signal::Finish(Some(done))).is_ok() {
+            let _ = tokio::time::timeout(Duration::from_secs(3), wait).await;
+        }
+    }
+}
 
 fn native_event_kept(t: &str) -> bool {
     // `input.started` names the tool; the rest of `input.` is the same input in pieces (E05.07).
@@ -2552,6 +2594,11 @@ async fn driver_terminal(shared: &Arc<Shared>, sid: &str, success: bool, outcome
     if cancelling {
         return; // handle_cancel merekam akhir eksekusi
     }
+    // A server that ends while its output is read does not change what it reported.
+    if let Some(d) = entry_arc.lock().await.driver.as_mut() {
+        d.succeeded = Some(success);
+    }
+    drain_terminal(&entry_arc).await;
     // Also after a failure: what is said about a provider is said about a model.
     let model = match (&api, &native) {
         (Some(api), Some(n)) => fetch_model(api, n).await,
@@ -2639,7 +2686,8 @@ async fn run_driver(
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    let api = Api::new(port, &password.ok_or("server password was not observed")?);
+    let password = password.ok_or("server password was not observed")?;
+    let api = Api::new(port, &password);
     // 2) kesiapan
     let mut ready = false;
     for _ in 0..160 {
@@ -2716,6 +2764,22 @@ async fn run_driver(
             json!({"native_session_id": native, "resumed": resumed}),
         );
     }
+    {
+        let mut e = entry_arc.lock().await;
+        let setup = terminal_collect::Setup {
+            root: shared.config.spool_dir.join("terminal"),
+            execution: sid.to_string(),
+            instance: shared.instance_id.clone(),
+            share: shared.config.terminal_bytes,
+            api: api.clone(),
+            native: native.clone(),
+            directory: workspace.to_string(),
+            known_secrets: vec![api.basic_credential().to_string(), password],
+        };
+        if let (false, Some(d)) = (e.terminal_recorded, e.driver.as_mut()) {
+            d.terminal = terminal_collect::start(setup, shared.reading.clone());
+        }
+    }
     // 4) langganan event SEBELUM prompt dikirim, supaya tidak ada event terlewat
     let mut es = api.open_events().await?;
     loop {
@@ -2784,12 +2848,28 @@ async fn run_driver(
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
+                // A shell names its session in its own words; the reader sorts them out.
+                if ty.starts_with("shell.") {
+                    tell_terminal(&*entry_arc.lock().await, Signal::Event(ev));
+                    continue;
+                }
                 if ev.pointer("/data/sessionID").and_then(|v| v.as_str()) != Some(native.as_str()) {
                     continue;
                 }
                 if ty.starts_with("session.tool.") {
-                    if let Some(d) = entry_arc.lock().await.driver.as_mut() {
+                    let mut e = entry_arc.lock().await;
+                    if let Some(d) = e.driver.as_mut() {
                         d.track_tool(&ty, &ev);
+                    }
+                    if matches!(
+                        ty.as_str(),
+                        "session.tool.input.started"
+                            | "session.tool.called"
+                            | "session.tool.success"
+                            | "session.tool.failed"
+                            | "session.tool.error"
+                    ) {
+                        tell_terminal(&e, Signal::Event(ev.clone()));
                     }
                 }
                 if native_event_kept(&ty) {
@@ -2832,6 +2912,7 @@ async fn run_driver(
                 }
                 if let Ok(next) = api.open_events().await {
                     es = next;
+                    tell_terminal(&*entry_arc.lock().await, Signal::Resync);
                 }
             }
         }
@@ -3428,6 +3509,7 @@ async fn handle_cancel(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
             )
             .await;
     }
+    drain_terminal(&entry_arc).await;
     let grace_ms = parsed
         .payload
         .get("grace_ms")
@@ -3546,6 +3628,9 @@ fn spool_head_seq(shared: &Shared, stream_id: &str) -> u64 {
 /// POC07: serve spool events after a cursor. Works even when the
 /// live session entry is gone (executor restart), as long as the
 /// spool file persists — the file is the feed's durable source.
+/// Events in one answer, well under the frame limit of the IPC.
+const FEED_BYTES: usize = 600 * 1024;
+
 fn handle_event_feed(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
     let after_seq = parsed
         .payload
@@ -3572,6 +3657,7 @@ fn handle_event_feed(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
     let mut events: Vec<Value> = Vec::new();
     let mut head_seq: u64 = 0;
     let mut oldest_seq: u64 = 0;
+    let (mut size, mut full) = (0, false);
     for (index, line) in text.lines().enumerate() {
         let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
             continue;
@@ -3586,8 +3672,13 @@ fn handle_event_feed(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
         if seq > head_seq {
             head_seq = seq;
         }
-        if seq > after_seq && (events.len() as u64) < limit {
-            events.push(value);
+        // One answer has to fit into a frame of the IPC: the reader asks for the rest.
+        if seq > after_seq && !full && (events.len() as u64) < limit {
+            full = !events.is_empty() && size + line.len() > FEED_BYTES;
+            if !full {
+                size += line.len();
+                events.push(value);
+            }
         }
     }
     json!({
@@ -3601,6 +3692,43 @@ fn handle_event_feed(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
         "oldest_seq": oldest_seq,
         "events": events,
         "spawn_count": shared.spawn_count(),
+    })
+}
+
+/// E05.5.2: what is kept of the shells of an execution. Read only; it stays readable after the
+/// execution and after a restart of the Executor.
+async fn handle_terminal_read(shared: &Arc<Shared>, parsed: &Parsed) -> Value {
+    let after = parsed.payload["after"].as_u64().unwrap_or(0);
+    let execution = &parsed.session_id;
+    let reading = shared
+        .reading
+        .lock()
+        .expect("reading set")
+        .contains(execution);
+    let entry = get_entry(shared, execution);
+    // The reader starts once the runtime is up.
+    // Not asked while it is read: a stop holds the entry until it is done.
+    let starting = match entry.filter(|_| !reading) {
+        Some(e) => !e.lock().await.terminal_recorded,
+        None => false,
+    };
+    let dir = terminal::folder(&shared.config.spool_dir.join("terminal"), execution);
+    let page = terminal::read(&dir, after, terminal::PAGE_BYTES);
+    let found = page.is_some();
+    let page = page.unwrap_or_default();
+    json!({
+        "protocol_version": 1,
+        "type": "TerminalReadResponse",
+        "request_id": parsed.request_id,
+        "ok": true,
+        "found": found,
+        "live": page.end.is_none() && (reading || starting),
+        "complete": page.end.as_ref().is_some_and(|e| e["complete"] == true),
+        "gathered_by": page.instance,
+        "records": page.records,
+        "first_seq": page.first_seq,
+        "last_seq": page.last_seq,
+        "has_more": page.has_more,
     })
 }
 
@@ -3668,6 +3796,7 @@ async fn handle_conn(mut stream: UnixStream, shared: Arc<Shared>) {
             }
             "QueryState" => handle_query(&shared, &peer.principal, &parsed).await,
             "EventFeed" => handle_event_feed(&shared, &parsed),
+            "TerminalRead" => handle_terminal_read(&shared, &parsed).await,
             "RouteQuery" => {
                 let name = parsed.payload["workdir"].as_str();
                 json!({
@@ -3886,6 +4015,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         native_open: std::sync::Mutex::new(BTreeSet::new()),
         native_gate: tokio::sync::Mutex::new(()),
         runtime_version: std::sync::Mutex::new(None),
+        reading: Default::default(),
         progress: std::sync::Mutex::new(HashMap::new()),
         closing: std::sync::atomic::AtomicBool::new(false),
         means,

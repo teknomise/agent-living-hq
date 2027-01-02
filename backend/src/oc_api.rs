@@ -127,6 +127,11 @@ impl Api {
         }
     }
 
+    /// The login as it is sent, which must not be shown either.
+    pub fn basic_credential(&self) -> &str {
+        self.auth.trim_start_matches("Basic ")
+    }
+
     fn request_bytes(
         &self,
         method: &str,
