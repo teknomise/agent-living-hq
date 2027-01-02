@@ -197,6 +197,7 @@ def shell(sid, name, call):
             sh['status'] = 'killed'; event('shell.exited', {'id': shid, 'status': 'killed'}); return False
     elif name == 'unreadable': out('NEVER-READ\n'); time.sleep(1.5)
     elif name == 'secretcmd': out('ok\n')
+    elif name == 'passopt': out('mysql --password synthshell\nrun --pwd=synthequal\nsh -password synthsingle\nplain words stay\n')
     time.sleep(0.1)
     sh['status'] = 'exited'; sh['exit'] = code
     if seen: event('shell.exited', {'id': shid, 'exit': code, 'status': 'exited'})
@@ -263,6 +264,20 @@ def run(sid, prompt):
             if sid in interrupted: break
             time.sleep(0.1)
         return
+    # E05 Batch 5.4.1: more output than one attempt keeps.
+    if 'VAST' in prompt:
+        emit(sid, 'session.text.delta', {'delta': 'vast begins. ', 'assistantMessageID': 'mv'})
+        for i in range(60):
+            emit(sid, 'session.tool.success', {'id': 'vk%d' % i, 'content': [{'type': 'text', 'text': 'line of a tool\n' * 3000}]})
+        emit(sid, 'session.text.delta', {'delta': 'vast ends. ', 'assistantMessageID': 'mv'})
+    # E05 Batch 5.4.1: passwords given to options, cut between two pieces, and sentences that only
+    # name the option.
+    if 'PASSOPT' in prompt:
+        for piece in ['Run mysql --pass', 'word synth', 'sandi now.\n', 'Or --password="synth ', 'kutip" here.\n',
+                      'Also --password ', "'synthtunggal' works.\n", 'Use --password to log in. ',
+                      'Gunakan opsi --password untuk masuk.\n', 'Use the `--password` option to log in.\n']:
+            emit(sid, 'session.text.delta', {'delta': piece, 'assistantMessageID': 'mp', 'ordinal': 0})
+            time.sleep(0.4)
     # E05 Batch 5.4: synthetic credentials in what the agent says and in what a failed tool says,
     # cut between two pieces of a stream.
     if 'CHATLEAK' in prompt:

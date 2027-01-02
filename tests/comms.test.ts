@@ -143,6 +143,26 @@ test('a cut first line of a long tail is not shown as text', () => {
   assert.deepEqual(parseOpenCodeOutput(s.text).rawLines, []);
 });
 
+test('a snapshot the server says is only the end says so, however short it is', () => {
+  const s = reduceLive(initialLiveState('x1'), { ...frame(5, delta('akhir')), output_cut: true });
+  assert.equal(s.missing, true);
+  const again = reduceLive(initialLiveState('x1'), { kind: 'resync_required', cursor: { stream_seq: 5 }, snapshot: { phase: 'RUNNING', output_tail: delta('akhir'), output_cut: true } });
+  assert.equal(again.missing, true);
+  assert.equal(reduceLive(initialLiveState('x1'), frame(5, delta('utuh'))).missing, false);
+  // Held text that is replaced rather than joined.
+  const held = reduceLive(initialLiveState('x1'), frame(4, 'plain a\n'));
+  assert.equal(reduceLive(held, { ...frame(9, 'plain z\n'), output_cut: true }).missing, true);
+});
+
+test('a cut transcript is marked on every attempt that has ended, also one whose stop is unverified', () => {
+  for (const over of [{ phase: 'COMPLETED' as const }, { phase: 'CANCEL_UNVERIFIED' as const, terminal: false }]) {
+    const s = toAgentSession(session({}, [attempt({ ...over, output: delta('awal'), output_truncated: true })]), null, 'owner');
+    assert.ok(agentOf(s).notices?.some((n) => /Transkrip tersimpan tidak lengkap/.test(n.title)), over.phase);
+  }
+  const running_ = toAgentSession(session({ status: 'running' }, [attempt({ phase: 'RUNNING', terminal: false, ended_ms: null, output: null, output_truncated: false })]), null, 'owner');
+  assert.ok(!JSON.stringify(running_.timeline).includes('Transkrip tersimpan'));
+});
+
 test('the list is searched by name, workspace and words, and filtered by state', () => {
   const busy = running('');
   const asking = running(tool('t1', 'x'), { pending_permissions: [{ id: 'p', action: 'bash' }], attention: [{ id: 'i', kind: 'permission', state: 'OPEN' }] });

@@ -371,3 +371,83 @@ async fn a_snapshot_survives_much_tool_output() {
     );
     assert!(snapshot.contains("bulk ends."), "the end is there");
 }
+
+// E05 batch 5.4.1: a snapshot that holds only a part of the output says so, also when what is left
+// of it is short.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_snapshot_says_when_the_beginning_is_gone() {
+    for (retention, cut) in [("4", true), ("10000", false)] {
+        let lab = lab_with(&[("POC07_SPOOL_RETENTION_EVENTS", retention)]).await;
+        let sid = lab.create("CHATLEAK HOLD", "req-egress-0006").await;
+        let execution = execution_of(&lab, &sid).await;
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        let mut ws = open(lab.h.port, &lab.cookie, &live(&execution)).await;
+        let snapshot = frames(&mut ws, 20, |t| t.contains("\"output_tail\""))
+            .await
+            .concat();
+        assert_eq!(snapshot.contains("\"output_cut\":true"), cut, "{snapshot}");
+        clean("a snapshot after retention", &snapshot);
+    }
+}
+
+/// What must not be read anywhere, and the sentences that must stay as written.
+#[track_caller]
+fn without_passwords(what: &str, text: &str) {
+    for value in [
+        "synthsandi",
+        "kutip\\\"",
+        "synth kutip",
+        "synthtunggal",
+        "synthshell",
+        "synthequal",
+        "synthsingle",
+    ] {
+        assert!(!text.contains(value), "{what} carries {value:?}");
+    }
+}
+
+// E05 batch 5.4.1: the value given to a password option, on the live stream and in the history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_password_given_to_an_option_reaches_no_browser() {
+    let lab = lab().await;
+    let sid = lab.create("SH:passopt PASSOPT", "req-egress-0007").await;
+    let execution = execution_of(&lab, &sid).await;
+    let mut ws = open(lab.h.port, &lab.cookie, &live(&execution)).await;
+    let told = frames(&mut ws, 40, |t| t.contains("execution.completed")).await;
+    without_passwords("the live stream", &told.concat());
+    without_passwords("the text of the stream", &spoken(&streamed(&told)));
+    lab.completed(&sid).await;
+    let session = lab.get(&sid).await;
+    let history = spoken(session["attempts"][0]["output"].as_str().unwrap());
+    without_passwords("the session", &session.to_string());
+    for sentence in [
+        "Use --password to log in.",
+        "Gunakan opsi --password untuk masuk.",
+        "Use the `--password` option to log in.",
+    ] {
+        assert!(history.contains(sentence), "{history}");
+        assert!(spoken(&streamed(&told)).contains(sentence));
+    }
+    for path in ["terminal", "continuity"] {
+        let attempt = session["attempts"][0]["attempt_id"].as_str().unwrap();
+        let path = match path {
+            "terminal" => format!("/sessions/{sid}/attempts/{attempt}/terminal?after=0"),
+            _ => format!("/sessions/{sid}/continuity"),
+        };
+        let (status, answer) = lab.h.call(&lab.cookie, "GET", &path, None).await;
+        assert_eq!(status, 200, "{path}");
+        without_passwords(&path, &answer.to_string());
+    }
+}
+
+// E05 batch 5.4.1: more than an attempt keeps is said to be not all of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn output_beyond_the_kept_size_is_marked() {
+    let lab = lab().await;
+    let sid = lab.create("VAST", "req-egress-0008").await;
+    lab.completed(&sid).await;
+    let session = lab.get(&sid).await;
+    assert_eq!(session["attempts"][0]["output_truncated"], true);
+    let output = session["attempts"][0]["output"].as_str().unwrap();
+    assert!(output.len() <= 2 * 1024 * 1024 + 4096, "{}", output.len());
+}
